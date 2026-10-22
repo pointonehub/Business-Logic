@@ -1,0 +1,387 @@
+import { useState, useRef, type ChangeEvent, type DragEvent } from 'react'
+import logoUrl from '../assets/point-one-logo.png'
+import type { BusinessSettings, DocumentDefaults } from '../../../shared/invoice'
+
+type Props = {
+  settingsForm: BusinessSettings
+  settingsError: string
+  settingsMessage: string
+  isSavingSettings: boolean
+  settingsSaveSuccess: boolean
+  documentDefaultsForm: DocumentDefaults
+  onChangeSettingsForm: (updated: BusinessSettings) => void
+  onChangeDocumentDefaultsForm: (updated: DocumentDefaults) => void
+  onSave: () => void
+}
+
+export default function SettingsView({
+  settingsForm,
+  settingsError,
+  settingsMessage,
+  isSavingSettings,
+  settingsSaveSuccess,
+  documentDefaultsForm,
+  onChangeSettingsForm,
+  onChangeDocumentDefaultsForm,
+  onSave,
+}: Props) {
+  const [logoError, setLogoError] = useState('')
+  const [isDraggingLogo, setIsDraggingLogo] = useState(false)
+  const fileInputRef = useRef<HTMLInputElement | null>(null)
+
+  const handleLogoFile = (file: File) => {
+    setLogoError('')
+    const valid = ['image/png', 'image/jpeg', 'image/webp', 'image/svg+xml']
+    if (!valid.includes(file.type)) {
+      setLogoError('Supported formats: PNG, JPG, WebP, and SVG.')
+      return
+    }
+    if (file.size > 5242880) {
+      setLogoError('Logo image must be 5 MB or less.')
+      return
+    }
+    const reader = new FileReader()
+    reader.onload = () => {
+      const dataUrl = reader.result as string
+      onChangeSettingsForm({
+        ...settingsForm,
+        companyLogo: dataUrl,
+      })
+    }
+    reader.onerror = () => {
+      setLogoError('Could not read the selected image.')
+    }
+    reader.readAsDataURL(file)
+  }
+
+  const handleLogoFileInput = (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0]
+    if (file) handleLogoFile(file)
+    event.target.value = ''
+  }
+
+  const handleLogoDrop = (event: DragEvent<HTMLDivElement>) => {
+    event.preventDefault()
+    setIsDraggingLogo(false)
+    const file = event.dataTransfer.files?.[0]
+    if (file) handleLogoFile(file)
+  }
+
+  const handleRemoveLogo = () => {
+    setLogoError('')
+    onChangeSettingsForm({
+      ...settingsForm,
+      companyLogo: '',
+    })
+  }
+  return (
+    <section className="page-content settings-page">
+      <div className="welcome-row">
+        <div>
+          <p className="eyebrow">ORGANIZATION DEFAULTS</p>
+          <h1>Business setup</h1>
+          <p className="intro">
+            Set your organization details once. New invoices and proforma invoices will start with
+            these values.
+          </p>
+        </div>
+      </div>
+
+      {settingsError && (
+        <p className="storage-error settings-feedback" role="alert">
+          {settingsError}
+        </p>
+      )}
+      {settingsMessage && (
+        <p className="save-feedback settings-feedback" role="status">
+          {settingsMessage}
+        </p>
+      )}
+
+      {/* Section 01 — Organization details */}
+      <section className="settings-card">
+        <div className="form-section-heading">
+          <span className="step-number">01</span>
+          <div>
+            <h2>Organization details</h2>
+            <p>These appear as the issuer on newly created documents.</p>
+          </div>
+        </div>
+        <label className="field full-field">
+          Business name
+          <input
+            value={settingsForm.companyName}
+            onChange={(event) =>
+              onChangeSettingsForm({ ...settingsForm, companyName: event.target.value })
+            }
+            placeholder="e.g. Point One Ltd."
+            autoComplete="organization"
+          />
+        </label>
+        <label className="field">
+          Business email
+          <input
+            type="email"
+            value={settingsForm.companyEmail}
+            onChange={(event) =>
+              onChangeSettingsForm({ ...settingsForm, companyEmail: event.target.value })
+            }
+            placeholder="accounts@company.com"
+            autoComplete="email"
+          />
+        </label>
+        <label className="field full-field">
+          Business address
+          <input
+            value={settingsForm.companyAddress}
+            onChange={(event) =>
+              onChangeSettingsForm({ ...settingsForm, companyAddress: event.target.value })
+            }
+            placeholder="Street, city, country"
+            autoComplete="street-address"
+          />
+        </label>
+
+        {/* Company Logo Upload & Scale */}
+        <div className="company-logo-section full-field">
+          <label className="field-label">Company logo</label>
+          <div className="company-logo-card">
+            <div
+              className={`company-logo-preview-box${isDraggingLogo ? ' drag-active' : ''}`}
+              onDragOver={(e) => {
+                e.preventDefault()
+                setIsDraggingLogo(true)
+              }}
+              onDragLeave={() => setIsDraggingLogo(false)}
+              onDrop={handleLogoDrop}
+              onClick={() => fileInputRef.current?.click()}
+              title="Click or drop an image to upload your logo"
+            >
+              {settingsForm.companyLogo ? (
+                <div className="logo-preview-stage">
+                  <img
+                    src={settingsForm.companyLogo}
+                    alt="Company logo preview"
+                    style={{
+                      maxHeight: `${Math.round(48 * ((settingsForm.companyLogoScale ?? 100) / 100))}px`,
+                      maxWidth: '100%',
+                      objectFit: 'contain',
+                    }}
+                  />
+                </div>
+              ) : (
+                <div className="logo-placeholder-stage">
+                  <img
+                    src={logoUrl}
+                    alt="Point One default"
+                    style={{
+                      maxHeight: `${Math.round(40 * ((settingsForm.companyLogoScale ?? 100) / 100))}px`,
+                      maxWidth: '100%',
+                      objectFit: 'contain',
+                    }}
+                  />
+                  <span>Default brand mark</span>
+                </div>
+              )}
+              <span className="logo-box-hover-hint">Click or drop image</span>
+            </div>
+
+            <div className="company-logo-details">
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                style={{ display: 'none' }}
+                onChange={handleLogoFileInput}
+              />
+              <div className="company-logo-btn-row">
+                <button
+                  type="button"
+                  className="secondary-button"
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  {settingsForm.companyLogo ? 'Change logo' : 'Upload company logo'}
+                </button>
+                {settingsForm.companyLogo && (
+                  <button
+                    type="button"
+                    className="text-button danger-text"
+                    onClick={handleRemoveLogo}
+                  >
+                    Reset to default
+                  </button>
+                )}
+              </div>
+              <p className="company-logo-note">
+                Upload PNG, JPG, WebP, or SVG (up to 5 MB). PNG with a transparent background works best.
+              </p>
+
+              {logoError && <p className="storage-error" role="alert">{logoError}</p>}
+
+              <div className="logo-scale-row">
+                <label className="field font-size-field full-field">
+                  Logo scale <strong>{settingsForm.companyLogoScale ?? 100}%</strong>
+                  <input
+                    type="range"
+                    min="40"
+                    max="200"
+                    step="5"
+                    value={settingsForm.companyLogoScale ?? 100}
+                    onChange={(event) =>
+                      onChangeSettingsForm({
+                        ...settingsForm,
+                        companyLogoScale: Number(event.target.value),
+                      })
+                    }
+                  />
+                </label>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Section 02 — Invoice defaults */}
+      <section className="settings-card settings-pricing-card">
+        <div className="form-section-heading">
+          <span className="step-number">02</span>
+          <div>
+            <h2>Invoice defaults</h2>
+            <p>Choose the starting currency and tax rate for new documents.</p>
+          </div>
+        </div>
+        <label className="field">
+          Default currency
+          <select
+            value={settingsForm.currency}
+            onChange={(event) =>
+              onChangeSettingsForm({ ...settingsForm, currency: event.target.value })
+            }
+          >
+            <option value="NGN">NGN — Nigerian naira</option>
+            <option value="USD">USD — US dollar</option>
+            <option value="GBP">GBP — British pound</option>
+            <option value="EUR">EUR — Euro</option>
+          </select>
+        </label>
+      </section>
+
+      {/* Section 03 — Document defaults */}
+      <section className="settings-card document-defaults-card">
+        <div className="form-section-heading">
+          <span className="step-number">03</span>
+          <div>
+            <h2>Document defaults</h2>
+            <p>Starting values for each new invoice or proforma. You can edit them before saving a document.</p>
+          </div>
+        </div>
+        <label className="settings-checkbox full-field">
+          <input
+            type="checkbox"
+            checked={documentDefaultsForm.useDueDate}
+            onChange={(event) =>
+              onChangeDocumentDefaultsForm({ ...documentDefaultsForm, useDueDate: event.target.checked })
+            }
+          />
+          <span>
+            <strong>Use a due date by default on new invoices</strong>
+            <small>You can turn the due date on or off and change it for each invoice.</small>
+          </span>
+        </label>
+        {documentDefaultsForm.useDueDate && (
+          <label className="field">
+            Default due date (days after issue date)
+            <input
+              type="number"
+              min="0"
+              max="365"
+              step="1"
+              value={documentDefaultsForm.dueDays}
+              onChange={(event) =>
+                onChangeDocumentDefaultsForm({ ...documentDefaultsForm, dueDays: Number(event.target.value) })
+              }
+            />
+          </label>
+        )}
+        <label className="settings-checkbox full-field">
+          <input
+            type="checkbox"
+            checked={documentDefaultsForm.useValidUntil}
+            onChange={(event) =>
+              onChangeDocumentDefaultsForm({ ...documentDefaultsForm, useValidUntil: event.target.checked })
+            }
+          />
+          <span>
+            <strong>Use a valid-until date by default on new proformas</strong>
+            <small>You can turn the date on or off and change it for each proforma.</small>
+          </span>
+        </label>
+        {documentDefaultsForm.useValidUntil && (
+          <label className="field">
+            Default validity (days after issue date)
+            <input
+              type="number"
+              min="0"
+              max="365"
+              step="1"
+              value={documentDefaultsForm.validUntilDays}
+              onChange={(event) =>
+                onChangeDocumentDefaultsForm({ ...documentDefaultsForm, validUntilDays: Number(event.target.value) })
+              }
+            />
+          </label>
+        )}
+        <label className="settings-checkbox full-field">
+          <input
+            type="checkbox"
+            checked={documentDefaultsForm.applyDefaultTax}
+            onChange={(event) =>
+              onChangeDocumentDefaultsForm({ ...documentDefaultsForm, applyDefaultTax: event.target.checked })
+            }
+          />
+          <span>
+            <strong>Apply the business default tax rate to new documents</strong>
+            <small>Uses the rate configured in Business setup. Turn this off to start new documents at 0% tax.</small>
+          </span>
+        </label>
+        {documentDefaultsForm.applyDefaultTax && (
+          <label className="field">
+            Default tax rate (%)
+            <input
+              type="number"
+              min="0"
+              max="100"
+              step="0.01"
+              value={settingsForm.taxRate}
+              onChange={(event) =>
+                onChangeSettingsForm({ ...settingsForm, taxRate: event.target.value })
+              }
+            />
+          </label>
+        )}
+        <label className="field full-field">
+          Default notes or payment terms
+          <textarea
+            maxLength={2000}
+            value={documentDefaultsForm.defaultNotes}
+            onChange={(event) =>
+              onChangeDocumentDefaultsForm({ ...documentDefaultsForm, defaultNotes: event.target.value })
+            }
+            placeholder="e.g. Payment is due within 30 days."
+          />
+        </label>
+      </section>
+
+      <div className="settings-actions">
+        <span>Organization and document defaults are saved locally on this device.</span>
+        <button
+          className={`issue-button${settingsSaveSuccess ? ' export-button-success' : ''}`}
+          onClick={onSave}
+          disabled={isSavingSettings}
+        >
+          {isSavingSettings ? 'Saving…' : settingsSaveSuccess ? 'Saved' : 'Save business setup'}
+        </button>
+      </div>
+    </section>
+  )
+}

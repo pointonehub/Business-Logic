@@ -1,0 +1,41 @@
+node_modules/
+out/
+dist/
+release/
+.env
+.env.*
+!.env.example
+.DS_Store
+Thumbs.db
+.npm-cache/
+# Backup directories
+src_backup_*
+*_backup*/
+
+# Vite & build caches
+.vite/
+*.tsbuildinfo
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Local SQLite databases & app runtime data (if generated locally)
+*.db
+*.db-journal
+*.sqlite
+*.sqlite3
+
+# Python caches & virtual environments (if bundling Python backend scripts)
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Editor / OS settings
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json

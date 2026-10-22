@@ -1,0 +1,99 @@
+import type { BusinessSettings, DocumentDefaults, DocumentKind, InvoiceDetails, LineItem, OsLockCredentialAssertion } from '../../shared/invoice'
+
+export type DocumentTypeEntry = {
+  kind: DocumentKind
+  label: string
+  tag: string
+  description: string
+}
+
+export const documentTypes: DocumentTypeEntry[] = [
+  {
+    kind: 'proforma',
+    label: 'Proforma invoice',
+    tag: 'BEFORE PAYMENT',
+    description: 'Send a preliminary invoice with the expected items, costs, and payment terms.',
+  },
+  {
+    kind: 'commercial',
+    label: 'Invoice',
+    tag: 'REQUEST PAYMENT',
+    description: 'Issue a final invoice for goods or services supplied to your customer.',
+  },
+]
+
+export function localDate(date = new Date()): string {
+  const year = date.getFullYear()
+  const month = String(date.getMonth() + 1).padStart(2, '0')
+  const day = String(date.getDate()).padStart(2, '0')
+  return `${year}-${month}-${day}`
+}
+
+export const createLineItem = (): LineItem => ({
+  id: `${Date.now()}-${Math.random()}`,
+  description: '',
+  quantity: '1',
+  unitPrice: '',
+})
+
+export const roundMoney = (value: number): number =>
+  Math.round((value + Number.EPSILON) * 100) / 100
+
+export function makeInitialDetails(
+  settings: BusinessSettings,
+  defaults: DocumentDefaults,
+  kind: DocumentKind,
+): InvoiceDetails {
+  const today = new Date()
+  const due = new Date(today)
+  due.setDate(due.getDate() + defaults.dueDays)
+  const validUntil = new Date(today)
+  validUntil.setDate(validUntil.getDate() + defaults.validUntilDays)
+  return {
+    companyName: settings.companyName,
+    companyEmail: settings.companyEmail,
+    companyAddress: settings.companyAddress,
+    companyLogo: settings.companyLogo || '',
+    companyLogoScale: settings.companyLogoScale ?? 100,
+    customerName: '',
+    customerEmail: '',
+    customerAddress: '',
+    invoiceNumber: '',
+    issueDate: localDate(today),
+    dueDate: kind === 'commercial' && defaults.useDueDate ? localDate(due) : '',
+    validUntilDate: kind === 'proforma' && defaults.useValidUntil ? localDate(validUntil) : '',
+    currency: settings.currency,
+    taxRate: defaults.applyDefaultTax ? settings.taxRate : '0',
+    notes: defaults.defaultNotes,
+  }
+}
+
+export function decodeBase64Url(value: string): Uint8Array<ArrayBuffer> {
+  const normalized = value.replace(/-/g, '+').replace(/_/g, '/')
+  const binary = atob(normalized + '='.repeat((4 - (normalized.length % 4)) % 4))
+  const bytes = new Uint8Array(new ArrayBuffer(binary.length))
+  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index)
+  return bytes
+}
+
+export function encodeBase64Url(value: ArrayBuffer): string {
+  const bytes = new Uint8Array(value)
+  let binary = ''
+  bytes.forEach((byte) => {
+    binary += String.fromCharCode(byte)
+  })
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '')
+}
+
+export function serializeAssertion(credential: PublicKeyCredential): OsLockCredentialAssertion {
+  const response = credential.response as AuthenticatorAssertionResponse
+  return {
+    id: credential.id,
+    rawId: encodeBase64Url(credential.rawId),
+    response: {
+      clientDataJSON: encodeBase64Url(response.clientDataJSON),
+      authenticatorData: encodeBase64Url(response.authenticatorData),
+      signature: encodeBase64Url(response.signature),
+    },
+  }
+}
