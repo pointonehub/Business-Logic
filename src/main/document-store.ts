@@ -520,7 +520,7 @@ export function createDocumentStore(getUserDataPath: () => string) {
   let encryptionKey: string | undefined
   const getDatabasePath = () => join(getUserDataPath(), 'point-one-invoices.sqlite3')
   const getDatabase = (): Database.Database => {
-    if (database) return database
+    if (database && database.open) return database
     const userDataPath = getUserDataPath()
     mkdirSync(userDataPath, { recursive: true })
     if (!encryptionKey) throw new Error('Database protection is not ready. Restart Point One and try again.')
@@ -593,8 +593,10 @@ export function createDocumentStore(getUserDataPath: () => string) {
 
     reset(): void {
       const path = getDatabasePath()
-      database?.pragma('wal_checkpoint(TRUNCATE)')
-      database?.close()
+      if (database?.open) {
+        try { database.pragma('wal_checkpoint(TRUNCATE)') } catch {}
+        try { database.close() } catch {}
+      }
       database = undefined
       rmSync(`${path}-wal`, { force: true })
       rmSync(`${path}-shm`, { force: true })
@@ -773,9 +775,21 @@ export function createDocumentStore(getUserDataPath: () => string) {
         throw error
       }
 
-      database?.pragma('wal_checkpoint(TRUNCATE)'); database?.close(); database = undefined
-      rmSync(`${target}-wal`, { force: true }); rmSync(`${target}-shm`, { force: true }); rmSync(rollback, { force: true })
       try {
+        if (database?.open) {
+          try {
+            database.pragma('wal_checkpoint(TRUNCATE)')
+          } catch (checkpointError) {
+            console.warn('Live database checkpoint before restore failed; proceeding with close', checkpointError)
+          }
+          try {
+            database.close()
+          } catch (closeError) {
+            console.warn('Live database close warning before restore', closeError)
+          }
+        }
+        database = undefined
+        rmSync(`${target}-wal`, { force: true }); rmSync(`${target}-shm`, { force: true }); rmSync(rollback, { force: true })
         if (existsSync(target)) renameSync(target, rollback)
         renameSync(temp, target)
         if (!encryptionKey) throw new Error('Database protection is not ready. Restart Point One and try again.')
@@ -783,12 +797,30 @@ export function createDocumentStore(getUserDataPath: () => string) {
         initialize(database)
         rmSync(rollback, { force: true })
       } catch (error) {
-        database?.close(); database = undefined
+        if (database?.open) {
+          try { database.close() } catch {}
+        }
+        database = undefined
         rmSync(target, { force: true }); rmSync(`${target}-wal`, { force: true }); rmSync(`${target}-shm`, { force: true })
-        if (existsSync(rollback)) renameSync(rollback, target)
-        if (!encryptionKey) throw new Error('Database protection is not ready. Restart Point One and try again.')
-        database = openEncryptedDatabase(target, encryptionKey); initialize(database)
+        if (existsSync(rollback)) {
+          try {
+            renameSync(rollback, target)
+          } catch (rollbackRenameError) {
+            console.error('Failed to restore database from rollback backup', rollbackRenameError)
+          }
+        }
+        if (encryptionKey && existsSync(target)) {
+          try {
+            database = openEncryptedDatabase(target, encryptionKey)
+            initialize(database)
+          } catch (reopenError) {
+            console.error('Failed to reopen database after restore error', reopenError)
+          }
+        }
         throw error
+      } finally {
+        rmSync(temp, { force: true }); rmSync(`${temp}-wal`, { force: true }); rmSync(`${temp}-shm`, { force: true })
+        rmSync(rollback, { force: true })
       }
     },
     list(): SavedInvoice[] {
