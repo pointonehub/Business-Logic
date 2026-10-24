@@ -1,4 +1,4 @@
-import type { ChangeEvent } from 'react'
+import { useState, useEffect, type ChangeEvent } from 'react'
 import {
   type DocumentDefaults,
   type DocumentKind,
@@ -131,6 +131,19 @@ export default function InvoiceEditor({
   onOpenSettings,
   onOpenAppearance,
 }: Props) {
+  const [isTableEnlarged, setIsTableEnlarged] = useState(false)
+
+  useEffect(() => {
+    if (!isTableEnlarged) return
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setIsTableEnlarged(false)
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [isTableEnlarged])
+
   const isTemplatedMode =
     previewMode === 'template' &&
     Boolean(matchingTemplate?.layoutPlan?.slots && matchingTemplate.layoutPlan.slots.length > 0)
@@ -146,6 +159,18 @@ export default function InvoiceEditor({
           return `minmax(${minW}, ${Math.max(1, Math.round(c.widthPercent))}fr)`
         })
         .join(' ') + ' 28px'
+    )
+  }
+
+  const getEnlargedColsGridTemplate = (cols: TableColumnMapping[]) => {
+    return (
+      cols
+        .map((c) => {
+          const role = c.role || inferTableColumnRole(c.label, c.key)
+          const minW = role === 'quantity' ? '75px' : role === 'description' ? '240px' : '100px'
+          return `minmax(${minW}, ${Math.max(1, Math.round(c.widthPercent))}fr)`
+        })
+        .join(' ') + ' 44px'
     )
   }
 
@@ -529,12 +554,45 @@ export default function InvoiceEditor({
 
                   {/* Templated Line Items Table */}
                   <section className="form-card">
-                    <div className="form-section-heading">
-                      <span className="step-number">02</span>
-                      <div>
-                        <h2>Line Items Table</h2>
-                        <p>Amounts update your totals and live document layout automatically.</p>
+                    <div className="form-section-heading" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                        <span className="step-number">02</span>
+                        <div>
+                          <h2>Line Items Table</h2>
+                          <p>Amounts update your totals and live document layout automatically.</p>
+                        </div>
                       </div>
+                      <button
+                        type="button"
+                        className="enlarge-table-trigger-btn"
+                        onClick={() => setIsTableEnlarged(true)}
+                        title="Enlarge table to view and input all fields with ease"
+                      >
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round">
+                          <polyline points="15 3 21 3 21 9" />
+                          <polyline points="9 21 3 21 3 15" />
+                          <line x1="21" y1="3" x2="14" y2="10" />
+                          <line x1="3" y1="21" x2="10" y2="14" />
+                        </svg>
+                        <span>Enlarge Table</span>
+                      </button>
+                    </div>
+
+                    <div
+                      className="table-enlarge-hint"
+                      onClick={() => setIsTableEnlarged(true)}
+                      role="button"
+                      tabIndex={0}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault()
+                          setIsTableEnlarged(true)
+                        }
+                      }}
+                      title="Click to enlarge table for easy input"
+                    >
+                      <span><span className="hint-icon">⛶</span> Click table or here to enlarge for easy full-width input</span>
+                      <span className="hint-arrow">↗ Full View</span>
                     </div>
 
                     {templateColumns.length > 0 ? (
@@ -556,16 +614,19 @@ export default function InvoiceEditor({
                         >
                           <div
                             className="templated-items-header"
+                            onClick={() => setIsTableEnlarged(true)}
+                            title="Click header to enlarge table view"
                             style={{
                               display: 'grid',
                               gridTemplateColumns: getColsGridTemplate(templateColumns),
                               gap: '8px',
-                              padding: '6px 0',
+                              padding: '6px 4px',
                               borderBottom: '1.5px solid #e2e8f0',
                               fontWeight: 700,
                               fontSize: '11px',
                               color: '#475569',
                               textTransform: 'uppercase',
+                              cursor: 'pointer',
                             }}
                           >
                             {templateColumns.map((col) => {
@@ -710,7 +771,12 @@ export default function InvoiceEditor({
                       </div>
                     ) : (
                       <>
-                        <div className="items-label-row">
+                        <div
+                          className="items-label-row"
+                          onClick={() => setIsTableEnlarged(true)}
+                          style={{ cursor: 'pointer' }}
+                          title="Click header to enlarge table view"
+                        >
                           <span>Description</span>
                           <span>Qty</span>
                           <span>Unit price</span>
@@ -1212,6 +1278,374 @@ export default function InvoiceEditor({
                 onChangeReason={setVoidReasonInput}
                 onConfirm={onVoidIssuedInvoice}
               />
+
+              {/* Enlarged Table Full-Screen Modal */}
+              {isTableEnlarged && (
+                <div
+                  className="enlarged-table-backdrop"
+                  onClick={(e) => {
+                    if (e.target === e.currentTarget) setIsTableEnlarged(false)
+                  }}
+                >
+                  <div
+                    className="enlarged-table-dialog"
+                    role="dialog"
+                    aria-modal="true"
+                    aria-labelledby="enlarged-table-title"
+                  >
+                    <div className="enlarged-table-header">
+                      <div>
+                        <span className="enlarged-table-eyebrow">TABLE EDITOR • FULL VIEW</span>
+                        <h2 id="enlarged-table-title">Line Items Table</h2>
+                        <p>Spacious editor with full visibility over all columns, quantities, and totals.</p>
+                      </div>
+                      <button
+                        type="button"
+                        className="enlarged-table-close-btn"
+                        onClick={() => setIsTableEnlarged(false)}
+                        title="Done editing (Esc)"
+                      >
+                        <span>Done Editing</span>
+                        <span className="close-x">✕</span>
+                      </button>
+                    </div>
+
+                    <div className="enlarged-table-body">
+                      {isTemplatedMode && templateColumns.length > 0 ? (
+                        <div className="enlarged-table-scroll-area">
+                          <div style={{ minWidth: `${Math.max(650, templateColumns.length * 130)}px` }}>
+                            <div
+                              className="enlarged-grid-header"
+                              style={{
+                                gridTemplateColumns: getEnlargedColsGridTemplate(templateColumns),
+                              }}
+                            >
+                              {templateColumns.map((col) => {
+                                const role = col.role || inferTableColumnRole(col.label, col.key)
+                                const isNumeric = role === 'quantity' || role === 'unit_price' || role === 'total'
+                                return (
+                                  <div
+                                    key={`enlarged-hdr-${col.id}`}
+                                    style={{
+                                      textAlign: isNumeric ? 'right' : 'left',
+                                      display: 'flex',
+                                      flexDirection: 'column',
+                                      gap: '2px',
+                                      alignItems: isNumeric ? 'flex-end' : 'flex-start',
+                                    }}
+                                  >
+                                    <span style={{ fontWeight: 700, fontSize: '12px', color: '#1e293b' }}>
+                                      {col.label}
+                                    </span>
+                                    <span
+                                      style={{
+                                        fontSize: '9px',
+                                        fontWeight: 600,
+                                        color: '#64748b',
+                                        textTransform: 'uppercase',
+                                        letterSpacing: '0.4px',
+                                      }}
+                                    >
+                                      {role.replace('_', ' ')}
+                                    </span>
+                                  </div>
+                                )
+                              })}
+                              <span style={{ width: '36px' }} />
+                            </div>
+
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                              {items.map((item) => (
+                                <div
+                                  className="enlarged-grid-row"
+                                  key={`enlarged-row-${item.id}`}
+                                  style={{
+                                    gridTemplateColumns: getEnlargedColsGridTemplate(templateColumns),
+                                  }}
+                                >
+                                  {templateColumns.map((col) => {
+                                    const role = col.role || inferTableColumnRole(col.label, col.key)
+
+                                    if (role === 'total') {
+                                      const lineTotal = (
+                                        (Number(item.quantity) || 0) * (Number(item.unitPrice) || 0)
+                                      ).toFixed(2)
+                                      return (
+                                        <input
+                                          key={`enlarged-${col.id}`}
+                                          readOnly
+                                          value={lineTotal}
+                                          style={{
+                                            background: '#f8fafc',
+                                            fontWeight: 600,
+                                            textAlign: 'right',
+                                            color: '#1e293b',
+                                          }}
+                                          placeholder="0.00"
+                                          tabIndex={-1}
+                                          title="Auto-calculated (Qty × Unit Price)"
+                                        />
+                                      )
+                                    }
+                                    if (role === 'quantity') {
+                                      return (
+                                        <input
+                                          key={`enlarged-${col.id}`}
+                                          type="number"
+                                          min="0"
+                                          step="1"
+                                          value={item.quantity}
+                                          onChange={(e) => updateItem(item.id, 'quantity', e.target.value)}
+                                          placeholder={col.label}
+                                          style={{ textAlign: 'right' }}
+                                        />
+                                      )
+                                    }
+                                    if (role === 'unit_price') {
+                                      return (
+                                        <input
+                                          key={`enlarged-${col.id}`}
+                                          type="number"
+                                          min="0"
+                                          step="0.01"
+                                          value={item.unitPrice}
+                                          onChange={(e) => updateItem(item.id, 'unitPrice', e.target.value)}
+                                          placeholder="0.00"
+                                          style={{ textAlign: 'right' }}
+                                        />
+                                      )
+                                    }
+                                    if (role === 'description') {
+                                      return (
+                                        <input
+                                          key={`enlarged-${col.id}`}
+                                          type="text"
+                                          value={item.description}
+                                          onChange={(e) => updateItem(item.id, 'description', e.target.value)}
+                                          placeholder={col.label}
+                                        />
+                                      )
+                                    }
+                                    return (
+                                      <input
+                                        key={`enlarged-${col.id}`}
+                                        type="text"
+                                        value={
+                                          item.customColumns?.[col.key] ||
+                                          item.customColumns?.[col.id] ||
+                                          ''
+                                        }
+                                        onChange={(e) => {
+                                          const val = e.target.value
+                                          setItems((curr) =>
+                                            curr.map((it) =>
+                                              it.id === item.id
+                                                ? {
+                                                    ...it,
+                                                    customColumns: {
+                                                      ...(it.customColumns || {}),
+                                                      [col.key]: val,
+                                                      [col.id]: val,
+                                                    },
+                                                  }
+                                                : it,
+                                            ),
+                                          )
+                                          setIsDirty(true)
+                                        }}
+                                        placeholder={col.label}
+                                      />
+                                    )
+                                  })}
+                                  <button
+                                    className="enlarged-row-remove-btn"
+                                    type="button"
+                                    disabled={items.length === 1}
+                                    onClick={() => {
+                                      setItems((curr) => curr.filter((it) => it.id !== item.id))
+                                      setIsDirty(true)
+                                    }}
+                                    title="Remove row"
+                                  >
+                                    ×
+                                  </button>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="enlarged-table-scroll-area">
+                          <div style={{ minWidth: '600px' }}>
+                            <div
+                              className="enlarged-grid-header"
+                              style={{
+                                gridTemplateColumns: 'minmax(280px, 3fr) minmax(90px, 1fr) minmax(130px, 1.2fr) minmax(130px, 1.2fr) 44px',
+                              }}
+                            >
+                              <span style={{ fontWeight: 700, fontSize: '12px', color: '#1e293b' }}>DESCRIPTION</span>
+                              <span style={{ fontWeight: 700, fontSize: '12px', color: '#1e293b', textAlign: 'right' }}>QTY</span>
+                              <span style={{ fontWeight: 700, fontSize: '12px', color: '#1e293b', textAlign: 'right' }}>UNIT PRICE</span>
+                              <span style={{ fontWeight: 700, fontSize: '12px', color: '#1e293b', textAlign: 'right' }}>TOTAL</span>
+                              <span style={{ width: '36px' }} />
+                            </div>
+
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                              {items.map((item) => {
+                                const lineTotal = (
+                                  (Number(item.quantity) || 0) * (Number(item.unitPrice) || 0)
+                                ).toFixed(2)
+                                return (
+                                  <div
+                                    className="enlarged-grid-row"
+                                    key={`enlarged-std-${item.id}`}
+                                    style={{
+                                      gridTemplateColumns: 'minmax(280px, 3fr) minmax(90px, 1fr) minmax(130px, 1.2fr) minmax(130px, 1.2fr) 44px',
+                                    }}
+                                  >
+                                    <input
+                                      type="text"
+                                      value={item.description}
+                                      onChange={(e) => updateItem(item.id, 'description', e.target.value)}
+                                      placeholder="Product or service description"
+                                    />
+                                    <input
+                                      type="number"
+                                      min="0"
+                                      step="1"
+                                      value={item.quantity}
+                                      onChange={(e) => updateItem(item.id, 'quantity', e.target.value)}
+                                      style={{ textAlign: 'right' }}
+                                    />
+                                    <input
+                                      type="number"
+                                      min="0"
+                                      step="0.01"
+                                      value={item.unitPrice}
+                                      onChange={(e) => updateItem(item.id, 'unitPrice', e.target.value)}
+                                      placeholder="0.00"
+                                      style={{ textAlign: 'right' }}
+                                    />
+                                    <input
+                                      readOnly
+                                      value={lineTotal}
+                                      style={{
+                                        background: '#f8fafc',
+                                        fontWeight: 600,
+                                        textAlign: 'right',
+                                        color: '#1e293b',
+                                      }}
+                                      tabIndex={-1}
+                                    />
+                                    <button
+                                      className="enlarged-row-remove-btn"
+                                      type="button"
+                                      disabled={items.length === 1}
+                                      onClick={() => {
+                                        setItems((curr) => curr.filter((it) => it.id !== item.id))
+                                        setIsDirty(true)
+                                      }}
+                                      title="Remove row"
+                                    >
+                                      ×
+                                    </button>
+                                  </div>
+                                )
+                              })}
+                            </div>
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="enlarged-table-actions">
+                        <button
+                          type="button"
+                          className="enlarged-add-btn"
+                          onClick={() => {
+                            setItems((current) => [
+                              ...current,
+                              {
+                                id: `${Date.now()}-${Math.random()}`,
+                                description: '',
+                                quantity: '1',
+                                unitPrice: '',
+                                customColumns: {},
+                              },
+                            ])
+                            setIsDirty(true)
+                          }}
+                        >
+                          ＋ Add Line Item
+                        </button>
+                      </div>
+
+                      <div className="enlarged-table-summary">
+                        <div className="enlarged-pricing-settings">
+                          <label className="field">
+                            <span>Currency</span>
+                            <select name="currency" value={details.currency} onChange={updateDetails}>
+                              <optgroup label="Popular Currencies">
+                                {POPULAR_CURRENCIES.map((c) => (
+                                  <option key={`pop-enlarged-${c.code}`} value={c.code}>
+                                    {c.code} — {c.name} ({c.symbol})
+                                  </option>
+                                ))}
+                              </optgroup>
+                              <optgroup label="All World Currencies (A–Z)">
+                                {WORLD_CURRENCIES.map((c) => (
+                                  <option key={`w-enlarged-${c.code}`} value={c.code}>
+                                    {c.code} — {c.name} ({c.symbol})
+                                  </option>
+                                ))}
+                              </optgroup>
+                            </select>
+                          </label>
+                          <label className="field">
+                            <span>Tax rate (%)</span>
+                            <input
+                              name="taxRate"
+                              type="number"
+                              min="0"
+                              max="100"
+                              step="0.1"
+                              value={details.taxRate}
+                              onChange={updateDetails}
+                            />
+                          </label>
+                        </div>
+
+                        <div className="enlarged-totals-card">
+                          <div className="totals-row">
+                            <span>Subtotal</span>
+                            <strong>{currencyFormat.format(totals.subtotal)}</strong>
+                          </div>
+                          <div className="totals-row">
+                            <span>Tax ({details.taxRate}%)</span>
+                            <strong>{currencyFormat.format(totals.tax)}</strong>
+                          </div>
+                          <div className="totals-row grand-total">
+                            <span>Total Due</span>
+                            <strong>{currencyFormat.format(totals.total)}</strong>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="enlarged-table-footer">
+                      <span className="enlarged-footer-hint">
+                        Tip: Press <kbd>ESC</kbd> or click <strong>Done Editing</strong> to return to document editor
+                      </span>
+                      <button
+                        type="button"
+                        className="enlarged-table-close-btn"
+                        onClick={() => setIsTableEnlarged(false)}
+                      >
+                        Done Editing ✕
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
 
               {!canExport && (
                 <p className="export-hint">
