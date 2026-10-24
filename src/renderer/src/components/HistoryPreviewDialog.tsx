@@ -280,6 +280,7 @@ export default function HistoryPreviewDialog({
                         maxHeight: `${maxAvailableHeightPct}%`,
                         display: 'flex',
                         flexDirection: 'column',
+                        overflow: 'hidden',
                         pointerEvents: 'none',
                         zIndex: 15,
                       }}

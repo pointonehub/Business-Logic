@@ -214,21 +214,19 @@ export default function InvoiceEditor({
       return sum + 37 + extraPx
     }, 0)
 
-    // With dynamic auto-fit (which scales down to 0.65x / min 20px row),
-    // maximum allowable content is: availHeightPx / 0.70
-    const maxCapacityPx = availHeightPx / 0.70
-    const remainingSpacePx = Math.max(0, maxCapacityPx - totalNeededPx)
+    // Strict boundary enforcement: remaining space must accommodate at least another 37px row
+    const remainingSpacePx = Math.max(0, availHeightPx - totalNeededPx)
 
     // Table is at capacity if:
-    // 1. Remaining space cannot fit another row (~24px), OR
-    // 2. Total needed height reaches maximum dynamic capacity, OR
-    // 3. Item count reaches explicit maxRows limit if set
+    // 1. Remaining space cannot fit another 37px row, OR
+    // 2. Total needed height plus another 37px row would exceed the original table height, OR
+    // 3. Item count reaches explicit maxRows limit if configured
     const isAtCapacity =
-      remainingSpacePx < 24 ||
-      totalNeededPx >= maxCapacityPx ||
+      remainingSpacePx < 37 ||
+      totalNeededPx + 37 > availHeightPx ||
       (table.maxRows ? items.length >= table.maxRows : false)
 
-    const maxRowsEstimate = table.maxRows || Math.max(1, Math.floor(maxCapacityPx / 37))
+    const maxRowsEstimate = table.maxRows || Math.max(1, Math.floor(availHeightPx / 37))
     const remainingSpacePct = (remainingSpacePx / 1120) * 100
 
     return {

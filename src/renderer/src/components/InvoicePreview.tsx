@@ -323,6 +323,7 @@ export default function InvoicePreview({
                           maxHeight: `${maxAvailableHeightPct}%`,
                           display: 'flex',
                           flexDirection: 'column',
+                          overflow: 'hidden',
                           pointerEvents: 'none',
                           zIndex: 15,
                         }}
