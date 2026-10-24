@@ -2838,7 +2838,7 @@ export default function TemplatesView({
                     {isSavingTemplate ? (
                       <>💾 Saving Preset…</>
                     ) : saveTemplateSuccess ? (
-                      <>✓ Preset Saved to DB</>
+                      <>✓ Preset Saved</>
                     ) : (
                       <>💾 Save Preset</>
                     )}
@@ -2972,7 +2972,7 @@ export default function TemplatesView({
                   gap: '6px',
                 }}
               >
-                {isSavingTemplate ? 'Saving Preset…' : saveTemplateSuccess ? '✓ Preset Saved to DB' : '💾 Save Preset'}
+                {isSavingTemplate ? 'Saving Preset…' : saveTemplateSuccess ? '✓ Preset Saved' : '💾 Save Preset'}
               </button>
 
               <button
