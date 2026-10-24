@@ -1202,24 +1202,6 @@ export default function InvoiceEditor({
             <aside className="preview-column">
               <div className="preview-toolbar">
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <div className="preview-mode-toggle">
-                    <button
-                      type="button"
-                      className={previewMode === 'generated' ? 'active' : ''}
-                      onClick={() => onChangePreviewMode('generated')}
-                      title="View standard layout"
-                    >
-                      <span>▦</span> Standard
-                    </button>
-                    <button
-                      type="button"
-                      className={previewMode === 'template' ? 'active' : ''}
-                      onClick={() => onChangePreviewMode('template')}
-                      title="View uploaded document template"
-                    >
-                      <span>▧</span> Template
-                    </button>
-                  </div>
                   <span className={`draft-badge status-${documentStatus}`}>
                     {documentStatus.toUpperCase()}
                   </span>
