@@ -1,16 +1,18 @@
 import { useEffect, useState, useRef, type DragEvent } from 'react'
-import type {
-  DocumentTemplate,
-  DocumentTemplateContent,
-  OcrBoundingBox,
-  OcrDetectedBlock,
-  SemanticSlotRole,
-  TableColumnMapping,
-  TemplateKind,
-  TemplateLayoutPlan,
-  TemplateOcrResult,
-  TemplateSlotMapping,
-  TemplateTableLayout,
+import {
+  type DocumentTemplate,
+  type DocumentTemplateContent,
+  type OcrBoundingBox,
+  type OcrDetectedBlock,
+  type SemanticSlotRole,
+  type TableColumnMapping,
+  type TableColumnRole,
+  type TemplateKind,
+  type TemplateLayoutPlan,
+  type TemplateOcrResult,
+  type TemplateSlotMapping,
+  type TemplateTableLayout,
+  inferTableColumnRole,
 } from '../../../shared/invoice'
 import { generateAdaptiveLayoutPlan } from '../../../shared/spatial-mapper'
 
@@ -73,13 +75,26 @@ function slugifyVariableKey(label: string, isCheckbox = false): string {
   if (clean.includes('customer id') || clean.includes('client id') || clean.includes('account #') || clean.includes('account no')) {
     return 'customer_id'
   }
-  if (clean === 'subtotal' || clean.includes('sub total') || clean.includes('sub-total')) {
+  if (
+    clean === 'subtotal' ||
+    clean.includes('sub total') ||
+    clean.includes('sub-total') ||
+    clean.includes('excluding vat') ||
+    clean.includes('net total')
+  ) {
     return 'subtotal'
   }
   if (clean === 'tax' || clean.includes('vat') || clean.includes('sales tax')) {
     return 'tax'
   }
-  if (clean === 'total' || clean.includes('grand total') || clean.includes('balance due')) {
+  if (
+    clean === 'total' ||
+    clean.includes('grand total') ||
+    clean.includes('balance due') ||
+    clean.includes('gross total') ||
+    clean.includes('amount payable') ||
+    clean.includes('amount due')
+  ) {
     return 'total'
   }
   if (clean.includes('note') || clean.includes('term') || clean.includes('instruction')) {
@@ -207,6 +222,7 @@ function detectColumnsFromHeaderStrip(
     const xPercent = splitPoints[idx]
     const widthPercent = Number(Math.max(4, splitPoints[idx + 1] - splitPoints[idx]).toFixed(1))
     const key = slugifyVariableKey(cleanLabel)
+    const role = inferTableColumnRole(cleanLabel, key)
 
     return {
       id: `col-${Date.now()}-${idx + 1}`,
@@ -214,6 +230,7 @@ function detectColumnsFromHeaderStrip(
       label: cleanLabel,
       xPercent,
       widthPercent,
+      role,
     }
   })
 
@@ -1363,6 +1380,7 @@ export default function TemplatesView({
       label,
       xPercent: 0,
       widthPercent: 15,
+      role: 'custom',
     }
 
     const totalOld = currentTable.columns.reduce((sum, c) => sum + c.widthPercent, 0)
@@ -1424,11 +1442,13 @@ export default function TemplatesView({
       if (c.id !== colId) return c
       const nextLabel = updates.label !== undefined ? updates.label : c.label
       const nextKey = updates.label !== undefined ? slugifyVariableKey(nextLabel) : (updates.key || c.key)
+      const nextRole = updates.role !== undefined ? updates.role : (c.role || inferTableColumnRole(nextLabel, nextKey))
       return {
         ...c,
         ...updates,
         label: nextLabel,
         key: nextKey,
+        role: nextRole,
       }
     })
     const updatedTable: TemplateTableLayout = { ...currentTable, columns: updatedCols }
@@ -3099,6 +3119,21 @@ export default function TemplatesView({
                         onChange={(e) => handleUpdateTableColumn(col.id, { label: e.target.value })}
                         placeholder="Column Name"
                       />
+                      <select
+                        className="table-col-role-select"
+                        value={col.role || inferTableColumnRole(col.label, col.key)}
+                        onChange={(e) =>
+                          handleUpdateTableColumn(col.id, { role: e.target.value as TableColumnRole })
+                        }
+                        title="Column role and calculation behavior"
+                      >
+                        <option value="description">Description</option>
+                        <option value="quantity">Quantity (Qty)</option>
+                        <option value="unit_price">Unit Price / Rate</option>
+                        <option value="total">Line Total (Net Value)</option>
+                        <option value="item_no">Item # / S/N</option>
+                        <option value="custom">Custom Text Column</option>
+                      </select>
                       <div className="col-width-box">
                         <input
                           type="number"

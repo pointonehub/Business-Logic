@@ -59,12 +59,100 @@ export type TemplateSlotMapping = {
   group?: string
 }
 
+export type TableColumnRole =
+  | 'description'
+  | 'quantity'
+  | 'unit_price'
+  | 'total'
+  | 'item_no'
+  | 'custom'
+
 export type TableColumnMapping = {
   id: string
   key: 'item_no' | 'description' | 'quantity' | 'unit_price' | 'total' | string
   label: string
   xPercent: number
   widthPercent: number
+  role?: TableColumnRole
+}
+
+export function inferTableColumnRole(label: string, key?: string): TableColumnRole {
+  const l = (label || '').toLowerCase().trim()
+  const k = (key || '').toLowerCase().trim()
+  const text = `${l} ${k}`
+
+  // Line total / amount / net value / extended / charges
+  if (
+    text.includes('net value') ||
+    text.includes('line total') ||
+    text.includes('ext price') ||
+    text.includes('ext.') ||
+    text.includes('extended') ||
+    text.includes('charges') ||
+    text.includes('total') ||
+    text.includes('amount') ||
+    text.includes('value')
+  ) {
+    if ((text.includes('unit') || text.includes('rate')) && !text.includes('total') && !text.includes('net value')) {
+      return 'unit_price'
+    }
+    return 'total'
+  }
+
+  // Unit price / Rate / Net Price / Tariff / Cost
+  if (
+    text.includes('unit price') ||
+    text.includes('net price') ||
+    text.includes('price') ||
+    text.includes('rate') ||
+    text.includes('cost') ||
+    text.includes('tariff')
+  ) {
+    return 'unit_price'
+  }
+
+  // Quantity / Hours / Units / Count
+  if (
+    text.includes('qty') ||
+    text.includes('quantity') ||
+    text.includes('hours') ||
+    text.includes('hrs') ||
+    text.includes('units') ||
+    text.includes('count')
+  ) {
+    return 'quantity'
+  }
+
+  // Description / Details / Particulars
+  if (
+    text.includes('description') ||
+    text.includes('particular') ||
+    text.includes('item') ||
+    text.includes('detail') ||
+    text.includes('service') ||
+    text.includes('product') ||
+    text.includes('fitment')
+  ) {
+    return 'description'
+  }
+
+  // Item number / Serial number
+  if (
+    text.includes('item_no') ||
+    text.includes('part_no') ||
+    text.includes('s/n') ||
+    text.includes('serial') ||
+    text.includes('item #') ||
+    text.includes('part #') ||
+    text === '#' ||
+    text === 'no.' ||
+    text === 'no' ||
+    text === 's/no'
+  ) {
+    return 'item_no'
+  }
+
+  return 'custom'
 }
 
 export type TemplateTableLayout = {

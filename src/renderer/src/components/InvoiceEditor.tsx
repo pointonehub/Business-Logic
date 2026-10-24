@@ -1,15 +1,16 @@
 import type { ChangeEvent } from 'react'
-import type {
-  DocumentDefaults,
-  DocumentKind,
-  DocumentStatus,
-  DocumentTemplate,
-  DocumentTemplateContent,
-  InvoiceDetails,
-  LineItem,
-  SavedInvoice,
-  TableColumnMapping,
-  TemplateSlotMapping,
+import {
+  type DocumentDefaults,
+  type DocumentKind,
+  type DocumentStatus,
+  type DocumentTemplate,
+  type DocumentTemplateContent,
+  type InvoiceDetails,
+  type LineItem,
+  type SavedInvoice,
+  type TableColumnMapping,
+  type TemplateSlotMapping,
+  inferTableColumnRole,
 } from '../../../shared/invoice'
 import type { DocumentTypeEntry } from '../utils'
 import { localDate } from '../utils'
@@ -519,10 +520,9 @@ export default function InvoiceEditor({
                               }}
                             >
                               {templateColumns.map((col) => {
-                                const k = col.key.toLowerCase()
-                                const l = col.label.toLowerCase()
+                                const role = col.role || inferTableColumnRole(col.label, col.key)
 
-                                if (k.includes('total') || l.includes('total') || l.includes('amount')) {
+                                if (role === 'total') {
                                   const lineTotal = (
                                     (Number(item.quantity) || 0) * (Number(item.unitPrice) || 0)
                                   ).toFixed(2)
@@ -540,12 +540,7 @@ export default function InvoiceEditor({
                                     />
                                   )
                                 }
-                                if (
-                                  k.includes('qty') ||
-                                  k.includes('quantity') ||
-                                  l.includes('qty') ||
-                                  l.includes('quantity')
-                                ) {
+                                if (role === 'quantity') {
                                   return (
                                     <input
                                       key={col.id}
@@ -557,13 +552,7 @@ export default function InvoiceEditor({
                                     />
                                   )
                                 }
-                                if (
-                                  k.includes('unit_price') ||
-                                  k.includes('price') ||
-                                  l.includes('price') ||
-                                  l.includes('rate') ||
-                                  l.includes('cost')
-                                ) {
+                                if (role === 'unit_price') {
                                   return (
                                     <input
                                       key={col.id}
@@ -576,12 +565,7 @@ export default function InvoiceEditor({
                                     />
                                   )
                                 }
-                                if (
-                                  k.includes('description') ||
-                                  l.includes('description') ||
-                                  l.includes('fitment') ||
-                                  l.includes('item')
-                                ) {
+                                if (role === 'description') {
                                   return (
                                     <input
                                       key={col.id}

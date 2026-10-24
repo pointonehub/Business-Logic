@@ -1,12 +1,13 @@
-import type {
-  DocumentKind,
-  DocumentStatus,
-  DocumentTemplate,
-  DocumentTemplateContent,
-  InvoiceDetails,
-  LineItem,
-  TableColumnMapping,
-  TemplateSlotMapping,
+import {
+  type DocumentKind,
+  type DocumentStatus,
+  type DocumentTemplate,
+  type DocumentTemplateContent,
+  type InvoiceDetails,
+  type LineItem,
+  type TableColumnMapping,
+  type TemplateSlotMapping,
+  inferTableColumnRole,
 } from '../../../shared/invoice'
 import { roundMoney } from '../utils'
 
@@ -79,23 +80,22 @@ export function getColumnPreviewValue(
   rIdx: number,
   _currency: string,
 ): string {
-  const k = col.key.toLowerCase()
-  const l = col.label.toLowerCase()
+  const role = col.role || inferTableColumnRole(col.label, col.key)
 
-  if (k.includes('item_no') || k.includes('part_no') || l.includes('part') || l.includes('item no') || l.includes('s/n') || l.includes('#')) {
+  if (role === 'item_no') {
     return item.customColumns?.[col.key] || item.customColumns?.[col.id] || String(rIdx + 1)
   }
-  if (k.includes('description') || l.includes('description') || l.includes('item') || l.includes('fitment')) {
+  if (role === 'description') {
     return item.description
   }
-  if (k.includes('quantity') || k.includes('qty') || l.includes('qty') || l.includes('quantity')) {
+  if (role === 'quantity') {
     return item.quantity
   }
-  if (k.includes('unit_price') || k.includes('price') || l.includes('price') || l.includes('rate') || l.includes('cost')) {
+  if (role === 'unit_price') {
     const p = Number(item.unitPrice)
     return Number.isFinite(p) ? p.toFixed(2) : item.unitPrice
   }
-  if (k.includes('total') || k.includes('amount') || l.includes('total') || l.includes('amount')) {
+  if (role === 'total') {
     const q = Number(item.quantity) || 0
     const p = Number(item.unitPrice) || 0
     return (q * p).toFixed(2)
@@ -104,11 +104,8 @@ export function getColumnPreviewValue(
 }
 
 export function isNumericCol(col: TableColumnMapping): boolean {
-  const k = col.key.toLowerCase()
-  const l = col.label.toLowerCase()
-  return ['qty', 'quantity', 'price', 'unit_price', 'total', 'amount', 'rate'].some(
-    (term) => k.includes(term) || l.includes(term),
-  )
+  const role = col.role || inferTableColumnRole(col.label, col.key)
+  return role === 'quantity' || role === 'unit_price' || role === 'total' || role === 'item_no'
 }
 
 type Props = {
