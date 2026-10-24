@@ -384,7 +384,7 @@ export default function InvoiceEditor({
                       <strong style={{ fontSize: '12.5px', color: '#1e293b', display: 'block' }}>
                         {previewMode === 'template'
                           ? `Templated Mode · ${matchingTemplate.name}`
-                          : 'Standard Generated Mode'}
+                          : 'Standard Mode'}
                       </strong>
                       <small style={{ fontSize: '11px', color: '#64748b' }}>
                         {previewMode === 'template'
@@ -1207,9 +1207,9 @@ export default function InvoiceEditor({
                       type="button"
                       className={previewMode === 'generated' ? 'active' : ''}
                       onClick={() => onChangePreviewMode('generated')}
-                      title="View standard generated layout"
+                      title="View standard layout"
                     >
-                      <span>▦</span> Generated
+                      <span>▦</span> Standard
                     </button>
                     <button
                       type="button"
