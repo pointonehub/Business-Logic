@@ -1158,7 +1158,8 @@ button:disabled { cursor: not-allowed; }
   align-items: flex-start;
   overflow-y: auto;
   max-height: calc(100vh - 250px);
-  padding: 8px 4px;
+  padding: 8px 12px 140px 12px;
+  scroll-behavior: auto;
 }
 .ocr-paper-viewport {
   position: relative;
@@ -1850,7 +1851,8 @@ button:disabled { cursor: not-allowed; }
   justify-content: center;
   background: #0d1017;
   border-radius: 8px;
-  padding: 24px;
+  padding: 24px 24px 140px 24px;
+  scroll-behavior: auto;
 }
 .ocr-enlarge-viewport {
   position: relative;

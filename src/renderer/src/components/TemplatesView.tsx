@@ -843,16 +843,29 @@ export default function TemplatesView({
     }
   }
 
-  // Active Click & Drag Drawing mouse listener on window
+  // Active Click & Drag Drawing mouse listener on window with Edge Auto-Scroll
   useEffect(() => {
-    if (!isDrawing) return
+    if (!isDrawing || !drawStart) return
 
-    const handleWindowMouseMove = (e: MouseEvent) => {
+    const mousePosRef = { clientX: 0, clientY: 0, hasPos: false }
+    const latestSnapRef = { current: snappedBox }
+    let animFrameId: number | null = null
+
+    const getScrollEl = (container: HTMLElement | null): HTMLElement | null => {
+      if (!container) return null
+      return (
+        (container.closest('.ocr-enlarge-body') as HTMLElement | null) ||
+        (container.closest('.ocr-paper-stage') as HTMLElement | null) ||
+        container.parentElement
+      )
+    }
+
+    const updateCoordinates = (clientX: number, clientY: number) => {
       const container = activeContainerRef.current
       if (!container || !drawStart) return
       const rect = container.getBoundingClientRect()
-      const rawX = Math.max(0, Math.min(100, ((e.clientX - rect.left) / rect.width) * 100))
-      const rawY = Math.max(0, Math.min(100, ((e.clientY - rect.top) / rect.height) * 100))
+      const rawX = Math.max(0, Math.min(100, ((clientX - rect.left) / rect.width) * 100))
+      const rawY = Math.max(0, Math.min(100, ((clientY - rect.top) / rect.height) * 100))
       setDrawCurrent({ x: rawX, y: rawY })
 
       const currentBox: OcrBoundingBox = {
@@ -864,13 +877,63 @@ export default function TemplatesView({
 
       if (activeOcrData?.openCvBoxes && activeOcrData.openCvBoxes.length > 0) {
         const snap = findSnapBox(currentBox, activeOcrData.openCvBoxes)
+        latestSnapRef.current = snap
         setSnappedBox(snap)
       } else {
+        latestSnapRef.current = null
         setSnappedBox(null)
       }
     }
 
+    const autoScrollLoop = () => {
+      if (mousePosRef.hasPos) {
+        const container = activeContainerRef.current
+        const scrollEl = getScrollEl(container)
+        if (scrollEl) {
+          const sRect = scrollEl.getBoundingClientRect()
+          const { clientY, clientX } = mousePosRef
+          const EDGE_THRESHOLD = 75
+          let didScroll = false
+
+          if (clientY > sRect.bottom - EDGE_THRESHOLD) {
+            const dist = clientY - (sRect.bottom - EDGE_THRESHOLD)
+            const speed = Math.min(28, Math.max(3, dist * 0.35))
+            const prev = scrollEl.scrollTop
+            scrollEl.scrollTop += speed
+            if (scrollEl.scrollTop !== prev) {
+              didScroll = true
+            }
+          } else if (clientY < sRect.top + EDGE_THRESHOLD) {
+            const dist = sRect.top + EDGE_THRESHOLD - clientY
+            const speed = Math.min(28, Math.max(3, dist * 0.35))
+            const prev = scrollEl.scrollTop
+            scrollEl.scrollTop -= speed
+            if (scrollEl.scrollTop !== prev) {
+              didScroll = true
+            }
+          }
+
+          if (didScroll) {
+            updateCoordinates(clientX, clientY)
+          }
+        }
+      }
+      animFrameId = requestAnimationFrame(autoScrollLoop)
+    }
+
+    animFrameId = requestAnimationFrame(autoScrollLoop)
+
+    const handleWindowMouseMove = (e: MouseEvent) => {
+      mousePosRef.clientX = e.clientX
+      mousePosRef.clientY = e.clientY
+      mousePosRef.hasPos = true
+      updateCoordinates(e.clientX, e.clientY)
+    }
+
     const handleWindowMouseUp = (e: MouseEvent) => {
+      if (animFrameId) cancelAnimationFrame(animFrameId)
+      mousePosRef.hasPos = false
+
       const container = activeContainerRef.current
       if (!container || !drawStart) {
         setIsDrawing(false)
@@ -889,7 +952,7 @@ export default function TemplatesView({
 
       setIsDrawing(false)
 
-      const finalBox = snappedBox || drawnBox
+      const finalBox = latestSnapRef.current || drawnBox
       setSnappedBox(null)
       setDrawStart(null)
       setDrawCurrent(null)
@@ -980,21 +1043,25 @@ export default function TemplatesView({
     window.addEventListener('mousemove', handleWindowMouseMove)
     window.addEventListener('mouseup', handleWindowMouseUp)
     return () => {
+      if (animFrameId) cancelAnimationFrame(animFrameId)
       window.removeEventListener('mousemove', handleWindowMouseMove)
       window.removeEventListener('mouseup', handleWindowMouseUp)
     }
-  }, [isDrawing, drawStart, snappedBox, activeOcrData, activeLayoutPlan, activeTemplate, onSaveLayout, selectedContent, activeDrawingTool])
+  }, [isDrawing, drawStart, activeOcrData, activeLayoutPlan, activeTemplate, onSaveLayout, selectedContent, activeDrawingTool])
 
-  // Direct interactive table resizing (height/width handles on canvas)
+  // Direct interactive table resizing (height/width handles on canvas) with Edge Auto-Scroll
   useEffect(() => {
     if (!tableResizeMode || !tableResizeStart || !activeLayoutPlan?.tableLayout || !activeTemplate || !onSaveLayout) return
 
-    const handleWindowMouseMove = (e: MouseEvent) => {
+    const mousePosRef = { clientX: 0, clientY: 0, hasPos: false }
+    let animFrameId: number | null = null
+
+    const updateTableResize = (clientX: number, clientY: number) => {
       const container = activeContainerRef.current
       if (!container) return
       const rect = container.getBoundingClientRect()
-      const currentY = Math.max(0, Math.min(100, ((e.clientY - rect.top) / rect.height) * 100))
-      const currentX = Math.max(0, Math.min(100, ((e.clientX - rect.left) / rect.width) * 100))
+      const currentY = Math.max(0, Math.min(100, ((clientY - rect.top) / rect.height) * 100))
+      const currentX = Math.max(0, Math.min(100, ((clientX - rect.left) / rect.width) * 100))
 
       const currentTable = activeLayoutPlan.tableLayout!
       if (tableResizeMode === 'height') {
@@ -1029,7 +1096,54 @@ export default function TemplatesView({
       }
     }
 
+    const autoScrollLoop = () => {
+      if (mousePosRef.hasPos) {
+        const container = activeContainerRef.current
+        const scrollEl =
+          (container?.closest('.ocr-enlarge-body') as HTMLElement | null) ||
+          (container?.closest('.ocr-paper-stage') as HTMLElement | null) ||
+          container?.parentElement
+
+        if (scrollEl) {
+          const sRect = scrollEl.getBoundingClientRect()
+          const { clientY, clientX } = mousePosRef
+          const EDGE_THRESHOLD = 75
+          let didScroll = false
+
+          if (clientY > sRect.bottom - EDGE_THRESHOLD) {
+            const dist = clientY - (sRect.bottom - EDGE_THRESHOLD)
+            const speed = Math.min(28, Math.max(3, dist * 0.35))
+            const prev = scrollEl.scrollTop
+            scrollEl.scrollTop += speed
+            if (scrollEl.scrollTop !== prev) didScroll = true
+          } else if (clientY < sRect.top + EDGE_THRESHOLD) {
+            const dist = sRect.top + EDGE_THRESHOLD - clientY
+            const speed = Math.min(28, Math.max(3, dist * 0.35))
+            const prev = scrollEl.scrollTop
+            scrollEl.scrollTop -= speed
+            if (scrollEl.scrollTop !== prev) didScroll = true
+          }
+
+          if (didScroll) {
+            updateTableResize(clientX, clientY)
+          }
+        }
+      }
+      animFrameId = requestAnimationFrame(autoScrollLoop)
+    }
+
+    animFrameId = requestAnimationFrame(autoScrollLoop)
+
+    const handleWindowMouseMove = (e: MouseEvent) => {
+      mousePosRef.clientX = e.clientX
+      mousePosRef.clientY = e.clientY
+      mousePosRef.hasPos = true
+      updateTableResize(e.clientX, e.clientY)
+    }
+
     const handleWindowMouseUp = async () => {
+      if (animFrameId) cancelAnimationFrame(animFrameId)
+      mousePosRef.hasPos = false
       setTableResizeMode(null)
       setTableResizeStart(null)
       if (activeLayoutPlan?.tableLayout) {
@@ -1040,6 +1154,7 @@ export default function TemplatesView({
     window.addEventListener('mousemove', handleWindowMouseMove)
     window.addEventListener('mouseup', handleWindowMouseUp)
     return () => {
+      if (animFrameId) cancelAnimationFrame(animFrameId)
       window.removeEventListener('mousemove', handleWindowMouseMove)
       window.removeEventListener('mouseup', handleWindowMouseUp)
     }
@@ -1056,6 +1171,21 @@ export default function TemplatesView({
     e.preventDefault()
     e.dataTransfer.dropEffect = 'copy'
     const container = activeContainerRef.current || e.currentTarget
+
+    const scrollEl =
+      (container.closest('.ocr-enlarge-body') as HTMLElement | null) ||
+      (container.closest('.ocr-paper-stage') as HTMLElement | null) ||
+      container.parentElement
+
+    if (scrollEl) {
+      const sRect = scrollEl.getBoundingClientRect()
+      if (e.clientY > sRect.bottom - 60) {
+        scrollEl.scrollTop += 14
+      } else if (e.clientY < sRect.top + 60) {
+        scrollEl.scrollTop -= 14
+      }
+    }
+
     const rect = container.getBoundingClientRect()
     const rawX = Math.max(0, Math.min(100, ((e.clientX - rect.left) / rect.width) * 100))
     const rawY = Math.max(0, Math.min(100, ((e.clientY - rect.top) / rect.height) * 100))
