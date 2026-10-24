@@ -243,7 +243,14 @@ function mapRawRole(raw: string): SemanticSlotRole | null {
   if (raw.includes('customer_phone') || raw.includes('phone')) return 'customer_phone'
   if (raw.includes('customer_email') || raw.includes('email')) return 'customer_email'
   if (raw.includes('subtotal')) return 'subtotal'
-  if (raw.includes('tax') || raw.includes('vat')) return 'tax'
+  if (
+    (raw.includes('tax') || raw.includes('vat')) &&
+    !raw.includes('id') &&
+    !raw.includes('no') &&
+    !raw.includes('num') &&
+    !raw.includes('reg') &&
+    !raw.includes('tin')
+  ) return 'tax'
   if (raw.includes('total')) return 'total'
   if (raw.includes('checkbox')) return 'checkbox'
   if (raw.includes('notes') || raw.includes('term')) return 'notes'

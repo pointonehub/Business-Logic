@@ -49,12 +49,26 @@ export function getSlotPreviewValue(
   ) {
     return currencyFormat.format(totals.subtotal)
   }
+  const isTaxIdentifier =
+    label.includes('id') ||
+    label.includes('no') ||
+    label.includes('num') ||
+    label.includes('reg') ||
+    label.includes('tin') ||
+    role.includes('id') ||
+    role.includes('num') ||
+    role.includes('tin')
+
   if (
-    role === 'tax' ||
-    label.includes('sales tax') ||
-    label.includes('total vat') ||
-    label.includes('tax') ||
-    label.includes('vat')
+    !isTaxIdentifier &&
+    (role === 'tax' ||
+      label.includes('sales tax') ||
+      label.includes('total vat') ||
+      label.includes('tax amount') ||
+      label.includes('vat amount') ||
+      label.includes('total tax') ||
+      label === 'tax' ||
+      label === 'vat')
   ) {
     return currencyFormat.format(totals.tax)
   }

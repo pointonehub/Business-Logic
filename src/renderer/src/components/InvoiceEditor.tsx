@@ -273,12 +273,26 @@ export default function InvoiceEditor({
     ) {
       return currencyFormat.format(totals.subtotal)
     }
+    const isTaxIdentifier =
+      label.includes('id') ||
+      label.includes('no') ||
+      label.includes('num') ||
+      label.includes('reg') ||
+      label.includes('tin') ||
+      role.includes('id') ||
+      role.includes('num') ||
+      role.includes('tin')
+
     if (
-      role === 'tax' ||
-      label.includes('sales tax') ||
-      label.includes('total vat') ||
-      label.includes('tax') ||
-      label.includes('vat')
+      !isTaxIdentifier &&
+      (role === 'tax' ||
+        label.includes('sales tax') ||
+        label.includes('total vat') ||
+        label.includes('tax amount') ||
+        label.includes('vat amount') ||
+        label.includes('total tax') ||
+        label === 'tax' ||
+        label === 'vat')
     ) {
       return currencyFormat.format(totals.tax)
     }
@@ -529,12 +543,26 @@ export default function InvoiceEditor({
                           label.includes('excluding vat') ||
                           label.includes('net total')
 
+                        const isTaxIdentifier =
+                          label.includes('id') ||
+                          label.includes('no') ||
+                          label.includes('num') ||
+                          label.includes('reg') ||
+                          label.includes('tin') ||
+                          role.includes('id') ||
+                          role.includes('num') ||
+                          role.includes('tin')
+
                         const isTaxRole =
-                          role === 'tax' ||
-                          label.includes('sales tax') ||
-                          label.includes('total vat') ||
-                          label.includes('tax') ||
-                          label.includes('vat')
+                          !isTaxIdentifier &&
+                          (role === 'tax' ||
+                            label.includes('sales tax') ||
+                            label.includes('total vat') ||
+                            label.includes('tax amount') ||
+                            label.includes('vat amount') ||
+                            label.includes('total tax') ||
+                            label === 'tax' ||
+                            label === 'vat')
 
                         if (isTotalRole || isSubtotalRole || isTaxRole) {
                           return (
