@@ -2292,7 +2292,7 @@ export default function TemplatesView({
           onClick={() => {
             setSelectedFile(null)
             setTemplateName('')
-            setTemplateKind(filterKind !== 'all' ? filterKind : 'commercial')
+            setTemplateKind(filterKind === 'all' ? 'commercial' : filterKind)
             setUploadError('')
             setIsUploadOpen(true)
           }}
@@ -2436,8 +2436,143 @@ export default function TemplatesView({
         </button>
       </div>
 
-      {/* 2-Column Split Workspace */}
-      <div className="templates-split-workspace">
+      {/* If "All documents" tab is selected, show the overview gallery of uploaded documents */}
+      {filterKind === 'all' ? (
+        <div className="all-documents-overview">
+          {isLoading ? (
+            <div className="history-empty">Loading your templates…</div>
+          ) : templates.length === 0 ? (
+            <div className="template-empty-card" style={{ maxWidth: '480px', margin: '40px auto' }}>
+              <div className="empty-icon">▧</div>
+              <h3>No documents uploaded yet</h3>
+              <p>
+                Upload your invoice, proforma, or letterhead templates. Once uploaded, you can map fields and line item tables in their respective tabs.
+              </p>
+              <button
+                className="issue-button"
+                type="button"
+                onClick={() => {
+                  setIsUploadOpen(true)
+                  setTemplateKind('commercial')
+                }}
+              >
+                ＋ Upload a template
+              </button>
+            </div>
+          ) : (
+            <div className="all-documents-grid">
+              {templates.map((template) => {
+                const blockCount = template.ocrData?.blocks?.length ?? 0
+                const slotCount = template.layoutPlan?.slots?.length ?? 0
+                const hasTable = Boolean(template.layoutPlan?.tableLayout)
+                const targetTab =
+                  template.kind === 'proforma'
+                    ? 'proforma'
+                    : template.kind === 'other'
+                      ? 'other'
+                      : 'commercial'
+                const tabLabel =
+                  template.kind === 'commercial'
+                    ? 'Invoice'
+                    : template.kind === 'proforma'
+                      ? 'Proforma'
+                      : 'Letterhead'
+
+                return (
+                  <div
+                    key={template.id}
+                    className="all-doc-card"
+                    onClick={() => {
+                      setFilterKind(targetTab)
+                      setSelectedTemplateId(template.id)
+                    }}
+                  >
+                    <div className="all-doc-card-header">
+                      <span
+                        className="compact-card-badge"
+                        style={
+                          template.kind === 'proforma'
+                            ? { background: '#ede9fe', color: '#6d28d9' }
+                            : template.kind === 'commercial'
+                              ? { background: '#ffedd5', color: '#c2410c' }
+                              : { background: '#e0f2fe', color: '#0369a1' }
+                        }
+                      >
+                        {tabLabel.toUpperCase()}
+                      </span>
+                      <span className="compact-card-format">
+                        {template.mimeType === 'application/pdf' ? 'PDF' : 'IMAGE'}
+                      </span>
+                    </div>
+
+                    <div className="all-doc-card-body">
+                      <h4 className="all-doc-card-title">{template.name}</h4>
+                      <p className="compact-card-file">
+                        <span>{template.fileName}</span> · <span>{formatSize(template.sizeBytes)}</span>
+                      </p>
+
+                      <div className="all-doc-meta-tags">
+                        <span className="ocr-pill-status">
+                          {blockCount > 0 ? (
+                            <>
+                              <i className="status-dot dot-active" />
+                              {slotCount > 0 ? `${slotCount} fields mapped` : `${blockCount} areas read`}
+                            </>
+                          ) : (
+                            <>
+                              <i className="status-dot" />
+                              Ready to scan
+                            </>
+                          )}
+                        </span>
+                        {hasTable && (
+                          <span
+                            className="ocr-pill-status"
+                            style={{ background: '#f0fdf4', color: '#166534', borderColor: '#bbf7d0' }}
+                          >
+                            📊 Table configured
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="compact-card-footer">
+                      <span style={{ fontSize: '11px', color: '#64748b' }}>
+                        Mapped in <strong>{tabLabel}</strong> tab
+                      </span>
+                      <div className="compact-card-actions">
+                        <button
+                          className="text-button edit-btn"
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            setFilterKind(targetTab)
+                            setSelectedTemplateId(template.id)
+                          }}
+                        >
+                          Edit
+                        </button>
+                        <button
+                          className="text-button danger-text"
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            void onDeleteTemplate(template.id, template.name)
+                          }}
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          )}
+        </div>
+      ) : (
+        /* 2-Column Split Workspace for Invoice, Proforma, and Letterhead tabs */
+        <div className="templates-split-workspace">
         {/* Left Column: List of Template Cards */}
         <div className="templates-sidebar-column">
           {isLoading ? (
@@ -2447,16 +2582,14 @@ export default function TemplatesView({
               <div className="empty-icon">▧</div>
               <h3>No templates found</h3>
               <p>
-                {filterKind === 'all'
-                  ? 'Upload your invoice, proforma, or letterhead templates. You can then preview documents directly against your real brand designs.'
-                  : `No ${filterKind === 'commercial' ? 'invoice' : filterKind === 'proforma' ? 'proforma' : 'letterhead'} templates uploaded yet.`}
+                {`No ${filterKind === 'commercial' ? 'invoice' : filterKind === 'proforma' ? 'proforma' : 'letterhead'} templates uploaded yet.`}
               </p>
               <button
                 className="issue-button"
                 type="button"
                 onClick={() => {
                   setIsUploadOpen(true)
-                  if (filterKind !== 'all') setTemplateKind(filterKind)
+                  setTemplateKind(filterKind)
                 }}
               >
                 ＋ Upload a template
@@ -2506,16 +2639,35 @@ export default function TemplatesView({
                           </>
                         )}
                       </span>
-                      <button
-                        className="text-button danger-text"
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          void onDeleteTemplate(template.id, template.name)
-                        }}
-                      >
-                        Delete
-                      </button>
+                      <div className="compact-card-actions">
+                        <button
+                          className="text-button edit-btn"
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            const targetTab =
+                              template.kind === 'proforma'
+                                ? 'proforma'
+                                : template.kind === 'other'
+                                  ? 'other'
+                                  : 'commercial'
+                            setFilterKind(targetTab)
+                            setSelectedTemplateId(template.id)
+                          }}
+                        >
+                          Edit
+                        </button>
+                        <button
+                          className="text-button danger-text"
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            void onDeleteTemplate(template.id, template.name)
+                          }}
+                        >
+                          Delete
+                        </button>
+                      </div>
                     </div>
                   </div>
                 )
@@ -2775,7 +2927,7 @@ export default function TemplatesView({
                 onClick={() => {
                   setSelectedFile(null)
                   setTemplateName('')
-                  setTemplateKind(filterKind !== 'all' ? filterKind : 'commercial')
+                  setTemplateKind(filterKind)
                   setUploadError('')
                   setIsUploadOpen(true)
                 }}
@@ -2786,6 +2938,7 @@ export default function TemplatesView({
           )}
         </div>
       </div>
+      )}
 
       {/* Enlarged Inspection Modal */}
       {isEnlarged && activeTemplate && selectedContent && (
