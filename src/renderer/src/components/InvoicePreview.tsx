@@ -281,6 +281,36 @@ export default function InvoicePreview({
                     }
 
                     const maxAvailableHeightPct = Math.max(10, (table.endY ?? 70) - effectiveStartY)
+                    const availHeightPx = (maxAvailableHeightPct / 100) * 1120
+
+                    // Dynamic Auto-Fit: Ensure last entries are never cut off or missed
+                    const descCol = table.columns?.find(
+                      (c) => (c.role || inferTableColumnRole(c.label, c.key)) === 'description',
+                    )
+                    const descColWidthPct = descCol?.widthPercent || 35
+                    const charsPerLine = Math.max(22, Math.round(descColWidthPct * 0.95))
+
+                    const totalNeededPx = items.reduce((sum, item) => {
+                      const desc = item.description || ''
+                      const explicitLines = desc.split('\n')
+                      let totalLines = 0
+                      for (const line of explicitLines) {
+                        totalLines += Math.max(1, Math.ceil(line.length / charsPerLine))
+                      }
+                      totalLines = Math.max(1, totalLines)
+                      const extraPx = totalLines > 1 ? (totalLines - 1) * 15 : 0
+                      return sum + 37 + extraPx
+                    }, 0)
+
+                    // Compute dynamic compression factor when accumulated rows + text wraps approach boundary
+                    const scaleFactor =
+                      totalNeededPx > availHeightPx && totalNeededPx > 0
+                        ? Math.max(0.65, Math.min(1.0, availHeightPx / totalNeededPx))
+                        : 1.0
+
+                    const dynamicRowMinHeight = Math.max(20, Math.round(37 * scaleFactor))
+                    const dynamicPaddingY = Math.max(2, Math.round(8 * scaleFactor))
+                    const dynamicFontScale = Math.max(0.82, Number(scaleFactor.toFixed(2)))
 
                     return (
                       <div
@@ -293,7 +323,6 @@ export default function InvoicePreview({
                           maxHeight: `${maxAvailableHeightPct}%`,
                           display: 'flex',
                           flexDirection: 'column',
-                          overflow: 'hidden',
                           pointerEvents: 'none',
                           zIndex: 15,
                         }}
@@ -305,7 +334,7 @@ export default function InvoicePreview({
                               className="template-live-table-row"
                               style={{
                                 width: '100%',
-                                minHeight: '37px',
+                                minHeight: `${dynamicRowMinHeight}px`,
                                 display: 'flex',
                                 alignItems: 'flex-start',
                                 boxSizing: 'border-box',
@@ -323,11 +352,11 @@ export default function InvoicePreview({
                                       width: `${col.widthPercent}%`,
                                       wordBreak: 'break-word',
                                       whiteSpace: 'pre-wrap',
-                                      lineHeight: 1.35,
-                                      fontSize: 'calc(10.5px * var(--app-font-scale, 1))',
+                                      lineHeight: 1.3,
+                                      fontSize: `calc(10.5px * ${dynamicFontScale} * var(--app-font-scale, 1))`,
                                       fontWeight: 500,
                                       color: '#0f172a',
-                                      padding: '8px 4px',
+                                      padding: `${dynamicPaddingY}px 4px`,
                                       textAlign: isNumericCol(col) ? 'right' : 'left',
                                       boxSizing: 'border-box',
                                     }}

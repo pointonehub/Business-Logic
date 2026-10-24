@@ -193,21 +193,16 @@ export default function InvoiceEditor({
       table.endY ??
       (table.y !== undefined && table.height !== undefined ? table.y + table.height : 70)
     const totalTableHeightPct = Math.max(10, endY - startY)
-
-    // Each row has a minimum base height of exactly 37px (3.3%)
-    const baseRowPct = 3.3
-    const maxRowsLimit =
-      table.maxRows || Math.max(1, Math.floor(totalTableHeightPct / baseRowPct))
+    const availHeightPx = (totalTableHeightPct / 100) * 1120
 
     // Estimate description column width to accurately model text wraps
     const descCol = table.columns?.find(
       (c) => (c.role || inferTableColumnRole(c.label, c.key)) === 'description',
     )
     const descColWidthPct = descCol?.widthPercent || 35
-    // Character wrap threshold per line (approx 1 character per 0.95% column width)
     const charsPerLine = Math.max(22, Math.round(descColWidthPct * 0.95))
 
-    const totalUsedPct = items.reduce((sum, item) => {
+    const totalNeededPx = items.reduce((sum, item) => {
       const desc = item.description || ''
       const explicitLines = desc.split('\n')
       let totalLines = 0
@@ -215,26 +210,30 @@ export default function InvoiceEditor({
         totalLines += Math.max(1, Math.ceil(line.length / charsPerLine))
       }
       totalLines = Math.max(1, totalLines)
-
-      // Baseline row uses baseRowPct; each additional wrapped text line adds ~1.35% canvas height
-      const extraHeightPct = totalLines > 1 ? (totalLines - 1) * 1.35 : 0
-      return sum + baseRowPct + extraHeightPct
+      const extraPx = totalLines > 1 ? (totalLines - 1) * 15 : 0
+      return sum + 37 + extraPx
     }, 0)
 
-    const remainingSpacePct = Math.max(0, totalTableHeightPct - totalUsedPct)
+    // With dynamic auto-fit (which scales down to 0.65x / min 20px row),
+    // maximum allowable content is: availHeightPx / 0.70
+    const maxCapacityPx = availHeightPx / 0.70
+    const remainingSpacePx = Math.max(0, maxCapacityPx - totalNeededPx)
 
     // Table is at capacity if:
-    // 1. Remaining space is less than another base row, OR
-    // 2. Total used height reaches the drawn bottom boundary, OR
-    // 3. Item count reaches the template's max rows limit
+    // 1. Remaining space cannot fit another row (~24px), OR
+    // 2. Total needed height reaches maximum dynamic capacity, OR
+    // 3. Item count reaches explicit maxRows limit if set
     const isAtCapacity =
-      remainingSpacePct < (baseRowPct * 0.85) ||
-      totalUsedPct >= (totalTableHeightPct - 0.2) ||
-      items.length >= maxRowsLimit
+      remainingSpacePx < 24 ||
+      totalNeededPx >= maxCapacityPx ||
+      (table.maxRows ? items.length >= table.maxRows : false)
+
+    const maxRowsEstimate = table.maxRows || Math.max(1, Math.floor(maxCapacityPx / 37))
+    const remainingSpacePct = (remainingSpacePx / 1120) * 100
 
     return {
       isAtCapacity,
-      maxRowsEstimate: maxRowsLimit,
+      maxRowsEstimate,
       currentRows: items.length,
       remainingSpacePct: Number(remainingSpacePct.toFixed(1)),
       totalTableHeightPct: Number(totalTableHeightPct.toFixed(1)),
