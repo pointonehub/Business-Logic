@@ -319,7 +319,8 @@ export default function InvoicePreview({
                       return Math.max(1, totalLines)
                     }
 
-                    const getRowUnits = (item: LineItem): number => {
+                    // Natural content height: minimum 37px per row (1-2 lines), expanding snuggly with text
+                    const getRowHeightPx = (item: LineItem): number => {
                       let linesInRow = getLineUnits(item.description || '')
                       if (item.customColumns) {
                         for (const val of Object.values(item.customColumns)) {
@@ -328,11 +329,10 @@ export default function InvoicePreview({
                           }
                         }
                       }
-                      return linesInRow
+                      return Math.max(37, 12 + linesInRow * 15)
                     }
 
-                    const totalUsedUnits = items.reduce((sum, item) => sum + getRowUnits(item), 0)
-                    const totalNeededPx = totalUsedUnits * 37
+                    const totalNeededPx = items.reduce((sum, item) => sum + getRowHeightPx(item), 0)
 
                     // Proportional fit if total content exceeds available boundary
                     const scaleFactor =
@@ -341,7 +341,7 @@ export default function InvoicePreview({
                         : 1.0
 
                     const dynamicFontScale = Math.max(0.78, Number(scaleFactor.toFixed(2)))
-                    const dynamicPaddingY = Math.max(2, Math.round(8 * scaleFactor))
+                    const dynamicPaddingY = Math.max(2, Math.round(6 * scaleFactor))
 
                     const fullTableEndY =
                       table.endY ??
@@ -428,8 +428,8 @@ export default function InvoicePreview({
                           }}
                         >
                           {items.map((item, rIdx) => {
-                            const lines = getRowUnits(item)
-                            const rowHeightPx = Math.max(20, Math.round(lines * 37 * scaleFactor))
+                            const naturalHeight = getRowHeightPx(item)
+                            const rowHeightPx = Math.max(20, Math.round(naturalHeight * scaleFactor))
                             return (
                               <div
                                 key={item.id || rIdx}

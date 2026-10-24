@@ -236,9 +236,8 @@ export default function InvoiceEditor({
       return Math.max(1, totalLines)
     }
 
-    // Each row's vertical height in 37px units:
-    // If a row takes 4 lines, that's already 4 * 37px units
-    const totalUsedUnits = items.reduce((sum, item) => {
+    // Natural content height: minimum 37px per row (1-2 lines), expanding snuggly with text lines
+    const getRowHeightPx = (item: LineItem): number => {
       let linesInRow = getLineUnits(item.description || '')
       if (item.customColumns) {
         for (const val of Object.values(item.customColumns)) {
@@ -247,22 +246,23 @@ export default function InvoiceEditor({
           }
         }
       }
-      return sum + linesInRow
-    }, 0)
+      return Math.max(37, 12 + linesInRow * 15)
+    }
 
-    const remainingUnits = maxTableCapacityUnits - totalUsedUnits
+    const totalUsedPx = items.reduce((sum, item) => sum + getRowHeightPx(item), 0)
+    const remainingPx = availHeightPx - totalUsedPx
 
-    // Confirm if there is still space to enter a new row of 37px within the overall table length
-    // If remaining units < 1 (i.e. used >= max capacity), do not allow the user
-    const isAtCapacity = remainingUnits < 1
+    // Confirm if there is still space to enter another 37px row within the overall table length
+    const isAtCapacity = remainingPx < 37
 
     return {
       isAtCapacity,
-      maxRowsEstimate: maxTableCapacityUnits,
+      maxRowsEstimate: Math.max(1, Math.floor(availHeightPx / 37)),
       currentRows: items.length,
-      usedUnits: totalUsedUnits,
-      remainingUnits: Math.max(0, remainingUnits),
-      remainingSpacePct: Number(((Math.max(0, remainingUnits) * 37 / 1120) * 100).toFixed(1)),
+      usedPx: Math.round(totalUsedPx),
+      availPx: Math.round(availHeightPx),
+      remainingUnits: Math.max(0, Math.floor(remainingPx / 37)),
+      remainingSpacePct: Number(((Math.max(0, remainingPx) / 1120) * 100).toFixed(1)),
       totalTableHeightPct: Number(totalTableHeightPct.toFixed(1)),
     }
   })()
@@ -991,7 +991,7 @@ export default function InvoiceEditor({
                       </button>
                       {tableCapacityInfo.isAtCapacity && (
                         <span className="table-capacity-warning">
-                          ⚠️ Table boundary full ({tableCapacityInfo.usedUnits}/{tableCapacityInfo.maxRowsEstimate} row units used across {tableCapacityInfo.currentRows} items)
+                          ⚠️ Table boundary full ({tableCapacityInfo.currentRows} items fill the drawn table area)
                         </span>
                       )}
                     </div>
@@ -1741,7 +1741,7 @@ export default function InvoiceEditor({
                         </button>
                         {tableCapacityInfo.isAtCapacity && (
                           <span className="table-capacity-warning">
-                            ⚠️ Table boundary full ({tableCapacityInfo.usedUnits}/{tableCapacityInfo.maxRowsEstimate} row units used across {tableCapacityInfo.currentRows} items)
+                            ⚠️ Table boundary full ({tableCapacityInfo.currentRows} items fill the drawn table area)
                           </span>
                         )}
                       </div>
