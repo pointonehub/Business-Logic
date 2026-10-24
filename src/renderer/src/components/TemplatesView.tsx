@@ -710,6 +710,74 @@ export default function TemplatesView({
     }
   }
 
+  const handleConvertSlotToTable = async () => {
+    if (!editingSlot || !activeTemplate || !onSaveLayout) return
+    const box = editingSlot.targetBox
+    let tblX = box.x
+    let tblW = box.width
+    let tblHeaderY = box.y
+    let tblH = box.height >= 12 ? box.height : Math.max(22, Math.min(55, 92 - box.y))
+
+    // If user drew over a single header column or compact slot (box.width < 45),
+    // expand it horizontally across the document's detected table area
+    if (box.width < 45) {
+      if (activeOcrData?.tableBoundary && activeOcrData.tableBoundary.width >= 40) {
+        tblX = activeOcrData.tableBoundary.x
+        tblW = activeOcrData.tableBoundary.width
+        tblH = Math.max(tblH, activeOcrData.tableBoundary.height || 26)
+      } else {
+        const rowBlocks = (activeOcrData?.blocks || []).filter(
+          (b) => Math.abs(b.box.y - box.y) < 3.5 && (b.text || '').trim().length > 0,
+        )
+        if (rowBlocks.length >= 2) {
+          const minX = Math.min(...rowBlocks.map((b) => b.box.x))
+          const maxX = Math.max(...rowBlocks.map((b) => b.box.x + b.box.width))
+          tblX = Math.max(4, minX - 1)
+          tblW = Math.min(94 - tblX, Math.max(50, maxX - minX + 2))
+        } else {
+          tblX = Math.max(4, Math.min(10, box.x))
+          tblW = 84
+        }
+      }
+    }
+
+    const tblHeaderHeight = Math.min(4.5, Math.max(2.2, box.height <= 8 ? box.height : box.height * 0.16))
+    const tblStartY = tblHeaderY + tblHeaderHeight
+    const tblEndY = tblHeaderY + tblH
+    const tableBox = { x: tblX, y: tblHeaderY, width: tblW, height: tblH }
+    const detectedColumns = detectColumnsFromHeaderStrip(tableBox, activeOcrData?.blocks, tblHeaderHeight)
+
+    const rowHeight = Math.max(2.2, Math.min(4.5, (tblEndY - tblStartY) / 5))
+    const newTableLayout: TemplateTableLayout = {
+      x: Number(tblX.toFixed(2)),
+      y: Number(tblHeaderY.toFixed(2)),
+      width: Number(tblW.toFixed(2)),
+      height: Number(tblH.toFixed(2)),
+      headerY: Number(tblHeaderY.toFixed(2)),
+      headerHeight: Number(tblHeaderHeight.toFixed(2)),
+      startY: Number(tblStartY.toFixed(2)),
+      endY: Number(tblEndY.toFixed(2)),
+      rowHeight: Number(rowHeight.toFixed(2)),
+      columns: detectedColumns,
+    }
+
+    // Remove current slot so it does not remain under the table
+    const updatedSlots = (activeLayoutPlan?.slots || []).filter((s) => s.id !== editingSlot.id)
+    const updatedPlan: TemplateLayoutPlan = {
+      templateId: activeTemplate.id,
+      slots: updatedSlots,
+      tableLayout: newTableLayout,
+      isCalibrated: true,
+      updatedAt: new Date().toISOString(),
+    }
+
+    setEditingSlot(null)
+    await onSaveLayout(activeTemplate.id, updatedPlan)
+    if (selectedContent) {
+      selectedContent.layoutPlan = updatedPlan
+    }
+  }
+
   const handleDeleteSlot = async (slotId: string) => {
     if (!activeTemplate || !activeLayoutPlan || !onSaveLayout) return
     const updatedSlots = activeLayoutPlan.slots.filter((s) => s.id !== slotId)
@@ -2012,6 +2080,15 @@ export default function TemplatesView({
               >
                 <span>☑️</span>
                 <span>Checkbox</span>
+              </button>
+              <button
+                type="button"
+                className="field-type-pill field-type-pill-table"
+                onClick={handleConvertSlotToTable}
+                title="Convert this box into the Line Items Table and auto-detect columns from the header"
+              >
+                <span>📊</span>
+                <span>Table</span>
               </button>
             </div>
 
