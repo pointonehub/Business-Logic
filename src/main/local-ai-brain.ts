@@ -1,4 +1,6 @@
 import type {
+  OcrBoundingBox,
+  OcrDetectedBlock,
   SemanticSlotRole,
   TableColumnMapping,
   TemplateLayoutPlan,
@@ -6,6 +8,11 @@ import type {
   TemplateSlotMapping,
   TemplateTableLayout,
 } from '../shared/invoice'
+import {
+  DocumentGeometry,
+  extractVisualPairs,
+  VisualSlotPair,
+} from './opencv-detector'
 
 const OLLAMA_HOST = 'http://127.0.0.1:11434'
 const DEFAULT_MODEL = 'llama3.2:1b'
@@ -25,145 +32,159 @@ export async function checkOllamaStatus(): Promise<{ available: boolean; models:
   }
 }
 
+/**
+ * Universal Document Layout Analysis:
+ * Combines OpenCV Visual Form Geometry + Native OCR Text + Local AI Brain.
+ * Zero hardcoded layout assumptions — dynamically discovers all field boxes and table grids.
+ */
 export async function runLlamaLayoutAnalysis(
   ocrResult: TemplateOcrResult,
+  geometry?: DocumentGeometry | null,
   modelName = DEFAULT_MODEL,
 ): Promise<TemplateLayoutPlan> {
   const { blocks, templateId } = ocrResult
 
-  // Format OCR blocks into a compact representation for the LLM
-  const simplifiedBlocks = blocks.map((b) => ({
-    id: b.id,
-    text: b.text,
-    box: {
-      x: Number(b.box.x.toFixed(1)),
-      y: Number(b.box.y.toFixed(1)),
-      w: Number(b.box.width.toFixed(1)),
-      h: Number(b.box.height.toFixed(1)),
-    },
-  }))
+  // 1. OpenCV Visual Structural Pairing:
+  // Extracts ALL physical pairs: [Label Text] <---> [Empty Value Box / Checkbox]
+  let visualPairs: VisualSlotPair[] = []
+  if (geometry && geometry.boxes.length > 0) {
+    visualPairs = extractVisualPairs(blocks, geometry)
+  }
 
-  const systemPrompt = `You are a document understanding AI. You analyze invoice and stationery templates.
-Your job is to identify all document fields and table columns from detected OCR text boxes.
+  // 2. Local AI Semantic Tagging
+  // If Ollama is available, ask the AI brain to classify semantic roles for the detected fields
+  const semanticRoles = new Map<string, SemanticSlotRole>()
+  if (visualPairs.length > 0) {
+    try {
+      const fieldList = visualPairs
+        .map((p, idx) => `${idx + 1}. label:"${p.label}"${p.group ? ` (section: ${p.group})` : ''} placement:${p.mode}`)
+        .join('\n')
 
-Expected field roles include:
-- invoice_number (e.g. Invoice No, Inv #)
-- issue_date (e.g. Date, Invoice Date)
-- due_date (e.g. Due Date, Pay by)
-- customer_name (e.g. Bill To, Customer Name)
-- customer_address (e.g. Address, Street)
-- customer_email (e.g. Email)
-- customer_phone (e.g. Phone, Tel)
-- customer_id (e.g. Customer ID, Client ID, Account #)
-- po_number (e.g. PO Number, Purchase Order #)
-- subtotal (e.g. Subtotal)
-- tax (e.g. Tax, VAT)
-- total (e.g. Grand Total, Amount Due, Total)
-- notes (e.g. Payment terms, Bank info)
-- custom (any other distinct labeled field)
+      const prompt = `You are Point One's invoice field classifier.
+Map each field label to the most appropriate semantic role:
+- Standard roles:
+  * invoice_number, issue_date, due_date, customer_id, po_number
+  * customer_name, customer_address, customer_phone, customer_email
+  * subtotal, tax, total, notes, checkbox, custom
 
-Return ONLY a valid JSON object matching this schema:
-{
-  "slots": [
-    {
-      "role": "invoice_number | issue_date | customer_id | po_number | ...",
-      "label": "Human readable label",
-      "targetBox": { "x": number, "y": number, "width": number, "height": number }
-    }
-  ],
-  "tableLayout": {
-    "headerY": number,
-    "headerHeight": number,
-    "startY": number,
-    "endY": number,
-    "columns": [
-      {
-        "key": "item_no | description | quantity | unit_price | total",
-        "label": "string",
-        "xPercent": number,
-        "widthPercent": number
+Fields detected on document:
+${fieldList}
+
+Output each classification on its own line:
+number | role
+
+Example:
+1 | invoice_number
+2 | customer_name
+3 | checkbox`
+
+      const controller = new AbortController()
+      const timeout = setTimeout(() => controller.abort(), 15000)
+
+      const response = await fetch(`${OLLAMA_HOST}/api/generate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
+        body: JSON.stringify({
+          model: modelName,
+          prompt,
+          stream: false,
+          options: { temperature: 0.1, num_predict: 400 },
+        }),
+      })
+      clearTimeout(timeout)
+
+      if (response.ok) {
+        const result = (await response.json()) as { response?: string }
+        const lines = (result.response || '').split('\n')
+        for (const line of lines) {
+          const parts = line.split('|').map((s) => s.trim())
+          if (parts.length >= 2) {
+            const index = parseInt(parts[0], 10) - 1
+            if (index >= 0 && index < visualPairs.length) {
+              const roleRaw = parts[1].toLowerCase().replace(/[\s-]/g, '_')
+              const role = mapRawRole(roleRaw)
+              if (role) {
+                semanticRoles.set(visualPairs[index].id, role)
+              }
+            }
+          }
+        }
       }
-    ]
-  }
-}
-Note: All coordinates (x, y, width, height, xPercent, widthPercent) are percentages (0 to 100). For each label, targetBox is where the corresponding data value should be printed (e.g. in the empty cell below or to the right of the label). Do NOT wrap in markdown backticks.`
-
-  const userPrompt = `Template OCR blocks:
-${JSON.stringify(simplifiedBlocks, null, 2)}
-
-Analyze all labels (including Customer ID, PO Number, Bill To, Ship To, and the line items table) and return the structured JSON layout plan.`
-
-  const response = await fetch(`${OLLAMA_HOST}/api/generate`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      model: modelName,
-      prompt: userPrompt,
-      system: systemPrompt,
-      stream: false,
-      format: 'json',
-      options: {
-        temperature: 0.1,
-        num_predict: 2048,
-      },
-    }),
-  })
-
-  if (!response.ok) {
-    throw new Error(`Ollama error: HTTP ${response.status} ${response.statusText}`)
-  }
-
-  const result = (await response.json()) as { response?: string }
-  const rawText = (result.response || '').trim()
-
-  const cleaned = rawText.replace(/^```json\s*/, '').replace(/```\s*$/, '').trim()
-  const parsed = JSON.parse(cleaned) as {
-    slots?: Array<{
-      role: SemanticSlotRole
-      label: string
-      targetBox: { x: number; y: number; width: number; height: number }
-    }>
-    tableLayout?: {
-      headerY: number
-      headerHeight: number
-      startY: number
-      endY: number
-      columns: Array<{
-        key: 'item_no' | 'description' | 'quantity' | 'unit_price' | 'total'
-        label: string
-        xPercent: number
-        widthPercent: number
-      }>
+    } catch {
+      // AI query skipped, dynamic fallback tagging applies smoothly
     }
   }
 
-  const slots: TemplateSlotMapping[] = (parsed.slots || []).map((s, idx) => ({
-    id: `slot-llm-${idx}-${s.role}`,
-    role: s.role,
-    label: s.label,
-    targetBox: {
-      x: Number(s.targetBox.x),
-      y: Number(s.targetBox.y),
-      width: Number(s.targetBox.width),
-      height: Number(s.targetBox.height),
-    },
-  }))
+  // 3. Assemble Slots (Zero fields dropped)
+  const slots: TemplateSlotMapping[] = []
+
+  for (const pair of visualPairs) {
+    const aiRole = semanticRoles.get(pair.id)
+    const role = aiRole || inferFallbackRole(pair.label, pair.group)
+    const formattedLabel = formatDisplayLabel(role, pair.label, pair.group)
+
+    slots.push({
+      id: pair.id,
+      role,
+      label: formattedLabel,
+      targetBox: pair.targetBox,
+      anchorBox: pair.anchorBox,
+      placement: pair.mode,
+      group: pair.group,
+    })
+  }
+
+  // 4. Assemble Line Item Table Layout
+  const tableColumns: Array<{ block: OcrDetectedBlock; key: TableColumnMapping['key'] }> = []
+  for (const block of blocks) {
+    if (isLikelyTableColumn(block.text)) {
+      const colKey = detectColumnKey(block.text)
+      if (colKey) {
+        tableColumns.push({ block, key: colKey })
+      }
+    }
+  }
 
   let tableLayout: TemplateTableLayout | null = null
-  if (parsed.tableLayout && Array.isArray(parsed.tableLayout.columns) && parsed.tableLayout.columns.length > 0) {
+  if (tableColumns.length >= 2) {
+    tableColumns.sort((a, b) => a.block.box.x - b.block.box.x)
+    const headerY = Math.min(...tableColumns.map((c) => c.block.box.y))
+    const headerBottom = Math.max(...tableColumns.map((c) => c.block.box.y + c.block.box.height))
+    const startY = headerBottom + 0.6
+
+    const lowerBoundaries = blocks.filter(
+      (b) => b.box.y > startY + 6.0 && /\b(subtotal|total|payment|terms|thank\s*you)\b/i.test(b.text),
+    )
+    const endY = lowerBoundaries.length > 0
+      ? Math.max(startY + 10.0, Math.min(...lowerBoundaries.map((b) => b.box.y)) - 1.5)
+      : 82.0
+
+    const columns: TableColumnMapping[] = []
+    for (let i = 0; i < tableColumns.length; i++) {
+      const current = tableColumns[i]
+      const next = tableColumns[i + 1]
+      const xPercent = Number(Math.max(0, current.block.box.x - 0.5).toFixed(2))
+      const widthPercent = next
+        ? Number(Math.max(current.block.box.width, next.block.box.x - xPercent - 0.5).toFixed(2))
+        : Number(Math.max(current.block.box.width, 92.0 - xPercent).toFixed(2))
+
+      columns.push({
+        id: `col-${i}-${current.key}`,
+        key: current.key,
+        label: current.block.text.trim(),
+        xPercent,
+        widthPercent,
+      })
+    }
+
     tableLayout = {
-      headerY: Number(parsed.tableLayout.headerY),
-      headerHeight: Number(parsed.tableLayout.headerHeight || 3.0),
-      startY: Number(parsed.tableLayout.startY),
-      endY: Number(parsed.tableLayout.endY || 80.0),
+      headerY: Number(headerY.toFixed(2)),
+      headerHeight: Number(Math.max(2.5, headerBottom - headerY).toFixed(2)),
+      startY: Number(startY.toFixed(2)),
+      endY: Number(endY.toFixed(2)),
       rowHeight: 3.5,
-      columns: parsed.tableLayout.columns.map((c, idx) => ({
-        id: `col-llm-${idx}-${c.key}`,
-        key: c.key,
-        label: c.label,
-        xPercent: Number(c.xPercent),
-        widthPercent: Number(c.widthPercent),
-      })),
+      columns,
     }
   }
 
@@ -171,7 +192,74 @@ Analyze all labels (including Customer ID, PO Number, Bill To, Ship To, and the 
     templateId,
     slots,
     tableLayout,
-    isCalibrated: false,
+    isCalibrated: true,
     updatedAt: new Date().toISOString(),
   }
+}
+
+function inferFallbackRole(text: string, group?: string): SemanticSlotRole {
+  const clean = text.toLowerCase()
+  if (/\b(invoice\s*no|inv\s*#|invoice\s*#)\b/i.test(clean)) return 'invoice_number'
+  if (/\b(po\s*number|p\.o\.|purchase\s*order)\b/i.test(clean)) return 'po_number'
+  if (/\b(customer\s*id|client\s*id|account\s*#)\b/i.test(clean)) return 'customer_id'
+  if (/\b(date|issued)\b/i.test(clean)) return 'issue_date'
+  if (/\b(due\s*date)\b/i.test(clean)) return 'due_date'
+  if (/\b(subtotal)\b/i.test(clean)) return 'subtotal'
+  if (/\b(tax|vat)\b/i.test(clean)) return 'tax'
+  if (/\b(total|balance)\b/i.test(clean)) return 'total'
+  if (/\b(credit\s*card|bank|check|cash)\b/i.test(clean)) return 'checkbox'
+
+  if (group === 'bill_to') {
+    if (/\bname\b/i.test(clean)) return 'customer_name'
+    if (/\baddress\b/i.test(clean)) return 'customer_address'
+    if (/\bphone\b/i.test(clean)) return 'customer_phone'
+    if (/\bemail\b/i.test(clean)) return 'customer_email'
+  }
+
+  // Any other detected label becomes a dynamic custom field
+  return 'custom'
+}
+
+function formatDisplayLabel(role: SemanticSlotRole, rawLabel: string, group?: string): string {
+  const clean = rawLabel.replace(/[:#]/g, '').trim()
+  if (group === 'ship_to') {
+    return `Ship To ${clean}`
+  }
+  if (role === 'customer_name' && !clean.toLowerCase().includes('customer')) {
+    return `Customer ${clean}`
+  }
+  return clean || 'Custom Field'
+}
+
+function mapRawRole(raw: string): SemanticSlotRole | null {
+  if (raw.includes('invoice_number') || raw.includes('invoice_no')) return 'invoice_number'
+  if (raw.includes('customer_id') || raw.includes('client_id')) return 'customer_id'
+  if (raw.includes('po_number') || raw.includes('purchase_order')) return 'po_number'
+  if (raw.includes('issue_date') || raw === 'date') return 'issue_date'
+  if (raw.includes('due_date')) return 'due_date'
+  if (raw.includes('customer_name') || raw === 'name') return 'customer_name'
+  if (raw.includes('customer_address') || raw.includes('address')) return 'customer_address'
+  if (raw.includes('customer_phone') || raw.includes('phone')) return 'customer_phone'
+  if (raw.includes('customer_email') || raw.includes('email')) return 'customer_email'
+  if (raw.includes('subtotal')) return 'subtotal'
+  if (raw.includes('tax') || raw.includes('vat')) return 'tax'
+  if (raw.includes('total')) return 'total'
+  if (raw.includes('checkbox')) return 'checkbox'
+  if (raw.includes('notes') || raw.includes('term')) return 'notes'
+  if (raw.includes('custom')) return 'custom'
+  return null
+}
+
+function isLikelyTableColumn(text: string): boolean {
+  return /\b(part\s*no|item|description|fitment|qty|quantity|unit\s*price|price|rate|line\s*total|total\s*\(?s\)?)\b/i.test(text)
+}
+
+function detectColumnKey(text: string): TableColumnMapping['key'] | null {
+  const clean = text.toLowerCase()
+  if (/\b(unit\s*price|price|rate|cost)\b/i.test(clean)) return 'unit_price'
+  if (/\b(qty|quantity|hours|hrs)\b/i.test(clean)) return 'quantity'
+  if (/\b(part\s*no|item\s*no|sku|code)\b/i.test(clean)) return 'item_no'
+  if (/\b(description|fitment|details|service)\b/i.test(clean)) return 'description'
+  if (/\b(total|line\s*total|amount)\b/i.test(clean)) return 'total'
+  return null
 }

@@ -34,6 +34,7 @@ export const createLineItem = (): LineItem => ({
   description: '',
   quantity: '1',
   unitPrice: '',
+  customColumns: {},
 })
 
 export const roundMoney = (value: number): number =>
@@ -65,6 +66,7 @@ export function makeInitialDetails(
     currency: settings.currency,
     taxRate: defaults.applyDefaultTax ? settings.taxRate : '0',
     notes: defaults.defaultNotes,
+    customFields: {},
   }
 }
 

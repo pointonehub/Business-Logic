@@ -6,10 +6,113 @@ import type {
   DocumentTemplateContent,
   InvoiceDetails,
   LineItem,
+  TableColumnMapping,
+  TemplateSlotMapping,
 } from '../../../shared/invoice'
 import { roundMoney } from '../utils'
 
 type Totals = { subtotal: number; tax: number; total: number }
+
+function getSlotPreviewValue(
+  slot: TemplateSlotMapping,
+  details: InvoiceDetails,
+  totals: Totals,
+  currencyFormat: Intl.NumberFormat,
+): string {
+  const role = slot.role?.toLowerCase() || ''
+  const label = slot.label?.toLowerCase() || ''
+
+  if (role === 'invoice_number' || label.includes('invoice #') || label.includes('invoice no') || label.includes('doc #')) {
+    return details.invoiceNumber || 'INV-DRAFT'
+  }
+  if (role === 'customer_name' || label.includes('customer name') || label.includes('client name') || label.includes('bill to')) {
+    return details.customerName || details.customFields?.customer_name || details.customFields?.[slot.id] || ''
+  }
+  if (role === 'customer_email' || label.includes('customer email') || label.includes('client email')) {
+    return details.customerEmail || details.customFields?.customer_email || details.customFields?.[slot.id] || ''
+  }
+  if (role === 'customer_address' || label.includes('customer address') || label.includes('client address') || label.includes('address')) {
+    return details.customerAddress || details.customFields?.customer_address || details.customFields?.[slot.id] || ''
+  }
+  if (role === 'company_name' || label.includes('company name') || label.includes('business name')) {
+    return details.companyName || details.customFields?.company_name || details.customFields?.[slot.id] || ''
+  }
+  if (role === 'company_email' || label.includes('company email')) {
+    return details.companyEmail || details.customFields?.company_email || details.customFields?.[slot.id] || ''
+  }
+  if (role === 'company_address' || label.includes('company address')) {
+    return details.companyAddress || details.customFields?.company_address || details.customFields?.[slot.id] || ''
+  }
+  if (role === 'issue_date' || label.includes('issue date') || label.includes('date')) {
+    return details.issueDate || details.customFields?.issue_date || details.customFields?.[slot.id] || ''
+  }
+  if (role === 'due_date' || label.includes('due date')) {
+    return details.dueDate || details.customFields?.due_date || details.customFields?.[slot.id] || ''
+  }
+  if (role === 'valid_until_date' || label.includes('valid until')) {
+    return details.validUntilDate || details.customFields?.valid_until_date || details.customFields?.[slot.id] || ''
+  }
+  if (role === 'subtotal' || label.includes('subtotal') || label.includes('sub total')) {
+    return currencyFormat.format(totals.subtotal)
+  }
+  if (role === 'tax' || label.includes('tax') || label.includes('vat')) {
+    return currencyFormat.format(totals.tax)
+  }
+  if (role === 'total' || label.includes('total') || label.includes('amount due') || label.includes('grand total')) {
+    return currencyFormat.format(totals.total)
+  }
+  if (role === 'notes' || label.includes('notes') || label.includes('terms') || label.includes('payment instructions')) {
+    return details.notes || details.customFields?.notes || details.customFields?.[slot.id] || ''
+  }
+  if (role === 'checkbox') {
+    return details.customFields?.[slot.id] === 'true' || details.customFields?.[slot.role] === 'true' ? '✓' : ''
+  }
+
+  return (
+    details.customFields?.[slot.role] ??
+    details.customFields?.[slot.id] ??
+    details.customFields?.[slot.label] ??
+    ''
+  )
+}
+
+function getColumnPreviewValue(
+  col: TableColumnMapping,
+  item: LineItem,
+  rIdx: number,
+  _currency: string,
+): string {
+  const k = col.key.toLowerCase()
+  const l = col.label.toLowerCase()
+
+  if (k.includes('item_no') || k.includes('part_no') || l.includes('part') || l.includes('item no') || l.includes('s/n') || l.includes('#')) {
+    return item.customColumns?.[col.key] || item.customColumns?.[col.id] || String(rIdx + 1)
+  }
+  if (k.includes('description') || l.includes('description') || l.includes('item') || l.includes('fitment')) {
+    return item.description
+  }
+  if (k.includes('quantity') || k.includes('qty') || l.includes('qty') || l.includes('quantity')) {
+    return item.quantity
+  }
+  if (k.includes('unit_price') || k.includes('price') || l.includes('price') || l.includes('rate') || l.includes('cost')) {
+    const p = Number(item.unitPrice)
+    return Number.isFinite(p) ? p.toFixed(2) : item.unitPrice
+  }
+  if (k.includes('total') || k.includes('amount') || l.includes('total') || l.includes('amount')) {
+    const q = Number(item.quantity) || 0
+    const p = Number(item.unitPrice) || 0
+    return (q * p).toFixed(2)
+  }
+  return item.customColumns?.[col.key] || item.customColumns?.[col.id] || ''
+}
+
+function isNumericCol(col: TableColumnMapping): boolean {
+  const k = col.key.toLowerCase()
+  const l = col.label.toLowerCase()
+  return ['qty', 'quantity', 'price', 'unit_price', 'total', 'amount', 'rate'].some(
+    (term) => k.includes(term) || l.includes(term),
+  )
+}
 
 type Props = {
   details: InvoiceDetails
@@ -69,19 +172,132 @@ export default function InvoicePreview({
           {templateLoading ? (
             <div className="history-empty">Loading template document…</div>
           ) : templateContent ? (
-            templateContent.mimeType === 'application/pdf' ? (
-              <iframe
-                src={templateContent.dataUrl}
-                title={templateContent.name}
-                className="template-pdf-frame"
-              />
-            ) : (
-              <img
-                src={templateContent.dataUrl}
-                alt={templateContent.name}
-                className="template-img-view"
-              />
-            )
+            (() => {
+              const previewImgSrc =
+                matchingTemplate?.ocrData?.previewDataUrl ||
+                (templateContent.mimeType !== 'application/pdf' ? templateContent.dataUrl : '')
+
+              if (!previewImgSrc && templateContent.mimeType === 'application/pdf') {
+                return (
+                  <iframe
+                    src={templateContent.dataUrl}
+                    title={templateContent.name}
+                    className="template-pdf-frame"
+                  />
+                )
+              }
+
+              return (
+                <div
+                  className="template-printable-canvas"
+                  style={{
+                    position: 'relative',
+                    width: '100%',
+                    background: '#ffffff',
+                    boxShadow: '0 4px 18px rgba(0, 0, 0, 0.1)',
+                  }}
+                >
+                  <img
+                    src={previewImgSrc || templateContent.dataUrl}
+                    alt={templateContent.name}
+                    className="template-img-view"
+                    style={{ width: '100%', height: 'auto', display: 'block', userSelect: 'none' }}
+                  />
+
+                  {/* Live Overlaid Mapped Fields */}
+                  {matchingTemplate?.layoutPlan?.slots?.map((slot) => {
+                    const val = getSlotPreviewValue(slot, details, totals, currencyFormat)
+                    if (!val) return null
+                    return (
+                      <div
+                        key={slot.id}
+                        className="template-live-field-overlay"
+                        style={{
+                          position: 'absolute',
+                          left: `${slot.targetBox.x}%`,
+                          top: `${slot.targetBox.y}%`,
+                          width: `${slot.targetBox.width}%`,
+                          height: `${slot.targetBox.height}%`,
+                          display: 'flex',
+                          alignItems: 'center',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                          fontFamily: 'var(--app-font-family, sans-serif)',
+                          fontSize: 'calc(11px * var(--app-font-scale, 1))',
+                          fontWeight: 600,
+                          color: '#0f172a',
+                          pointerEvents: 'none',
+                          zIndex: 15,
+                        }}
+                      >
+                        {val}
+                      </div>
+                    )
+                  })}
+
+                  {/* Live Overlaid Line Items Table */}
+                  {matchingTemplate?.layoutPlan?.tableLayout && (
+                    <div
+                      className="template-live-table-overlay"
+                      style={{
+                        position: 'absolute',
+                        left: `${matchingTemplate.layoutPlan.tableLayout.x ?? 8}%`,
+                        top: `${matchingTemplate.layoutPlan.tableLayout.startY}%`,
+                        width: `${matchingTemplate.layoutPlan.tableLayout.width ?? 84}%`,
+                        height: `${matchingTemplate.layoutPlan.tableLayout.endY - matchingTemplate.layoutPlan.tableLayout.startY}%`,
+                        pointerEvents: 'none',
+                        zIndex: 15,
+                      }}
+                    >
+                      {items.map((item, rIdx) => {
+                        const table = matchingTemplate.layoutPlan!.tableLayout!
+                        const rowTopPercent = rIdx * table.rowHeight
+                        if (table.startY + rowTopPercent + table.rowHeight > table.endY + 2) return null
+                        return (
+                          <div
+                            key={item.id || rIdx}
+                            className="template-live-table-row"
+                            style={{
+                              position: 'absolute',
+                              top: `${rowTopPercent}%`,
+                              left: 0,
+                              right: 0,
+                              height: `${table.rowHeight}%`,
+                              display: 'flex',
+                              alignItems: 'center',
+                            }}
+                          >
+                            {table.columns.map((col) => {
+                              const val = getColumnPreviewValue(col, item, rIdx, details.currency)
+                              return (
+                                <div
+                                  key={col.id}
+                                  className="template-live-table-cell"
+                                  style={{
+                                    width: `${col.widthPercent}%`,
+                                    overflow: 'hidden',
+                                    textOverflow: 'ellipsis',
+                                    whiteSpace: 'nowrap',
+                                    fontSize: 'calc(10.5px * var(--app-font-scale, 1))',
+                                    fontWeight: 500,
+                                    color: '#0f172a',
+                                    padding: '0 4px',
+                                    textAlign: isNumericCol(col) ? 'right' : 'left',
+                                  }}
+                                >
+                                  {val}
+                                </div>
+                              )
+                            })}
+                          </div>
+                        )
+                      })}
+                    </div>
+                  )}
+                </div>
+              )
+            })()
           ) : (
             <div className="template-view-empty">
               <div className="empty-icon">▧</div>

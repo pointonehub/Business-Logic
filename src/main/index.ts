@@ -10,6 +10,7 @@ import { decryptBackupFile, encryptBackupFile, validateBackupPassphrase } from '
 import { verifyOsCredentialAssertion, verifyOsEnrollment, type OsCredentialAssertion, type OsEnrollmentData } from './os-auth'
 import { runOcrOnTemplate } from './ocr-engine'
 import { checkOllamaStatus, runLlamaLayoutAnalysis } from './local-ai-brain'
+import { detectDocumentGeometry, filterEmptyBoxesWithoutOcrText, identifyTableGrid } from './opencv-detector'
 import type { TemplateKind } from '../shared/invoice'
 
 const documents = createDocumentStore(() => app.getPath('userData'))
@@ -415,20 +416,64 @@ app.whenReady().then(async () => {
       mimeType,
       buffer,
     })
-    try {
-      const ocrResult = await runOcrOnTemplate(saved.id, mimeType, buffer)
-      documents.saveTemplateOcr(saved.id, ocrResult)
-      saved.ocrData = ocrResult
-    } catch (err) {
-      console.error('OCR background processing failed:', err)
-    }
+
+    // Run ONLY OCR and OpenCV (all other tools suspended per user instruction)
+    setTimeout(async () => {
+      try {
+        const ocrResult = await runOcrOnTemplate(saved.id, mimeType, buffer)
+        try {
+          const geometry = await detectDocumentGeometry(buffer)
+          const allBoxes = [
+            ...geometry.boxes.map((b) => ({ x: b.x, y: b.y, width: b.width, height: b.height })),
+            ...geometry.checkboxes.map((cb) => ({ x: cb.x, y: cb.y, width: cb.width, height: cb.height })),
+          ]
+          // 1. Subtraction reasoning: remove OpenCV boxes that contain OCR text detect, leaving only empty input slots
+          const emptyBoxes = filterEmptyBoxesWithoutOcrText(allBoxes, ocrResult.blocks)
+
+          // 2. Identify Table Grid strictly on the surviving empty boxes requiring >= 3 contiguous columns
+          const { tableBoundary } = identifyTableGrid(emptyBoxes)
+
+          ocrResult.openCvBoxes = emptyBoxes
+          ocrResult.tableBoundary = tableBoundary
+        } catch (e) {
+          console.warn('OpenCV box detection on upload failed:', e)
+        }
+        documents.saveTemplateOcr(saved.id, ocrResult)
+      } catch (err) {
+        console.warn('Background scan error:', err)
+      }
+    }, 20)
+
     return saved
   })
   handleProtected('template:run-ocr', async (_event, id: unknown) => {
     if (typeof id !== 'string') throw new Error('Invalid template id.')
     const raw = documents.getTemplateRaw(id)
     if (!raw) throw new Error('Template not found.')
+
+    // 1. Run Windows Native OCR
     const result = await runOcrOnTemplate(id, raw.mimeType, raw.buffer)
+
+    // 2. Run OpenCV Box Detection
+    try {
+      const geometry = await detectDocumentGeometry(raw.buffer)
+      const allBoxes = [
+        ...geometry.boxes.map((b) => ({ x: b.x, y: b.y, width: b.width, height: b.height })),
+        ...geometry.checkboxes.map((cb) => ({ x: cb.x, y: cb.y, width: cb.width, height: cb.height })),
+      ]
+      // 1. Subtraction reasoning: remove OpenCV boxes that contain OCR text detect, leaving only empty input slots
+      const emptyBoxes = filterEmptyBoxesWithoutOcrText(allBoxes, result.blocks)
+
+      // 2. Identify Table Grid strictly on the surviving empty boxes requiring >= 3 contiguous columns
+      const { tableBoundary } = identifyTableGrid(emptyBoxes)
+
+      result.openCvBoxes = emptyBoxes
+      result.tableBoundary = tableBoundary
+    } catch (e) {
+      console.warn('OpenCV box detection on re-scan failed:', e)
+    }
+
+    // Save and return OCR + OpenCV result (other tools suspended)
     documents.saveTemplateOcr(id, result)
     return result
   })
@@ -438,6 +483,30 @@ app.whenReady().then(async () => {
     documents.saveTemplateLayout(id, layoutPlan as any)
     return true
   })
+  handleProtected('template:export-detection-image', async (_event, defaultName: unknown, dataUrl: unknown) => {
+    if (typeof dataUrl !== 'string') throw new Error('Invalid image data.')
+    const baseName = typeof defaultName === 'string' && defaultName ? defaultName : 'template-detection.png'
+
+    const win = BrowserWindow.getFocusedWindow() || mainWindow
+    const { canceled, filePath } = await dialog.showSaveDialog(win!, {
+      title: 'Export Template with Detection Boxes',
+      defaultPath: join(app.getPath('downloads'), baseName),
+      filters: [{ name: 'PNG Image', extensions: ['png'] }],
+    })
+
+    if (canceled || !filePath) return null
+
+    const match = dataUrl.match(/^data:([^;]+);base64,(.+)$/)
+    const buffer = Buffer.from(match ? match[2] : dataUrl, 'base64')
+    await writeFile(filePath, buffer)
+
+    try {
+      shell.showItemInFolder(filePath)
+    } catch {
+      // Ignore shell reveal error
+    }
+    return filePath
+  })
   handleProtected('ai:check-status', async () => {
     return checkOllamaStatus()
   })
@@ -445,10 +514,26 @@ app.whenReady().then(async () => {
     if (typeof id !== 'string') throw new Error('Invalid template id.')
     const content = documents.getTemplateContent(id)
     if (!content) throw new Error('Template not found.')
-    if (!content.ocrData || !content.ocrData.blocks || content.ocrData.blocks.length === 0) {
-      throw new Error('Please scan the template with OCR before running AI layout mapping.')
+    const raw = documents.getTemplateRaw(id)
+    if (!raw) throw new Error('Template data not found.')
+
+    // 1. Run OCR if not yet scanned
+    let ocrData = content.ocrData
+    if (!ocrData || !ocrData.blocks || ocrData.blocks.length === 0) {
+      ocrData = await runOcrOnTemplate(id, raw.mimeType, raw.buffer)
+      documents.saveTemplateOcr(id, ocrData)
     }
-    const plan = await runLlamaLayoutAnalysis(content.ocrData)
+
+    // 2. Run OpenCV box and contour detection
+    let geometry = null
+    try {
+      geometry = await detectDocumentGeometry(raw.buffer)
+    } catch (err) {
+      console.warn('OpenCV box detection skipped/failed:', err)
+    }
+
+    // 3. Fuse OCR text + OpenCV box geometry with AI Brain
+    const plan = await runLlamaLayoutAnalysis(ocrData, geometry)
     documents.saveTemplateLayout(id, plan)
     return plan
   })

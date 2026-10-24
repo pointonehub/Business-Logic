@@ -50,6 +50,7 @@ declare global {
       saveTemplateLayout(id: string, layoutPlan: any): Promise<boolean>
       checkLocalAiStatus(): Promise<{ available: boolean; models: string[] }>
       runLocalAiMapping(id: string): Promise<any>
+      exportDetectionImage(fileName: string, dataUrl: string): Promise<string | null>
     }
   }
 }

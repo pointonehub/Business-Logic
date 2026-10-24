@@ -1,11 +1,12 @@
-import type { SavedInvoice } from '../../../shared/invoice'
+import type { DocumentTemplate, SavedInvoice } from '../../../shared/invoice'
 import type { DocumentTypeEntry } from '../utils'
 
 type Props = {
+  templates?: DocumentTemplate[]
   savedDocuments: SavedInvoice[]
   documentTypes: DocumentTypeEntry[]
   storageError: string
-  onOpenDocument: (kind: 'proforma' | 'commercial') => void
+  onOpenDocument: (kind: 'proforma' | 'commercial', preferredMode?: 'template' | 'generated') => void
   onOpenSavedDocument: (doc: SavedInvoice) => void
   onDeleteDraft: (doc: SavedInvoice) => void
   onNavigateHistory: () => void
@@ -14,6 +15,7 @@ type Props = {
 }
 
 export default function InvoicesView({
+  templates = [],
   savedDocuments,
   documentTypes,
   storageError,
@@ -24,6 +26,9 @@ export default function InvoicesView({
   onNavigateDrafts,
   onNavigateTemplates,
 }: Props) {
+  const hasTemplates = templates && templates.length > 0
+  const activeTemplate = hasTemplates ? templates[0] : null
+
   return (
     <>
       <div className="welcome-row">
@@ -31,7 +36,7 @@ export default function InvoicesView({
           <p className="eyebrow">DOCUMENT WORKSPACE</p>
           <h1>Invoices</h1>
           <p className="intro">
-            Create a polished invoice from your template and a simple description.
+            Create an invoice using your custom business template or our standard generated layout.
           </p>
         </div>
         <div className="date-chip">
@@ -39,10 +44,66 @@ export default function InvoicesView({
         </div>
       </div>
 
+      {hasTemplates && activeTemplate && (
+        <>
+          <div className="section-heading">
+            <div>
+              <h2>Templated Invoices (Using Business Template)</h2>
+              <p>
+                Create directly on your official template ({activeTemplate.name}) with your mapped fields and table layout.
+              </p>
+            </div>
+            <button className="text-button" onClick={onNavigateTemplates}>
+              Manage templates <span>↗</span>
+            </button>
+          </div>
+
+          <div className="document-grid" style={{ marginBottom: '32px' }}>
+            {documentTypes.map((doc, index) => (
+              <button
+                className="document-card is-templated-card"
+                key={`templated-${doc.label}`}
+                onClick={() => onOpenDocument(doc.kind, 'template')}
+                style={{ borderColor: 'rgba(79, 70, 229, 0.4)', background: 'linear-gradient(180deg, #f5f3ff 0%, #ffffff 100%)' }}
+              >
+                <div className={`card-art art-${index + 1}`}>
+                  <div className="paper" style={{ border: '1.5px solid #6366f1' }}>
+                    <div className="paper-top">
+                      <b style={{ color: '#4f46e5' }}>▧</b>
+                      <i />
+                    </div>
+                    <div className="paper-title" style={{ background: '#818cf8' }} />
+                    <div className="paper-lines">
+                      <i />
+                      <i />
+                    </div>
+                    <div className="paper-total">
+                      <i />
+                      <b />
+                    </div>
+                  </div>
+                  <span className="art-plus" style={{ color: '#4f46e5' }}>▧</span>
+                </div>
+                <div className="card-copy">
+                  <div className="card-meta">
+                    <span className="card-tag" style={{ background: '#e0e7ff', color: '#3730a3', fontWeight: 700 }}>
+                      TEMPLATED · {activeTemplate.name}
+                    </span>
+                    <span className="card-arrow">↗</span>
+                  </div>
+                  <h3>{doc.label} (Templated)</h3>
+                  <p>Uses your official document template and mapped fields.</p>
+                </div>
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+
       <div className="section-heading">
         <div>
-          <h2>What would you like to create?</h2>
-          <p>Choose a document type to get started.</p>
+          <h2>{hasTemplates ? 'Standard Invoices (Generated Layout)' : 'What would you like to create?'}</h2>
+          <p>{hasTemplates ? 'Built-in Point One standard invoice without custom stationery.' : 'Choose a document type to get started.'}</p>
         </div>
         <button className="text-button" onClick={onNavigateDrafts}>
           Invoice drafts <span>↗</span>
@@ -54,7 +115,7 @@ export default function InvoicesView({
           <button
             className="document-card"
             key={doc.label}
-            onClick={() => onOpenDocument(doc.kind)}
+            onClick={() => onOpenDocument(doc.kind, 'generated')}
           >
             <div className={`card-art art-${index + 1}`}>
               <div className="paper">
@@ -80,26 +141,28 @@ export default function InvoicesView({
                 <span className="card-tag">{doc.tag}</span>
                 <span className="card-arrow">↗</span>
               </div>
-              <h3>{doc.label}</h3>
+              <h3>{doc.label} {hasTemplates ? '(Standard)' : ''}</h3>
               <p>{doc.description}</p>
             </div>
           </button>
         ))}
       </div>
 
-      <section className="setup-banner">
-        <div className="setup-icon">⌑</div>
-        <div className="setup-copy">
-          <h3>Start with your invoice template</h3>
-          <p>
-            Bring your existing PDF or image. We'll help map the fields so every document stays on
-            brand.
-          </p>
-        </div>
-        <button className="setup-button" type="button" onClick={onNavigateTemplates}>
-          Set up a template <span>→</span>
-        </button>
-      </section>
+      {!hasTemplates && (
+        <section className="setup-banner">
+          <div className="setup-icon">⌑</div>
+          <div className="setup-copy">
+            <h3>Start with your invoice template</h3>
+            <p>
+              Bring your existing PDF or image. We'll help map the fields so every document stays on
+              brand.
+            </p>
+          </div>
+          <button className="setup-button" type="button" onClick={onNavigateTemplates}>
+            Set up a template <span>→</span>
+          </button>
+        </section>
+      )}
 
       <div className="lower-grid">
         <section className="recent-panel">

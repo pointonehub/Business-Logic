@@ -15,6 +15,7 @@ import type {
   SavedInvoice,
   SecuritySettings,
   TemplateKind,
+  TemplateOcrResult,
 } from '../../shared/invoice'
 import {
   createLineItem,
@@ -325,9 +326,10 @@ export default function App() {
     [details?.currency],
   )
 
-  const openDocument = (kind: DocumentKind) => {
+  const openDocument = (kind: DocumentKind, preferredMode?: 'template' | 'generated') => {
     setDocumentKind(kind)
-    setDetails(makeInitialDetails(businessSettings, documentDefaults, kind))
+    const initial = makeInitialDetails(businessSettings, documentDefaults, kind)
+    setDetails(initial)
     setItems([createLineItem()])
     setCurrentId(null)
     setDocumentStatus('draft')
@@ -335,6 +337,13 @@ export default function App() {
     setIsDirty(true)
     setSaveMessage('')
     setStorageError('')
+    if (preferredMode) {
+      setPreviewMode(preferredMode)
+    } else if (templates.length > 0) {
+      setPreviewMode('template')
+    } else {
+      setPreviewMode('generated')
+    }
   }
 
   const updateDetails = (
@@ -356,8 +365,13 @@ export default function App() {
 
   // Matching template for the current documentKind
   const matchingTemplate = useMemo(() => {
-    if (!documentKind) return null
-    return templates.find((t) => t.kind === documentKind) || null
+    if (!documentKind || templates.length === 0) return null
+    return (
+      templates.find((t) => t.kind === documentKind) ||
+      templates.find((t) => t.layoutPlan?.slots && t.layoutPlan.slots.length > 0) ||
+      templates[0] ||
+      null
+    )
   }, [documentKind, templates])
 
   const getTemplateContent = async (id: string): Promise<DocumentTemplateContent | null> => {
@@ -499,6 +513,11 @@ export default function App() {
         : `${document.status === 'void' ? 'Voided' : 'Issued'} as ${document.details.invoiceNumber}`,
     )
     setStorageError('')
+    if (document.templateId || templates.length > 0) {
+      setPreviewMode('template')
+    } else {
+      setPreviewMode('generated')
+    }
   }
 
   const exportPdf = async (document: SavedInvoice, refreshHistoryPreview = false) => {
@@ -1075,10 +1094,20 @@ export default function App() {
     setIsSaving(true)
     setStorageError('')
     try {
+      const ensuredDetails: InvoiceDetails = {
+        ...details,
+        companyName: details.companyName.trim() || businessSettings.companyName.trim() || 'Business',
+        customerName:
+          details.customerName.trim() ||
+          details.customFields?.customer_name?.trim() ||
+          details.customFields?.client_name?.trim() ||
+          'Customer',
+      }
       const input: InvoiceDraftInput = {
         ...(currentId ? { id: currentId } : {}),
         kind: documentKind,
-        details,
+        templateId: previewMode === 'template' && matchingTemplate ? matchingTemplate.id : null,
+        details: ensuredDetails,
         items,
       }
       const saved = await window.pointOne.saveInvoice(input)
@@ -1114,10 +1143,20 @@ export default function App() {
     setIsIssuing(true)
     setStorageError('')
     try {
+      const ensuredDetails: InvoiceDetails = {
+        ...details,
+        companyName: details.companyName.trim() || businessSettings.companyName.trim() || 'Business',
+        customerName:
+          details.customerName.trim() ||
+          details.customFields?.customer_name?.trim() ||
+          details.customFields?.client_name?.trim() ||
+          'Customer',
+      }
       const issued = await window.pointOne.issueInvoice({
         ...(currentId ? { id: currentId } : {}),
         kind: documentKind,
-        details,
+        templateId: previewMode === 'template' && matchingTemplate ? matchingTemplate.id : null,
+        details: ensuredDetails,
         items,
       })
       setCurrentId(issued.id)
@@ -1189,12 +1228,19 @@ export default function App() {
   }
 
   const canExport = Boolean(
-    details?.companyName.trim() &&
-      details.customerName.trim() &&
+    (details?.companyName?.trim() || businessSettings.companyName.trim() || previewMode === 'template') &&
+      (details?.customerName?.trim() ||
+        (details?.customFields &&
+          (details.customFields.customer_name?.trim() ||
+            details.customFields.client_name?.trim() ||
+            Object.values(details.customFields).some((v) => v.trim()))) ||
+        previewMode === 'template') &&
       items.length &&
       items.every(
         (item) =>
-          item.description.trim() &&
+          (item.description.trim() ||
+            (item.customColumns && Object.values(item.customColumns).some((v) => v.trim())) ||
+            previewMode === 'template') &&
           Number(item.quantity) > 0 &&
           item.unitPrice.trim() !== '' &&
           Number(item.unitPrice) >= 0,
@@ -1404,6 +1450,7 @@ export default function App() {
             />
           ) : (
             <InvoicesView
+              templates={templates}
               savedDocuments={savedDocuments}
               documentTypes={documentTypes}
               storageError={storageError}

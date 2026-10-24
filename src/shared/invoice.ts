@@ -7,6 +7,7 @@ export type OcrBoundingBox = {
   y: number // percentage 0 - 100 relative to page height
   width: number // percentage 0 - 100
   height: number // percentage 0 - 100
+  isTable?: boolean
 }
 
 export type OcrDetectedBlock = {
@@ -21,6 +22,8 @@ export type TemplateOcrResult = {
   imageWidth: number
   imageHeight: number
   blocks: OcrDetectedBlock[]
+  openCvBoxes?: OcrBoundingBox[]
+  tableBoundary?: OcrBoundingBox
   scannedAt: string
   previewDataUrl?: string
 }
@@ -41,7 +44,10 @@ export type SemanticSlotRole =
   | 'tax'
   | 'total'
   | 'notes'
+  | 'payment_method'
+  | 'checkbox'
   | 'custom'
+  | (string & {})
 
 export type TemplateSlotMapping = {
   id: string
@@ -49,17 +55,23 @@ export type TemplateSlotMapping = {
   label: string
   targetBox: OcrBoundingBox
   anchorBox?: OcrBoundingBox
+  placement?: 'below' | 'right' | 'left_checkbox' | 'table_column'
+  group?: string
 }
 
 export type TableColumnMapping = {
   id: string
-  key: 'item_no' | 'description' | 'quantity' | 'unit_price' | 'total'
+  key: 'item_no' | 'description' | 'quantity' | 'unit_price' | 'total' | string
   label: string
   xPercent: number
   widthPercent: number
 }
 
 export type TemplateTableLayout = {
+  x?: number
+  y?: number
+  width?: number
+  height?: number
   headerY: number
   headerHeight: number
   startY: number
@@ -133,6 +145,7 @@ export type LineItem = {
   description: string
   quantity: string
   unitPrice: string
+  customColumns?: Record<string, string>
 }
 
 export type InvoiceDetails = {
@@ -151,11 +164,13 @@ export type InvoiceDetails = {
   currency: string
   taxRate: string
   notes: string
+  customFields?: Record<string, string>
 }
 
 export type InvoiceDraftInput = {
   id?: string
   kind: DocumentKind
+  templateId?: string | null
   details: InvoiceDetails
   items: LineItem[]
 }

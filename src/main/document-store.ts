@@ -31,9 +31,11 @@ type InvoiceRow = {
   pdf_path: string | null
   created_at: string
   updated_at: string
+  custom_fields?: string | null
+  template_id?: string | null
 }
 
-type ItemRow = { id: string; description: string; quantity: number; unit_price: number }
+type ItemRow = { id: string; description: string; quantity: number; unit_price: number; custom_columns?: string | null }
 
 function text(value: unknown, field: string, maxLength: number, required = false): string {
   if (typeof value !== 'string') throw new Error(`Invalid ${field}.`)
@@ -63,8 +65,27 @@ function normalizeInput(raw: unknown): InvoiceDraftInput {
     const unitPrice = Number(item.unitPrice)
     if (!Number.isFinite(quantity) || quantity <= 0) throw new Error(`Line item ${index + 1} needs a quantity greater than zero.`)
     if (!Number.isFinite(unitPrice) || unitPrice < 0) throw new Error(`Line item ${index + 1} needs a valid unit price.`)
-    return { id: text(item.id, 'line item id', 100, true), description, quantity: String(quantity), unitPrice: String(unitPrice) }
+    const customColumns: Record<string, string> = {}
+    if (item.customColumns && typeof item.customColumns === 'object') {
+      for (const [k, v] of Object.entries(item.customColumns)) {
+        if (typeof v === 'string') customColumns[k] = v
+      }
+    }
+    return {
+      id: text(item.id, 'line item id', 100, true),
+      description,
+      quantity: String(quantity),
+      unitPrice: String(unitPrice),
+      customColumns,
+    }
   })
+
+  const customFields: Record<string, string> = {}
+  if (details.customFields && typeof details.customFields === 'object') {
+    for (const [k, v] of Object.entries(details.customFields)) {
+      if (typeof v === 'string') customFields[k] = v
+    }
+  }
 
   const normalizedDetails: InvoiceDetails = {
     companyName: text(details.companyName, 'Business name', 200, true),
@@ -80,13 +101,29 @@ function normalizeInput(raw: unknown): InvoiceDraftInput {
     currency,
     taxRate: String(taxRate),
     notes: text(details.notes, 'Notes', 2000),
+    customFields,
   }
-  return { id: typeof input.id === 'string' ? input.id : undefined, kind: input.kind, details: normalizedDetails, items }
+  return {
+    id: typeof input.id === 'string' ? input.id : undefined,
+    kind: input.kind,
+    templateId: typeof input.templateId === 'string' ? input.templateId : null,
+    details: normalizedDetails,
+    items,
+  }
 }
 
 const roundMoney = (value: number): number => Math.round((value + Number.EPSILON) * 100) / 100
 
 function toSavedInvoice(row: InvoiceRow, itemRows: ItemRow[]): SavedInvoice {
+  let customFields: Record<string, string> | undefined
+  if (row.custom_fields) {
+    try {
+      customFields = JSON.parse(row.custom_fields)
+    } catch {
+      customFields = undefined
+    }
+  }
+
   const details: InvoiceDetails = {
     companyName: row.company_name,
     companyEmail: row.company_email,
@@ -101,18 +138,31 @@ function toSavedInvoice(row: InvoiceRow, itemRows: ItemRow[]): SavedInvoice {
     currency: row.currency,
     taxRate: String(row.tax_rate),
     notes: row.notes,
+    ...(customFields ? { customFields } : {}),
   }
-  const items = itemRows.map((item): LineItem => ({
-    id: item.id,
-    description: item.description,
-    quantity: String(item.quantity),
-    unitPrice: String(item.unit_price),
-  }))
+  const items = itemRows.map((item): LineItem => {
+    let customColumns: Record<string, string> | undefined
+    if (item.custom_columns) {
+      try {
+        customColumns = JSON.parse(item.custom_columns)
+      } catch {
+        customColumns = undefined
+      }
+    }
+    return {
+      id: item.id,
+      description: item.description,
+      quantity: String(item.quantity),
+      unitPrice: String(item.unit_price),
+      ...(customColumns ? { customColumns } : {}),
+    }
+  })
   const subtotal = roundMoney(items.reduce((sum, item) => sum + roundMoney(Number(item.quantity) * Number(item.unitPrice)), 0))
   const tax = roundMoney(subtotal * (row.tax_rate / 100))
   return {
     id: row.id,
     kind: row.kind,
+    templateId: row.template_id || null,
     status: row.status,
     issuedAt: row.issued_at,
     voidedAt: row.voided_at,
@@ -154,6 +204,8 @@ function createCurrentTables(database: Database.Database): void {
       pdf_path TEXT,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL,
+      custom_fields TEXT,
+      template_id TEXT,
       CHECK (
         (status = 'draft' AND invoice_number IS NULL AND issued_at IS NULL AND voided_at IS NULL)
         OR (status = 'issued' AND invoice_number IS NOT NULL AND issued_at IS NOT NULL AND voided_at IS NULL)
@@ -169,6 +221,7 @@ function createCurrentTables(database: Database.Database): void {
       description TEXT NOT NULL,
       quantity REAL NOT NULL CHECK (quantity > 0),
       unit_price REAL NOT NULL CHECK (unit_price >= 0),
+      custom_columns TEXT,
       PRIMARY KEY (invoice_id, id),
       UNIQUE(invoice_id, position)
     );
@@ -277,9 +330,13 @@ function initialize(database: Database.Database): void {
     const templateColumns = database.pragma('table_info(document_templates)') as { name: string }[]
     if (!templateColumns.some((column) => column.name === 'ocr_data')) database.exec("ALTER TABLE document_templates ADD COLUMN ocr_data TEXT")
     if (!templateColumns.some((column) => column.name === 'layout_plan')) database.exec("ALTER TABLE document_templates ADD COLUMN layout_plan TEXT")
+    const invoiceColumns = database.pragma('table_info(invoices)') as { name: string }[]
+    if (!invoiceColumns.some((column) => column.name === 'custom_fields')) database.exec("ALTER TABLE invoices ADD COLUMN custom_fields TEXT")
+    if (!invoiceColumns.some((column) => column.name === 'template_id')) database.exec("ALTER TABLE invoices ADD COLUMN template_id TEXT")
+    const itemColumns = database.pragma('table_info(invoice_items)') as { name: string }[]
+    if (!itemColumns.some((column) => column.name === 'custom_columns')) database.exec("ALTER TABLE invoice_items ADD COLUMN custom_columns TEXT")
     if (hasInvoices && currentVersion < 3) database.exec('ALTER TABLE invoices ADD COLUMN pdf_path TEXT')
     if (hasInvoices && currentVersion < 8) {
-      const invoiceColumns = database.pragma('table_info(invoices)') as { name: string }[]
       if (!invoiceColumns.some((column) => column.name === 'valid_until_date')) database.exec("ALTER TABLE invoices ADD COLUMN valid_until_date TEXT NOT NULL DEFAULT ''")
       const defaultsColumns = database.pragma('table_info(document_defaults)') as { name: string }[]
       if (!defaultsColumns.some((column) => column.name === 'use_due_date')) database.exec('ALTER TABLE document_defaults ADD COLUMN use_due_date INTEGER NOT NULL DEFAULT 0 CHECK (use_due_date IN (0, 1))')
@@ -405,7 +462,7 @@ export function createDocumentStore(getUserDataPath: () => string) {
   }
 
   const getItems = (db: Database.Database, invoiceId: string): ItemRow[] => db.prepare(
-    'SELECT id, description, quantity, unit_price FROM invoice_items WHERE invoice_id = ? ORDER BY position',
+    'SELECT id, description, quantity, unit_price, custom_columns FROM invoice_items WHERE invoice_id = ? ORDER BY position',
   ).all(invoiceId) as ItemRow[]
 
   const readInvoice = (db: Database.Database, id: string): SavedInvoice => {
@@ -416,8 +473,16 @@ export function createDocumentStore(getUserDataPath: () => string) {
 
   const replaceItems = (db: Database.Database, invoiceId: string, items: LineItem[]): void => {
     db.prepare('DELETE FROM invoice_items WHERE invoice_id = ?').run(invoiceId)
-    const insertItem = db.prepare('INSERT INTO invoice_items (id, invoice_id, position, description, quantity, unit_price) VALUES (?, ?, ?, ?, ?, ?)')
-    items.forEach((item, position) => insertItem.run(item.id, invoiceId, position, item.description, Number(item.quantity), Number(item.unitPrice)))
+    const insertItem = db.prepare('INSERT INTO invoice_items (id, invoice_id, position, description, quantity, unit_price, custom_columns) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    items.forEach((item, position) => insertItem.run(
+      item.id,
+      invoiceId,
+      position,
+      item.description,
+      Number(item.quantity),
+      Number(item.unitPrice),
+      item.customColumns ? JSON.stringify(item.customColumns) : null,
+    ))
   }
 
   const persistInvoice = (db: Database.Database, input: InvoiceDraftInput, status: 'draft' | 'issued', now: Date, invoiceNumber: string | null, issuedAt: string | null): SavedInvoice => {
@@ -430,19 +495,21 @@ export function createDocumentStore(getUserDataPath: () => string) {
     db.prepare(`INSERT INTO invoices (
       id, kind, status, company_name, company_email, company_address, customer_name, customer_email,
       customer_address, invoice_number, issue_date, due_date, valid_until_date, currency, tax_rate, notes, issued_at,
-      voided_at, void_reason, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?)
+      voided_at, void_reason, created_at, updated_at, custom_fields, template_id
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET status=excluded.status, company_name=excluded.company_name,
       company_email=excluded.company_email, company_address=excluded.company_address,
       customer_name=excluded.customer_name, customer_email=excluded.customer_email,
       customer_address=excluded.customer_address, invoice_number=excluded.invoice_number,
       issue_date=excluded.issue_date, due_date=excluded.due_date, valid_until_date=excluded.valid_until_date, currency=excluded.currency,
       tax_rate=excluded.tax_rate, notes=excluded.notes, issued_at=excluded.issued_at,
-      updated_at=excluded.updated_at`).run(
+      updated_at=excluded.updated_at, custom_fields=excluded.custom_fields, template_id=excluded.template_id`).run(
       id, input.kind, status, details.companyName, details.companyEmail, details.companyAddress,
       details.customerName, details.customerEmail, details.customerAddress, invoiceNumber,
       details.issueDate, details.dueDate, details.validUntilDate, details.currency, Number(details.taxRate), details.notes,
       issuedAt, createdAt, now.toISOString(),
+      details.customFields ? JSON.stringify(details.customFields) : null,
+      input.templateId || null,
     )
     replaceItems(db, id, input.items)
     return readInvoice(db, id)
@@ -748,10 +815,7 @@ export function createDocumentStore(getUserDataPath: () => string) {
       const rows = db.prepare('SELECT id, kind, name, file_name, mime_type, length(content) as size_bytes, updated_at, ocr_data, layout_plan FROM document_templates ORDER BY updated_at DESC').all() as { id: string; kind: TemplateKind; name: string; file_name: string; mime_type: 'application/pdf' | 'image/jpeg' | 'image/png'; size_bytes: number; updated_at: string; ocr_data: string | null; layout_plan: string | null }[]
       return rows.map((r) => {
         const ocrData = r.ocr_data ? (JSON.parse(r.ocr_data) as TemplateOcrResult) : null
-        let layoutPlan = r.layout_plan ? (JSON.parse(r.layout_plan) as TemplateLayoutPlan) : null
-        if (!layoutPlan && ocrData && ocrData.blocks && ocrData.blocks.length > 0) {
-          layoutPlan = generateAdaptiveLayoutPlan(ocrData)
-        }
+        const layoutPlan = r.layout_plan ? (JSON.parse(r.layout_plan) as TemplateLayoutPlan) : null
         return {
           id: r.id,
           kind: r.kind,
@@ -773,10 +837,7 @@ export function createDocumentStore(getUserDataPath: () => string) {
       const base64 = row.content.toString('base64')
       const dataUrl = `data:${row.mime_type};base64,${base64}`
       const ocrData = row.ocr_data ? (JSON.parse(row.ocr_data) as TemplateOcrResult) : null
-      let layoutPlan = row.layout_plan ? (JSON.parse(row.layout_plan) as TemplateLayoutPlan) : null
-      if (!layoutPlan && ocrData && ocrData.blocks && ocrData.blocks.length > 0) {
-        layoutPlan = generateAdaptiveLayoutPlan(ocrData)
-      }
+      const layoutPlan = row.layout_plan ? (JSON.parse(row.layout_plan) as TemplateLayoutPlan) : null
       return {
         id: row.id,
         kind: row.kind,
@@ -793,10 +854,9 @@ export function createDocumentStore(getUserDataPath: () => string) {
 
     saveTemplateOcr(id: string, ocrData: TemplateOcrResult): void {
       const db = getDatabase()
-      const layout = generateAdaptiveLayoutPlan(ocrData)
-      db.prepare('UPDATE document_templates SET ocr_data = ?, layout_plan = ? WHERE id = ?').run(
+      // Spatial mapper distance calculation and layout generation paused per user instruction
+      db.prepare('UPDATE document_templates SET ocr_data = ? WHERE id = ?').run(
         JSON.stringify(ocrData),
-        JSON.stringify(layout),
         id,
       )
     },

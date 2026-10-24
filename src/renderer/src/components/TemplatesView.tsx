@@ -1,12 +1,16 @@
-import { useEffect, useState, type DragEvent } from 'react'
+import { useEffect, useState, useRef, type DragEvent } from 'react'
 import type {
   DocumentTemplate,
   DocumentTemplateContent,
+  OcrBoundingBox,
+  OcrDetectedBlock,
   SemanticSlotRole,
+  TableColumnMapping,
   TemplateKind,
   TemplateLayoutPlan,
   TemplateOcrResult,
   TemplateSlotMapping,
+  TemplateTableLayout,
 } from '../../../shared/invoice'
 import { generateAdaptiveLayoutPlan } from '../../../shared/spatial-mapper'
 
@@ -28,22 +32,326 @@ type Props = {
   onSaveLayout?: (id: string, layout: TemplateLayoutPlan) => Promise<void>
 }
 
-const ROLE_OPTIONS: Array<{ role: SemanticSlotRole; label: string }> = [
-  { role: 'invoice_number', label: 'Invoice # / Number' },
-  { role: 'issue_date', label: 'Issue Date' },
-  { role: 'due_date', label: 'Due Date' },
-  { role: 'customer_name', label: 'Customer Name / Bill To' },
-  { role: 'customer_address', label: 'Customer Address' },
-  { role: 'customer_email', label: 'Customer Email' },
-  { role: 'customer_phone', label: 'Customer Phone' },
-  { role: 'company_name', label: 'Company Name' },
-  { role: 'company_address', label: 'Company Address' },
-  { role: 'subtotal', label: 'Subtotal' },
-  { role: 'tax', label: 'Tax / VAT' },
-  { role: 'total', label: 'Grand Total' },
-  { role: 'notes', label: 'Payment Terms / Notes' },
-  { role: 'custom', label: 'Custom Field' },
-]
+/**
+ * Normalizes any human-readable label into a clean variable key.
+ * Common invoice terms map to standard keys (e.g. "Invoice #" -> "invoice_number", "Due Date" -> "due_date")
+ * Any custom label is slugified into snake_case (e.g. "Vehicle VIN" -> "vehicle_vin").
+ */
+function slugifyVariableKey(label: string, isCheckbox = false): string {
+  if (isCheckbox) return 'checkbox'
+  const clean = label.trim().toLowerCase()
+  if (clean.includes('inv') && (clean.includes('no') || clean.includes('num') || clean.includes('#'))) {
+    return 'invoice_number'
+  }
+  if (clean.includes('due') && clean.includes('date')) {
+    return 'due_date'
+  }
+  if (clean.includes('date')) {
+    return 'issue_date'
+  }
+  if (clean.includes('bill to') || clean.includes('customer name') || clean.includes('client name')) {
+    return 'customer_name'
+  }
+  if (clean.includes('ship to') && clean.includes('name')) {
+    return 'ship_to_name'
+  }
+  if (clean.includes('ship to') || clean.includes('shipping address')) {
+    return 'customer_address'
+  }
+  if (clean.includes('address')) {
+    return 'customer_address'
+  }
+  if (clean.includes('email')) {
+    return 'customer_email'
+  }
+  if (clean.includes('phone') || clean.includes('tel') || clean.includes('mobile')) {
+    return 'customer_phone'
+  }
+  if (clean.includes('po') && (clean.includes('no') || clean.includes('#') || clean.includes('num') || clean.includes('order'))) {
+    return 'po_number'
+  }
+  if (clean.includes('customer id') || clean.includes('client id') || clean.includes('account #') || clean.includes('account no')) {
+    return 'customer_id'
+  }
+  if (clean === 'subtotal' || clean.includes('sub total') || clean.includes('sub-total')) {
+    return 'subtotal'
+  }
+  if (clean === 'tax' || clean.includes('vat') || clean.includes('sales tax')) {
+    return 'tax'
+  }
+  if (clean === 'total' || clean.includes('grand total') || clean.includes('balance due')) {
+    return 'total'
+  }
+  if (clean.includes('note') || clean.includes('term') || clean.includes('instruction')) {
+    return 'notes'
+  }
+  // Universal fallback slug: converts "Vehicle VIN #" -> "vehicle_vin"
+  const slug = clean
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+  return slug || 'custom_field'
+}
+
+/**
+ * Automatically inspects the table header strip on the invoice document,
+ * finds all OCR detected words, clusters multi-word titles, sorts left-to-right,
+ * and generates matching columns with proportional width percentages.
+ */
+function detectColumnsFromHeaderStrip(
+  tableBox: { x: number; y: number; width: number; height: number },
+  blocks: OcrDetectedBlock[] | undefined,
+  headerHeightPercent?: number
+): TableColumnMapping[] {
+  if (!blocks || blocks.length === 0) {
+    return [
+      { id: `col-${Date.now()}-1`, key: 'column_1', label: 'Column 1', xPercent: 0, widthPercent: 100 },
+    ]
+  }
+
+  const headerY = tableBox.y
+  const actualHeaderH = headerHeightPercent || Math.min(5.0, Math.max(2.4, tableBox.height * 0.16))
+  const headerTop = headerY - 1.2
+  const headerBottom = headerY + actualHeaderH + 1.4
+  const tableLeft = tableBox.x - 1.5
+  const tableRight = tableBox.x + tableBox.width + 1.5
+
+  // 1. Gather all OCR words situated within the header strip
+  let candidateBlocks = blocks.filter((b) => {
+    const text = (b.text || '').trim()
+    if (!text || text.length === 0) return false
+    if (/^[|\-=_~.]+$/.test(text)) return false
+
+    const cy = b.box.y + b.box.height / 2
+    const cx = b.box.x + b.box.width / 2
+
+    return cy >= headerTop && cy <= headerBottom && cx >= tableLeft && cx <= tableRight
+  })
+
+  // Fallback: If header drawn slightly offset, search top 28% of table
+  if (candidateBlocks.length === 0) {
+    const deeperBottom = headerY + Math.max(4.0, tableBox.height * 0.28)
+    candidateBlocks = blocks.filter((b) => {
+      const text = (b.text || '').trim()
+      if (!text || /^[|\-=_~.]+$/.test(text)) return false
+      const cy = b.box.y + b.box.height / 2
+      const cx = b.box.x + b.box.width / 2
+      return cy >= headerTop && cy <= deeperBottom && cx >= tableLeft && cx <= tableRight
+    })
+  }
+
+  if (candidateBlocks.length === 0) {
+    return [
+      { id: `col-${Date.now()}-1`, key: 'column_1', label: 'Column 1', xPercent: 0, widthPercent: 100 },
+    ]
+  }
+
+  // 2. Sort candidate blocks from left to right by horizontal position
+  const sortedBlocks = [...candidateBlocks].sort((a, b) => a.box.x - b.box.x)
+
+  // 3. Cluster adjacent or stacked words into columns (e.g. "Unit" + "Price", "Item" + "#")
+  type ColumnCluster = {
+    words: string[]
+    left: number
+    right: number
+    cx: number
+  }
+
+  const clusters: ColumnCluster[] = []
+  for (const block of sortedBlocks) {
+    const bLeft = block.box.x
+    const bRight = block.box.x + block.box.width
+    const bCx = (bLeft + bRight) / 2
+
+    const last = clusters[clusters.length - 1]
+    const gap = last ? bLeft - last.right : 999
+    const centerDist = last ? Math.abs(bCx - last.cx) : 999
+
+    // Group if horizontally adjacent with small gap (<= 2.8% canvas width)
+    // or if vertically stacked on two lines (centerDist <= 3.2% canvas width)
+    if (last && (gap <= 2.8 || centerDist <= 3.2)) {
+      last.words.push(block.text.trim())
+      last.left = Math.min(last.left, bLeft)
+      last.right = Math.max(last.right, bRight)
+      last.cx = (last.left + last.right) / 2
+    } else {
+      clusters.push({
+        words: [block.text.trim()],
+        left: bLeft,
+        right: bRight,
+        cx: bCx,
+      })
+    }
+  }
+
+  if (clusters.length === 0) {
+    return [
+      { id: `col-${Date.now()}-1`, key: 'column_1', label: 'Column 1', xPercent: 0, widthPercent: 100 },
+    ]
+  }
+
+  // 4. Calculate relative widths and horizontal boundaries across 100% of the table
+  const tblX = tableBox.x
+  const tblW = Math.max(5, tableBox.width)
+
+  const splitPoints: number[] = [0]
+  for (let i = 0; i < clusters.length - 1; i++) {
+    const midpoint = (clusters[i].right + clusters[i + 1].left) / 2
+    const relPercent = Math.max(splitPoints[i] + 4, Math.min(96, ((midpoint - tblX) / tblW) * 100))
+    splitPoints.push(Number(relPercent.toFixed(1)))
+  }
+  splitPoints.push(100)
+
+  const columns: TableColumnMapping[] = clusters.map((cluster, idx) => {
+    const rawLabel = cluster.words.join(' ').trim()
+    const cleanLabel = rawLabel.replace(/\s+/g, ' ') || `Column ${idx + 1}`
+    const xPercent = splitPoints[idx]
+    const widthPercent = Number(Math.max(4, splitPoints[idx + 1] - splitPoints[idx]).toFixed(1))
+    const key = slugifyVariableKey(cleanLabel)
+
+    return {
+      id: `col-${Date.now()}-${idx + 1}`,
+      key,
+      label: cleanLabel,
+      xPercent,
+      widthPercent,
+    }
+  })
+
+  // Normalize widths so the sum equals exactly 100%
+  const total = columns.reduce((acc, c) => acc + c.widthPercent, 0)
+  if (Math.abs(total - 100) > 0.1 && columns.length > 0) {
+    const diff = 100 - total
+    columns[columns.length - 1].widthPercent = Number(
+      (columns[columns.length - 1].widthPercent + diff).toFixed(1)
+    )
+  }
+
+  return columns
+}
+
+/**
+ * Magnetic snap helper:
+ * Finds the nearest OpenCV box to the drawn rectangle if IoU is high or centroid is within snap distance.
+ */
+function findSnapBox(drawn: OcrBoundingBox, openCvBoxes?: OcrBoundingBox[]): OcrBoundingBox | null {
+  if (!openCvBoxes || openCvBoxes.length === 0) return null
+  if (drawn.width < 0.4 && drawn.height < 0.4) return null
+
+  const drawnCx = drawn.x + drawn.width / 2
+  const drawnCy = drawn.y + drawn.height / 2
+
+  let bestMatch: { box: OcrBoundingBox; score: number } | null = null
+
+  for (const box of openCvBoxes) {
+    const interLeft = Math.max(drawn.x, box.x)
+    const interTop = Math.max(drawn.y, box.y)
+    const interRight = Math.min(drawn.x + drawn.width, box.x + box.width)
+    const interBottom = Math.min(drawn.y + drawn.height, box.y + box.height)
+    const interArea = Math.max(0, interRight - interLeft) * Math.max(0, interBottom - interTop)
+    const drawnArea = drawn.width * drawn.height
+    const boxArea = box.width * box.height
+    const unionArea = drawnArea + boxArea - interArea
+    const iou = unionArea > 0 ? interArea / unionArea : 0
+
+    const boxCx = box.x + box.width / 2
+    const boxCy = box.y + box.height / 2
+    const dist = Math.hypot(drawnCx - boxCx, drawnCy - boxCy)
+
+    const isClose = iou >= 0.35 || (dist <= 4.0 && Math.abs(drawn.width - box.width) <= 8 && Math.abs(drawn.height - box.height) <= 6)
+
+    if (isClose) {
+      const score = iou * 2.5 - dist * 0.1
+      if (!bestMatch || score > bestMatch.score) {
+        bestMatch = { box, score }
+      }
+    }
+  }
+
+  return bestMatch ? bestMatch.box : null
+}
+
+/**
+ * OCR Suggestive Label & Role Inference:
+ * Looks for OCR text labels immediately to the left or above the target box,
+ * and sets the Field Label directly from OCR text, auto-generating the background role key.
+ */
+function inferSlotRoleAndLabel(
+  targetBox: OcrBoundingBox,
+  blocks?: OcrDetectedBlock[],
+  forceCheckbox?: boolean,
+): { role: SemanticSlotRole; label: string; isCheckbox: boolean } {
+  const isCheckboxSized = forceCheckbox || (targetBox.width <= 5 && targetBox.height <= 5)
+
+  if (!blocks || blocks.length === 0) {
+    if (isCheckboxSized) {
+      return { role: 'checkbox', label: 'Checkbox Option (✓)', isCheckbox: true }
+    }
+    return { role: 'custom_field', label: 'Custom Field', isCheckbox: false }
+  }
+
+  let bestCandidate: { block: OcrDetectedBlock; score: number } | null = null
+
+  for (const b of blocks) {
+    const bRight = b.box.x + b.box.width
+    const bBottom = b.box.y + b.box.height
+    const bCx = b.box.x + b.box.width / 2
+    const bCy = b.box.y + b.box.height / 2
+
+    // Check if block is immediately to the LEFT (within 28% of page width, overlapping in Y)
+    const isToLeft = bRight <= targetBox.x + 2.5 && b.box.x >= targetBox.x - 30
+    const yOverlap = Math.max(0, Math.min(bBottom, targetBox.y + targetBox.height) - Math.max(b.box.y, targetBox.y))
+    const hasYOverlap = yOverlap > 0 || Math.abs(bCy - (targetBox.y + targetBox.height / 2)) < 3.5
+
+    // Check if block is immediately ABOVE (within 10% of page height, overlapping in X)
+    const isAbove = bBottom <= targetBox.y + 2 && b.box.y >= targetBox.y - 12
+    const xOverlap = Math.max(0, Math.min(bRight, targetBox.x + targetBox.width) - Math.max(b.box.x, targetBox.x))
+    const hasXOverlap = xOverlap > 0 || Math.abs(bCx - (targetBox.x + targetBox.width / 2)) < 5
+
+    // Check if block is INSIDE
+    const isInside =
+      b.box.x >= targetBox.x - 1 &&
+      bRight <= targetBox.x + targetBox.width + 1 &&
+      b.box.y >= targetBox.y - 1 &&
+      bBottom <= targetBox.y + targetBox.height + 1
+
+    let score = Infinity
+    if (isToLeft && hasYOverlap) {
+      score = targetBox.x - bRight
+    } else if (isAbove && hasXOverlap) {
+      score = (targetBox.y - bBottom) * 2
+    } else if (isInside) {
+      score = 0.5
+    }
+
+    if (score < 30) {
+      if (!bestCandidate || score < bestCandidate.score) {
+        bestCandidate = { block: b, score }
+      }
+    }
+  }
+
+  const rawText = bestCandidate ? bestCandidate.block.text.replace(/[:\-–—]+$/, '').trim() : ''
+  const lower = rawText.toLowerCase()
+
+  // Checkbox detection
+  const isCheckbox =
+    isCheckboxSized ||
+    lower.includes('card') ||
+    lower.includes('transfer') ||
+    lower.includes('cash') ||
+    lower.includes('paypal') ||
+    lower.includes('check')
+
+  if (isCheckbox) {
+    const label = rawText ? `✓ ${rawText}` : 'Checkbox Option (✓)'
+    return { role: 'checkbox', label, isCheckbox: true }
+  }
+
+  const label = rawText || 'Custom Field'
+  const role = slugifyVariableKey(label)
+  return { role, label, isCheckbox: false }
+}
+
 
 export default function TemplatesView({
   templates,
@@ -76,45 +384,86 @@ export default function TemplatesView({
   const [contentLoading, setContentLoading] = useState(false)
   const [ocrScanning, setOcrScanning] = useState(false)
 
-  // Visual Layer Toggles
-  const [showOcrBoxes, setShowOcrBoxes] = useState(true)
-  const [showTargetSlots, setShowTargetSlots] = useState(true)
-  const [showTableGrid, setShowTableGrid] = useState(true)
+  // Interactive Click & Drag Drawing State
+  const [isDrawing, setIsDrawing] = useState(false)
+  const [drawStart, setDrawStart] = useState<{ x: number; y: number } | null>(null)
+  const [drawCurrent, setDrawCurrent] = useState<{ x: number; y: number } | null>(null)
+  const [snappedBox, setSnappedBox] = useState<OcrBoundingBox | null>(null)
+  const activeContainerRef = useRef<HTMLDivElement | null>(null)
 
-  const [hoveredBlockId, setHoveredBlockId] = useState<string | null>(null)
+  // Active Drawing Tool / Mode: 'auto' | 'text' | 'checkbox' | 'table' | 'notes'
+  const [activeDrawingTool, setActiveDrawingTool] = useState<'auto' | 'text' | 'checkbox' | 'table' | 'notes'>('auto')
+  const [draggedToolType, setDraggedToolType] = useState<'text' | 'checkbox' | 'table' | 'notes' | null>(null)
+  const [dropGhost, setDropGhost] = useState<{
+    x: number
+    y: number
+    width: number
+    height: number
+    isSnapped: boolean
+    label: string
+  } | null>(null)
+
+  // Table Configuration & Direct Canvas Resize State
+  const [isTableModalOpen, setIsTableModalOpen] = useState(false)
+  const [tableResizeMode, setTableResizeMode] = useState<'height' | 'width' | null>(null)
+  const [tableResizeStart, setTableResizeStart] = useState<{
+    y: number
+    x: number
+    initialEndY: number
+    initialWidth: number
+  } | null>(null)
+
   const [hoveredSlotId, setHoveredSlotId] = useState<string | null>(null)
   const [editingSlot, setEditingSlot] = useState<TemplateSlotMapping | null>(null)
-  const [saveSuccessMessage, setSaveSuccessMessage] = useState('')
+  const [popoverPos, setPopoverPos] = useState<{ x: number; y: number } | null>(null)
+  const isDraggingPopoverRef = useRef(false)
+  const popoverDragStartRef = useRef<{ mouseX: number; mouseY: number; startX: number; startY: number } | null>(null)
+  const [colDividerDragIndex, setColDividerDragIndex] = useState<number | null>(null)
+  const [inlineEditingColId, setInlineEditingColId] = useState<string | null>(null)
+  const [inlineEditingColTitle, setInlineEditingColTitle] = useState('')
   const [ocrError, setOcrError] = useState('')
   const [isEnlarged, setIsEnlarged] = useState(false)
-  const [localAiStatus, setLocalAiStatus] = useState<{ available: boolean; models: string[] }>({ available: false, models: [] })
-  const [isAiMapping, setIsAiMapping] = useState(false)
+  const [isSavingTemplate, setIsSavingTemplate] = useState(false)
+  const [saveTemplateSuccess, setSaveTemplateSuccess] = useState(false)
 
-  // Poll local AI status
-  useEffect(() => {
-    let active = true
-    const checkStatus = async () => {
-      try {
-        const status = await window.pointOne.checkLocalAiStatus()
-        if (active) setLocalAiStatus(status)
-      } catch {
-        if (active) setLocalAiStatus({ available: false, models: [] })
+  const handleSaveTemplateToDb = async () => {
+    if (!activeTemplate || !onSaveLayout) return
+    setIsSavingTemplate(true)
+    try {
+      const planToSave: TemplateLayoutPlan = {
+        templateId: activeTemplate.id,
+        slots: activeLayoutPlan?.slots || [],
+        tableLayout: activeLayoutPlan?.tableLayout || null,
+        isCalibrated: true,
+        updatedAt: new Date().toISOString(),
       }
+      await onSaveLayout(activeTemplate.id, planToSave)
+      if (selectedContent) selectedContent.layoutPlan = planToSave
+      setSaveTemplateSuccess(true)
+      setTimeout(() => setSaveTemplateSuccess(false), 3000)
+    } catch (err) {
+      setOcrError(err instanceof Error ? err.message : 'Could not save template mappings to DB.')
+    } finally {
+      setIsSavingTemplate(false)
     }
-    void checkStatus()
-    const interval = setInterval(checkStatus, 5000)
-    return () => {
-      active = false
-      clearInterval(interval)
-    }
-  }, [])
+  }
 
-  // Close enlarge modal on Escape key
+  // Reset custom popover position when switching or closing slots
+  useEffect(() => {
+    setPopoverPos(null)
+  }, [editingSlot?.id])
+  // Local AI Brain polling paused per user instruction
+  // const [localAiStatus, setLocalAiStatus] = useState<{ available: boolean; models: string[] }>({ available: false, models: [] })
+  const [isAiMapping, setIsAiMapping] = useState(false)
+  const [localAiPlan, setLocalAiPlan] = useState<TemplateLayoutPlan | null>(null)
+
+  // Close modals on Escape key
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setIsEnlarged(false)
         setEditingSlot(null)
+        setIsTableModalOpen(false)
       }
     }
     window.addEventListener('keydown', handleKeyDown)
@@ -151,18 +500,25 @@ export default function TemplatesView({
         if (!active) return
         setSelectedContent(content)
 
-        // If template doesn't have OCR mapped yet, trigger local scan
-        if (!activeTemplate.ocrData && !content?.ocrData) {
+        // If template has not been scanned with OpenCV yet, automatically scan it
+        if (!content?.ocrData || !content.ocrData.openCvBoxes) {
           setOcrScanning(true)
-          try {
-            await onRunOcr(activeTemplate.id)
-          } catch (err) {
-            if (active) {
-              setOcrError(err instanceof Error ? err.message : 'Could not scan template text.')
-            }
-          } finally {
-            if (active) setOcrScanning(false)
-          }
+          void onRunOcr(activeTemplate.id)
+            .then(async (freshOcr) => {
+              if (active) {
+                const fresh = await onGetTemplateContent(activeTemplate.id)
+                if (active && fresh) {
+                  fresh.ocrData = freshOcr
+                  setSelectedContent(fresh)
+                }
+              }
+            })
+            .catch((e) => {
+              console.warn('OCR + OpenCV scan error:', e)
+            })
+            .finally(() => {
+              if (active) setOcrScanning(false)
+            })
         }
       } catch (err) {
         if (active) {
@@ -182,15 +538,9 @@ export default function TemplatesView({
   // Get active OCR data & Layout Plan
   const activeOcrData = selectedContent?.ocrData || activeTemplate?.ocrData || null
 
-  // Derive or load active layout plan
-  const activeLayoutPlan: TemplateLayoutPlan | null = (() => {
-    if (selectedContent?.layoutPlan) return selectedContent.layoutPlan
-    if (activeTemplate?.layoutPlan) return activeTemplate.layoutPlan
-    if (activeOcrData && activeOcrData.blocks && activeOcrData.blocks.length > 0) {
-      return generateAdaptiveLayoutPlan(activeOcrData)
-    }
-    return null
-  })()
+  // Active layout plan from Local AI brain or stored calibration
+  const activeLayoutPlan: TemplateLayoutPlan | null =
+    localAiPlan || selectedContent?.layoutPlan || activeTemplate?.layoutPlan || null
 
   const formatSize = (bytes: number): string => {
     if (bytes < 1024) return `${bytes} B`
@@ -249,13 +599,20 @@ export default function TemplatesView({
   }
 
   const handleSubmit = async () => {
-    if (!selectedFile) return
+    if (!selectedFile) {
+      setUploadError('Please choose or drop a template file first.')
+      return
+    }
+    if (!templateName.trim()) {
+      setUploadError('Please provide a name for this template.')
+      return
+    }
     setIsSubmitting(true)
     setUploadError('')
     try {
       const newTemplate = await onUploadTemplate({
         kind: templateKind,
-        name: templateName.trim() || selectedFile.fileName,
+        name: templateName.trim(),
         fileName: selectedFile.fileName,
         mimeType: selectedFile.mimeType,
         dataUrl: selectedFile.dataUrl,
@@ -263,6 +620,7 @@ export default function TemplatesView({
       setIsUploadOpen(false)
       setSelectedFile(null)
       setTemplateName('')
+      setTemplateKind('commercial')
       if (newTemplate?.id) {
         setSelectedTemplateId(newTemplate.id)
       }
@@ -273,40 +631,22 @@ export default function TemplatesView({
     }
   }
 
-  const handleManualRescan = async () => {
-    if (!activeTemplate || ocrScanning) return
-    setOcrScanning(true)
-    setOcrError('')
-    try {
-      const ocrResult = await onRunOcr(activeTemplate.id)
-      const freshContent = await onGetTemplateContent(activeTemplate.id)
-      setSelectedContent(freshContent)
-      if (freshContent) {
-        freshContent.ocrData = ocrResult
-      }
-    } catch (err) {
-      setOcrError(err instanceof Error ? err.message : 'Manual OCR scan failed.')
-    } finally {
-      setOcrScanning(false)
-    }
-  }
-
   const handleRunAiMapping = async () => {
     if (!activeTemplate || isAiMapping) return
     setIsAiMapping(true)
     setOcrError('')
     try {
       const aiPlan = await window.pointOne.runLocalAiMapping(activeTemplate.id)
-      if (selectedContent) {
-        selectedContent.layoutPlan = aiPlan
+      setLocalAiPlan(aiPlan)
+      const freshContent = await onGetTemplateContent(activeTemplate.id)
+      if (freshContent) {
+        setSelectedContent(freshContent)
       }
       if (onSaveLayout) {
         await onSaveLayout(activeTemplate.id, aiPlan)
       }
-      setSaveSuccessMessage('Mapped with Local AI (Llama 3.2)!')
-      setTimeout(() => setSaveSuccessMessage(''), 4000)
     } catch (err) {
-      setOcrError(err instanceof Error ? err.message : 'Local AI mapping failed. Check if Ollama is running.')
+      setOcrError(err instanceof Error ? err.message : 'Layout mapping failed.')
     } finally {
       setIsAiMapping(false)
     }
@@ -321,23 +661,79 @@ export default function TemplatesView({
         updatedAt: new Date().toISOString(),
       }
       await onSaveLayout(activeTemplate.id, updatedPlan)
-      setSaveSuccessMessage('Layout template configuration saved locally!')
-      setTimeout(() => setSaveSuccessMessage(''), 3000)
     } catch (err) {
       setOcrError(err instanceof Error ? err.message : 'Could not save layout plan.')
     }
   }
 
-  const handleUpdateSlotRole = async (newRole: SemanticSlotRole) => {
+  const handleUpdateSlotLabel = async (newLabel: string) => {
     if (!editingSlot || !activeTemplate || !activeLayoutPlan || !onSaveLayout) return
-    const option = ROLE_OPTIONS.find((o) => o.role === newRole)
-    const updatedSlots = activeLayoutPlan.slots.map((s) =>
-      s.id === editingSlot.id ? { ...s, role: newRole, label: option?.label || s.label } : s,
-    )
+    const isCheckbox = editingSlot.role === 'checkbox'
+    const newRole = isCheckbox ? 'checkbox' : slugifyVariableKey(newLabel)
+    const updatedSlot = { ...editingSlot, label: newLabel, role: newRole }
+    setEditingSlot(updatedSlot)
+    const updatedSlots = activeLayoutPlan.slots.map((s) => (s.id === editingSlot.id ? updatedSlot : s))
     const updatedPlan: TemplateLayoutPlan = {
       ...activeLayoutPlan,
       slots: updatedSlots,
       isCalibrated: true,
+      updatedAt: new Date().toISOString(),
+    }
+    await onSaveLayout(activeTemplate.id, updatedPlan)
+    if (selectedContent) {
+      selectedContent.layoutPlan = updatedPlan
+    }
+  }
+
+  const handleToggleSlotType = async (type: 'text' | 'checkbox') => {
+    if (!editingSlot || !activeTemplate || !activeLayoutPlan || !onSaveLayout) return
+    const isNowCheckbox = type === 'checkbox'
+    const newRole = isNowCheckbox ? 'checkbox' : slugifyVariableKey(editingSlot.label)
+    let newLabel = editingSlot.label
+    if (isNowCheckbox && !newLabel.startsWith('✓')) {
+      newLabel = `✓ ${newLabel}`
+    } else if (!isNowCheckbox && newLabel.startsWith('✓ ')) {
+      newLabel = newLabel.replace(/^✓\s*/, '')
+    }
+    const updatedSlot = { ...editingSlot, role: newRole, label: newLabel }
+    setEditingSlot(updatedSlot)
+    const updatedSlots = activeLayoutPlan.slots.map((s) => (s.id === editingSlot.id ? updatedSlot : s))
+    const updatedPlan: TemplateLayoutPlan = {
+      ...activeLayoutPlan,
+      slots: updatedSlots,
+      isCalibrated: true,
+      updatedAt: new Date().toISOString(),
+    }
+    await onSaveLayout(activeTemplate.id, updatedPlan)
+    if (selectedContent) {
+      selectedContent.layoutPlan = updatedPlan
+    }
+  }
+
+  const handleDeleteSlot = async (slotId: string) => {
+    if (!activeTemplate || !activeLayoutPlan || !onSaveLayout) return
+    const updatedSlots = activeLayoutPlan.slots.filter((s) => s.id !== slotId)
+    const updatedPlan: TemplateLayoutPlan = {
+      ...activeLayoutPlan,
+      slots: updatedSlots,
+      isCalibrated: true,
+      updatedAt: new Date().toISOString(),
+    }
+    setEditingSlot(null)
+    await onSaveLayout(activeTemplate.id, updatedPlan)
+    if (selectedContent) {
+      selectedContent.layoutPlan = updatedPlan
+    }
+  }
+
+  const handleClearAllSlots = async () => {
+    if (!activeTemplate || !onSaveLayout) return
+    if (!window.confirm('Clear all mapped fields on this template?')) return
+    const updatedPlan: TemplateLayoutPlan = {
+      templateId: activeTemplate.id,
+      slots: [],
+      tableLayout: null,
+      isCalibrated: false,
       updatedAt: new Date().toISOString(),
     }
     setEditingSlot(null)
@@ -352,8 +748,8 @@ export default function TemplatesView({
     const updatedBox = {
       x: Number(Math.max(0, Math.min(95, editingSlot.targetBox.x + dx)).toFixed(2)),
       y: Number(Math.max(0, Math.min(95, editingSlot.targetBox.y + dy)).toFixed(2)),
-      width: Number(Math.max(4, Math.min(95, editingSlot.targetBox.width + dw)).toFixed(2)),
-      height: Number(Math.max(1.5, Math.min(50, editingSlot.targetBox.height + dh)).toFixed(2)),
+      width: Number(Math.max(2, Math.min(95, editingSlot.targetBox.width + dw)).toFixed(2)),
+      height: Number(Math.max(1, Math.min(50, editingSlot.targetBox.height + dh)).toFixed(2)),
     }
     const updatedSlot = { ...editingSlot, targetBox: updatedBox }
     setEditingSlot(updatedSlot)
@@ -368,6 +764,810 @@ export default function TemplatesView({
     if (selectedContent) {
       selectedContent.layoutPlan = updatedPlan
     }
+  }
+
+  // Active Click & Drag Drawing mouse listener on window
+  useEffect(() => {
+    if (!isDrawing) return
+
+    const handleWindowMouseMove = (e: MouseEvent) => {
+      const container = activeContainerRef.current
+      if (!container || !drawStart) return
+      const rect = container.getBoundingClientRect()
+      const rawX = Math.max(0, Math.min(100, ((e.clientX - rect.left) / rect.width) * 100))
+      const rawY = Math.max(0, Math.min(100, ((e.clientY - rect.top) / rect.height) * 100))
+      setDrawCurrent({ x: rawX, y: rawY })
+
+      const currentBox: OcrBoundingBox = {
+        x: Math.min(drawStart.x, rawX),
+        y: Math.min(drawStart.y, rawY),
+        width: Math.abs(rawX - drawStart.x),
+        height: Math.abs(rawY - drawStart.y),
+      }
+
+      if (activeOcrData?.openCvBoxes && activeOcrData.openCvBoxes.length > 0) {
+        const snap = findSnapBox(currentBox, activeOcrData.openCvBoxes)
+        setSnappedBox(snap)
+      } else {
+        setSnappedBox(null)
+      }
+    }
+
+    const handleWindowMouseUp = (e: MouseEvent) => {
+      const container = activeContainerRef.current
+      if (!container || !drawStart) {
+        setIsDrawing(false)
+        return
+      }
+      const rect = container.getBoundingClientRect()
+      const rawX = Math.max(0, Math.min(100, ((e.clientX - rect.left) / rect.width) * 100))
+      const rawY = Math.max(0, Math.min(100, ((e.clientY - rect.top) / rect.height) * 100))
+
+      const drawnBox: OcrBoundingBox = {
+        x: Math.min(drawStart.x, rawX),
+        y: Math.min(drawStart.y, rawY),
+        width: Math.abs(rawX - drawStart.x),
+        height: Math.abs(rawY - drawStart.y),
+      }
+
+      setIsDrawing(false)
+
+      const finalBox = snappedBox || drawnBox
+      setSnappedBox(null)
+      setDrawStart(null)
+      setDrawCurrent(null)
+
+      // Ignore micro clicks (< 0.8% width and < 0.5% height)
+      if (finalBox.width < 0.8 && finalBox.height < 0.5) {
+        return
+      }
+
+      // If active drawing tool is Table, create/position the table layout
+      if (activeDrawingTool === 'table') {
+        const headerHeight = Math.min(4.5, Math.max(2.4, finalBox.height * 0.16))
+        const detectedColumns = detectColumnsFromHeaderStrip(finalBox, activeOcrData?.blocks, headerHeight)
+        const newTableLayout: TemplateTableLayout = {
+          x: Number(finalBox.x.toFixed(2)),
+          y: Number(finalBox.y.toFixed(2)),
+          width: Number(finalBox.width.toFixed(2)),
+          height: Number(finalBox.height.toFixed(2)),
+          headerY: Number(finalBox.y.toFixed(2)),
+          headerHeight: Number(headerHeight.toFixed(2)),
+          startY: Number((finalBox.y + headerHeight).toFixed(2)),
+          endY: Number((finalBox.y + finalBox.height).toFixed(2)),
+          rowHeight: 2.8,
+          columns: detectedColumns,
+        }
+        const updatedPlan: TemplateLayoutPlan = {
+          templateId: activeTemplate?.id || '',
+          slots: activeLayoutPlan?.slots || [],
+          tableLayout: newTableLayout,
+          isCalibrated: true,
+          updatedAt: new Date().toISOString(),
+        }
+        if (activeTemplate && onSaveLayout) void onSaveLayout(activeTemplate.id, updatedPlan)
+        if (selectedContent) selectedContent.layoutPlan = updatedPlan
+        setIsTableModalOpen(true)
+        setActiveDrawingTool('auto')
+        return
+      }
+
+      let inferredRole: SemanticSlotRole = 'custom'
+      let inferredLabel = 'Custom Field'
+
+      if (activeDrawingTool === 'checkbox') {
+        inferredRole = 'checkbox'
+        inferredLabel = 'Checkbox Option (✓)'
+      } else if (activeDrawingTool === 'notes') {
+        inferredRole = 'notes'
+        inferredLabel = 'Payment Terms & Notes'
+      } else {
+        const inference = inferSlotRoleAndLabel(finalBox, activeOcrData?.blocks)
+        inferredRole = inference.role
+        inferredLabel = inference.label
+      }
+
+      const newSlot: TemplateSlotMapping = {
+        id: `slot-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
+        role: inferredRole,
+        label: inferredLabel,
+        targetBox: {
+          x: Number(finalBox.x.toFixed(2)),
+          y: Number(finalBox.y.toFixed(2)),
+          width: Number(Math.max(1.5, finalBox.width).toFixed(2)),
+          height: Number(Math.max(1, finalBox.height).toFixed(2)),
+        },
+        placement: 'right',
+      }
+
+      const currentSlots = activeLayoutPlan?.slots || []
+      const updatedPlan: TemplateLayoutPlan = {
+        templateId: activeTemplate?.id || '',
+        slots: [...currentSlots, newSlot],
+        tableLayout: activeLayoutPlan?.tableLayout || null,
+        isCalibrated: true,
+        updatedAt: new Date().toISOString(),
+      }
+
+      if (activeTemplate && onSaveLayout) {
+        void onSaveLayout(activeTemplate.id, updatedPlan)
+      }
+      if (selectedContent) {
+        selectedContent.layoutPlan = updatedPlan
+      }
+
+      // Auto-open popover for the newly created slot
+      setEditingSlot(newSlot)
+    }
+
+    window.addEventListener('mousemove', handleWindowMouseMove)
+    window.addEventListener('mouseup', handleWindowMouseUp)
+    return () => {
+      window.removeEventListener('mousemove', handleWindowMouseMove)
+      window.removeEventListener('mouseup', handleWindowMouseUp)
+    }
+  }, [isDrawing, drawStart, snappedBox, activeOcrData, activeLayoutPlan, activeTemplate, onSaveLayout, selectedContent, activeDrawingTool])
+
+  // Direct interactive table resizing (height/width handles on canvas)
+  useEffect(() => {
+    if (!tableResizeMode || !tableResizeStart || !activeLayoutPlan?.tableLayout || !activeTemplate || !onSaveLayout) return
+
+    const handleWindowMouseMove = (e: MouseEvent) => {
+      const container = activeContainerRef.current
+      if (!container) return
+      const rect = container.getBoundingClientRect()
+      const currentY = Math.max(0, Math.min(100, ((e.clientY - rect.top) / rect.height) * 100))
+      const currentX = Math.max(0, Math.min(100, ((e.clientX - rect.left) / rect.width) * 100))
+
+      const currentTable = activeLayoutPlan.tableLayout!
+      if (tableResizeMode === 'height') {
+        const deltaY = currentY - tableResizeStart.y
+        const newEndY = Math.max(currentTable.startY + 5, Math.min(96, Number((tableResizeStart.initialEndY + deltaY).toFixed(2))))
+        const updatedTable: TemplateTableLayout = {
+          ...currentTable,
+          endY: newEndY,
+          height: Number((newEndY - currentTable.headerY).toFixed(2)),
+        }
+        const updatedPlan: TemplateLayoutPlan = {
+          ...activeLayoutPlan,
+          tableLayout: updatedTable,
+          isCalibrated: true,
+          updatedAt: new Date().toISOString(),
+        }
+        if (selectedContent) selectedContent.layoutPlan = updatedPlan
+      } else if (tableResizeMode === 'width') {
+        const deltaX = currentX - tableResizeStart.x
+        const newWidth = Math.max(20, Math.min(100 - (currentTable.x || 0), Number((tableResizeStart.initialWidth + deltaX).toFixed(2))))
+        const updatedTable: TemplateTableLayout = {
+          ...currentTable,
+          width: newWidth,
+        }
+        const updatedPlan: TemplateLayoutPlan = {
+          ...activeLayoutPlan,
+          tableLayout: updatedTable,
+          isCalibrated: true,
+          updatedAt: new Date().toISOString(),
+        }
+        if (selectedContent) selectedContent.layoutPlan = updatedPlan
+      }
+    }
+
+    const handleWindowMouseUp = async () => {
+      setTableResizeMode(null)
+      setTableResizeStart(null)
+      if (activeLayoutPlan?.tableLayout) {
+        await onSaveLayout(activeTemplate.id, activeLayoutPlan)
+      }
+    }
+
+    window.addEventListener('mousemove', handleWindowMouseMove)
+    window.addEventListener('mouseup', handleWindowMouseUp)
+    return () => {
+      window.removeEventListener('mousemove', handleWindowMouseMove)
+      window.removeEventListener('mouseup', handleWindowMouseUp)
+    }
+  }, [tableResizeMode, tableResizeStart, activeLayoutPlan, activeTemplate, onSaveLayout, selectedContent])
+
+  // Drag & Drop from Sidebar Toolbox to Canvas Handlers
+  const handleToolDragStart = (e: React.DragEvent<HTMLDivElement>, toolType: 'text' | 'checkbox' | 'table' | 'notes') => {
+    e.dataTransfer.setData('application/json', JSON.stringify({ toolType }))
+    e.dataTransfer.effectAllowed = 'copy'
+    setDraggedToolType(toolType)
+  }
+
+  const handleCanvasDragOver = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault()
+    e.dataTransfer.dropEffect = 'copy'
+    const container = activeContainerRef.current || e.currentTarget
+    const rect = container.getBoundingClientRect()
+    const rawX = Math.max(0, Math.min(100, ((e.clientX - rect.left) / rect.width) * 100))
+    const rawY = Math.max(0, Math.min(100, ((e.clientY - rect.top) / rect.height) * 100))
+
+    let width = 18
+    let height = 3.5
+    let label = 'Text Input'
+
+    if (draggedToolType === 'checkbox') {
+      width = 3.0
+      height = 3.0
+      label = 'Checkbox'
+    } else if (draggedToolType === 'table') {
+      width = activeOcrData?.tableBoundary?.width || 84
+      height = activeOcrData?.tableBoundary?.height || 26
+      label = 'Line Items Table'
+    } else if (draggedToolType === 'notes') {
+      width = 46
+      height = 9.5
+      label = 'Notes Block'
+    }
+
+    const ghostBox: OcrBoundingBox = {
+      x: Math.max(0, rawX - width / 2),
+      y: Math.max(0, rawY - height / 2),
+      width,
+      height,
+    }
+
+    const snapped = activeOcrData?.openCvBoxes ? findSnapBox(ghostBox, activeOcrData.openCvBoxes) : null
+    const finalBox = snapped || ghostBox
+
+    setDropGhost({
+      x: finalBox.x,
+      y: finalBox.y,
+      width: finalBox.width,
+      height: finalBox.height,
+      isSnapped: !!snapped,
+      label: snapped ? `🧲 Snapped ${label}` : label,
+    })
+  }
+
+  const handleCanvasDragLeave = (e: React.DragEvent<HTMLDivElement>) => {
+    if (e.currentTarget.contains(e.relatedTarget as Node)) return
+    setDropGhost(null)
+  }
+
+  const handleCanvasDrop = async (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault()
+    setDropGhost(null)
+
+    let toolType = draggedToolType
+    try {
+      const rawData = e.dataTransfer.getData('application/json')
+      if (rawData) {
+        const parsed = JSON.parse(rawData)
+        if (parsed.toolType) toolType = parsed.toolType
+      }
+    } catch {
+      // fallback
+    }
+    setDraggedToolType(null)
+
+    if (!toolType || !activeTemplate || !onSaveLayout) return
+
+    const container = activeContainerRef.current || e.currentTarget
+    const rect = container.getBoundingClientRect()
+    const rawX = Math.max(0, Math.min(100, ((e.clientX - rect.left) / rect.width) * 100))
+    const rawY = Math.max(0, Math.min(100, ((e.clientY - rect.top) / rect.height) * 100))
+
+    if (toolType === 'table') {
+      const boundary = activeOcrData?.tableBoundary
+      const tblX = boundary ? boundary.x : Math.max(4, Math.min(16, rawX - 42))
+      const tblW = boundary ? boundary.width : 84
+      const tblHeaderY = boundary ? boundary.y : Math.max(10, Math.min(65, rawY - 5))
+      const tblH = boundary ? boundary.height : 26
+      const tblEndY = tblHeaderY + tblH
+      const tblHeaderHeight = Math.min(4.5, Math.max(2.4, tblH * 0.16))
+      const tblStartY = tblHeaderY + tblHeaderHeight
+      const tableBox = { x: tblX, y: tblHeaderY, width: tblW, height: tblH }
+      const detectedColumns = detectColumnsFromHeaderStrip(tableBox, activeOcrData?.blocks, tblHeaderHeight)
+
+      const newTableLayout: TemplateTableLayout = {
+        x: Number(tblX.toFixed(2)),
+        y: Number(tblHeaderY.toFixed(2)),
+        width: Number(tblW.toFixed(2)),
+        height: Number(tblH.toFixed(2)),
+        headerY: Number(tblHeaderY.toFixed(2)),
+        headerHeight: Number(tblHeaderHeight.toFixed(2)),
+        startY: Number(tblStartY.toFixed(2)),
+        endY: Number(tblEndY.toFixed(2)),
+        rowHeight: 2.8,
+        columns: detectedColumns,
+      }
+
+      const updatedPlan: TemplateLayoutPlan = {
+        templateId: activeTemplate.id,
+        slots: activeLayoutPlan?.slots || [],
+        tableLayout: newTableLayout,
+        isCalibrated: true,
+        updatedAt: new Date().toISOString(),
+      }
+
+      await onSaveLayout(activeTemplate.id, updatedPlan)
+      if (selectedContent) selectedContent.layoutPlan = updatedPlan
+      setIsTableModalOpen(true)
+      return
+    }
+
+    let width = toolType === 'checkbox' ? 3.0 : toolType === 'notes' ? 46 : 18
+    let height = toolType === 'checkbox' ? 3.0 : toolType === 'notes' ? 9.5 : 3.5
+
+    const rawBox: OcrBoundingBox = {
+      x: Math.max(0, Math.min(96, rawX - width / 2)),
+      y: Math.max(0, Math.min(96, rawY - height / 2)),
+      width,
+      height,
+    }
+
+    const snapped = activeOcrData?.openCvBoxes ? findSnapBox(rawBox, activeOcrData.openCvBoxes) : null
+    const targetBox = snapped || rawBox
+
+    let inferredRole: SemanticSlotRole = 'custom'
+    let inferredLabel = 'Custom Field'
+
+    if (toolType === 'checkbox') {
+      inferredRole = 'checkbox'
+      inferredLabel = 'Checkbox Option (✓)'
+    } else if (toolType === 'notes') {
+      inferredRole = 'notes'
+      inferredLabel = 'Payment Terms & Notes'
+    } else {
+      const inf = inferSlotRoleAndLabel(targetBox, activeOcrData?.blocks)
+      inferredRole = inf.role
+      inferredLabel = inf.label
+    }
+
+    const newSlot: TemplateSlotMapping = {
+      id: `slot-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
+      role: inferredRole,
+      label: inferredLabel,
+      targetBox: {
+        x: Number(targetBox.x.toFixed(2)),
+        y: Number(targetBox.y.toFixed(2)),
+        width: Number(targetBox.width.toFixed(2)),
+        height: Number(targetBox.height.toFixed(2)),
+      },
+      placement: 'right',
+    }
+
+    const currentSlots = activeLayoutPlan?.slots || []
+    const updatedPlan: TemplateLayoutPlan = {
+      templateId: activeTemplate.id,
+      slots: [...currentSlots, newSlot],
+      tableLayout: activeLayoutPlan?.tableLayout || null,
+      isCalibrated: true,
+      updatedAt: new Date().toISOString(),
+    }
+
+    await onSaveLayout(activeTemplate.id, updatedPlan)
+    if (selectedContent) selectedContent.layoutPlan = updatedPlan
+    setEditingSlot(newSlot)
+  }
+
+  // Table Configuration Operations
+  const handleAddTableColumn = async () => {
+    if (!activeTemplate || !activeLayoutPlan?.tableLayout || !onSaveLayout) return
+    const currentTable = activeLayoutPlan.tableLayout
+    const colNum = currentTable.columns.length + 1
+    const label = `Column ${colNum}`
+    const newCol: TableColumnMapping = {
+      id: `col-${Date.now()}`,
+      key: slugifyVariableKey(label),
+      label,
+      xPercent: 0,
+      widthPercent: 15,
+    }
+
+    const totalOld = currentTable.columns.reduce((sum, c) => sum + c.widthPercent, 0)
+    const scale = 85 / (totalOld || 100)
+    const adjustedCols = currentTable.columns.map((c) => ({
+      ...c,
+      widthPercent: Math.max(5, Math.round(c.widthPercent * scale)),
+    }))
+
+    const updatedCols = [...adjustedCols, newCol]
+    let runningX = 0
+    for (const c of updatedCols) {
+      c.xPercent = runningX
+      runningX += c.widthPercent
+    }
+
+    const updatedTable: TemplateTableLayout = { ...currentTable, columns: updatedCols }
+    const updatedPlan: TemplateLayoutPlan = {
+      ...activeLayoutPlan,
+      tableLayout: updatedTable,
+      isCalibrated: true,
+      updatedAt: new Date().toISOString(),
+    }
+    await onSaveLayout(activeTemplate.id, updatedPlan)
+    if (selectedContent) selectedContent.layoutPlan = updatedPlan
+  }
+
+  const handleRemoveTableColumn = async (colId: string) => {
+    if (!activeTemplate || !activeLayoutPlan?.tableLayout || !onSaveLayout) return
+    const currentTable = activeLayoutPlan.tableLayout
+    if (currentTable.columns.length <= 1) return
+    const remaining = currentTable.columns.filter((c) => c.id !== colId)
+
+    const total = remaining.reduce((sum, c) => sum + c.widthPercent, 0)
+    const scale = 100 / (total || 100)
+    let runningX = 0
+    const normalized = remaining.map((c) => {
+      const w = Math.max(5, Math.round(c.widthPercent * scale))
+      const res = { ...c, widthPercent: w, xPercent: runningX }
+      runningX += w
+      return res
+    })
+
+    const updatedTable: TemplateTableLayout = { ...currentTable, columns: normalized }
+    const updatedPlan: TemplateLayoutPlan = {
+      ...activeLayoutPlan,
+      tableLayout: updatedTable,
+      isCalibrated: true,
+      updatedAt: new Date().toISOString(),
+    }
+    await onSaveLayout(activeTemplate.id, updatedPlan)
+    if (selectedContent) selectedContent.layoutPlan = updatedPlan
+  }
+
+  const handleUpdateTableColumn = async (colId: string, updates: Partial<TableColumnMapping>) => {
+    if (!activeTemplate || !activeLayoutPlan?.tableLayout || !onSaveLayout) return
+    const currentTable = activeLayoutPlan.tableLayout
+    const updatedCols = currentTable.columns.map((c) => {
+      if (c.id !== colId) return c
+      const nextLabel = updates.label !== undefined ? updates.label : c.label
+      const nextKey = updates.label !== undefined ? slugifyVariableKey(nextLabel) : (updates.key || c.key)
+      return {
+        ...c,
+        ...updates,
+        label: nextLabel,
+        key: nextKey,
+      }
+    })
+    const updatedTable: TemplateTableLayout = { ...currentTable, columns: updatedCols }
+    const updatedPlan: TemplateLayoutPlan = {
+      ...activeLayoutPlan,
+      tableLayout: updatedTable,
+      isCalibrated: true,
+      updatedAt: new Date().toISOString(),
+    }
+    await onSaveLayout(activeTemplate.id, updatedPlan)
+    if (selectedContent) selectedContent.layoutPlan = updatedPlan
+  }
+
+  const handleRedetectColumnsFromDocument = async () => {
+    if (!activeTemplate || !activeLayoutPlan?.tableLayout || !onSaveLayout) return
+    const currentTable = activeLayoutPlan.tableLayout
+    const tableBox = {
+      x: currentTable.x ?? 8,
+      y: currentTable.headerY,
+      width: currentTable.width ?? 84,
+      height: currentTable.endY - currentTable.headerY,
+    }
+    const detectedCols = detectColumnsFromHeaderStrip(tableBox, activeOcrData?.blocks, currentTable.headerHeight)
+    const updatedTable: TemplateTableLayout = { ...currentTable, columns: detectedCols }
+    const updatedPlan: TemplateLayoutPlan = {
+      ...activeLayoutPlan,
+      tableLayout: updatedTable,
+      isCalibrated: true,
+      updatedAt: new Date().toISOString(),
+    }
+    await onSaveLayout(activeTemplate.id, updatedPlan)
+    if (selectedContent) selectedContent.layoutPlan = updatedPlan
+  }
+
+  const handleAdjustTableDimension = async (dHeight: number, dWidth: number, dY: number, dX: number) => {
+    if (!activeTemplate || !activeLayoutPlan?.tableLayout || !onSaveLayout) return
+    const currentTable = activeLayoutPlan.tableLayout
+    const newHeaderY = Math.max(5, Math.min(90, currentTable.headerY + dY))
+    const newEndY = Math.max(newHeaderY + 8, Math.min(96, currentTable.endY + dHeight + dY))
+    const newHeight = Number((newEndY - newHeaderY).toFixed(2))
+    const newX = Math.max(0, Math.min(80, (currentTable.x || 8) + dX))
+    const newWidth = Math.max(20, Math.min(100 - newX, (currentTable.width || 84) + dWidth))
+
+    const updatedTable: TemplateTableLayout = {
+      ...currentTable,
+      x: Number(newX.toFixed(2)),
+      y: Number(newHeaderY.toFixed(2)),
+      headerY: Number(newHeaderY.toFixed(2)),
+      startY: Number((newHeaderY + currentTable.headerHeight).toFixed(2)),
+      endY: Number(newEndY.toFixed(2)),
+      width: Number(newWidth.toFixed(2)),
+      height: newHeight,
+    }
+
+    const updatedPlan: TemplateLayoutPlan = {
+      ...activeLayoutPlan,
+      tableLayout: updatedTable,
+      isCalibrated: true,
+      updatedAt: new Date().toISOString(),
+    }
+    await onSaveLayout(activeTemplate.id, updatedPlan)
+    if (selectedContent) selectedContent.layoutPlan = updatedPlan
+  }
+
+  const handleAdjustRowHeight = async (delta: number) => {
+    if (!activeTemplate || !activeLayoutPlan?.tableLayout || !onSaveLayout) return
+    const currentTable = activeLayoutPlan.tableLayout
+    const newRowHeight = Number(Math.max(1.5, Math.min(8.0, currentTable.rowHeight + delta)).toFixed(2))
+    const updatedTable: TemplateTableLayout = {
+      ...currentTable,
+      rowHeight: newRowHeight,
+    }
+    const updatedPlan: TemplateLayoutPlan = {
+      ...activeLayoutPlan,
+      tableLayout: updatedTable,
+      isCalibrated: true,
+      updatedAt: new Date().toISOString(),
+    }
+    await onSaveLayout(activeTemplate.id, updatedPlan)
+    if (selectedContent) selectedContent.layoutPlan = updatedPlan
+  }
+
+  const handleDeleteTable = async () => {
+    if (!activeTemplate || !onSaveLayout) return
+    if (!window.confirm('Remove line items table grid?')) return
+    const updatedPlan: TemplateLayoutPlan = {
+      templateId: activeTemplate.id,
+      slots: activeLayoutPlan?.slots || [],
+      tableLayout: null,
+      isCalibrated: true,
+      updatedAt: new Date().toISOString(),
+    }
+    setIsTableModalOpen(false)
+    await onSaveLayout(activeTemplate.id, updatedPlan)
+    if (selectedContent) selectedContent.layoutPlan = updatedPlan
+  }
+
+  const handlePopoverHeaderMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+    if ((e.target as HTMLElement).closest('button') || (e.target as HTMLElement).closest('input')) return
+    e.stopPropagation()
+    e.preventDefault()
+
+    const container =
+      (e.currentTarget.closest('.ocr-canvas-container') as HTMLDivElement | null) ||
+      activeContainerRef.current
+
+    if (!container || !editingSlot) return
+
+    const currentLeftPercent =
+      popoverPos !== null
+        ? popoverPos.x
+        : Math.max(2, Math.min(58, editingSlot.targetBox.x))
+
+    const currentTopPercent =
+      popoverPos !== null
+        ? popoverPos.y
+        : editingSlot.targetBox.y + editingSlot.targetBox.height > 68
+        ? Math.max(2, editingSlot.targetBox.y - 28)
+        : editingSlot.targetBox.y + editingSlot.targetBox.height + 1
+
+    isDraggingPopoverRef.current = true
+    popoverDragStartRef.current = {
+      mouseX: e.clientX,
+      mouseY: e.clientY,
+      startX: currentLeftPercent,
+      startY: currentTopPercent,
+    }
+
+    const handleWindowMouseMove = (moveEvent: MouseEvent) => {
+      if (!isDraggingPopoverRef.current || !popoverDragStartRef.current) return
+      const containerRect = container.getBoundingClientRect()
+      const dxPercent = ((moveEvent.clientX - popoverDragStartRef.current.mouseX) / containerRect.width) * 100
+      const dyPercent = ((moveEvent.clientY - popoverDragStartRef.current.mouseY) / containerRect.height) * 100
+
+      const nextX = Math.max(0.5, Math.min(78, popoverDragStartRef.current.startX + dxPercent))
+      const nextY = Math.max(0.5, Math.min(88, popoverDragStartRef.current.startY + dyPercent))
+      setPopoverPos({ x: Number(nextX.toFixed(2)), y: Number(nextY.toFixed(2)) })
+    }
+
+    const handleWindowMouseUp = () => {
+      isDraggingPopoverRef.current = false
+      popoverDragStartRef.current = null
+      window.removeEventListener('mousemove', handleWindowMouseMove)
+      window.removeEventListener('mouseup', handleWindowMouseUp)
+    }
+
+    window.addEventListener('mousemove', handleWindowMouseMove)
+    window.addEventListener('mouseup', handleWindowMouseUp)
+  }
+
+  const handleQuickAddRow = async (e?: React.MouseEvent) => {
+    e?.stopPropagation()
+    if (!activeTemplate || !activeLayoutPlan?.tableLayout || !onSaveLayout) return
+    const currentTable = activeLayoutPlan.tableLayout
+    const step = currentTable.rowHeight || 2.8
+    const newEndY = Math.min(98, Number((currentTable.endY + step).toFixed(2)))
+    const updatedTable: TemplateTableLayout = {
+      ...currentTable,
+      endY: newEndY,
+      height: Number((newEndY - currentTable.headerY).toFixed(2)),
+    }
+    const updatedPlan: TemplateLayoutPlan = {
+      ...activeLayoutPlan,
+      tableLayout: updatedTable,
+      isCalibrated: true,
+      updatedAt: new Date().toISOString(),
+    }
+    if (selectedContent) selectedContent.layoutPlan = updatedPlan
+    await onSaveLayout(activeTemplate.id, updatedPlan)
+  }
+
+  const handleQuickRemoveRow = async (e?: React.MouseEvent) => {
+    e?.stopPropagation()
+    if (!activeTemplate || !activeLayoutPlan?.tableLayout || !onSaveLayout) return
+    const currentTable = activeLayoutPlan.tableLayout
+    const step = currentTable.rowHeight || 2.8
+    const minEndY = currentTable.startY + step
+    if (currentTable.endY - step < minEndY - 0.1) return
+    const newEndY = Math.max(minEndY, Number((currentTable.endY - step).toFixed(2)))
+    const updatedTable: TemplateTableLayout = {
+      ...currentTable,
+      endY: newEndY,
+      height: Number((newEndY - currentTable.headerY).toFixed(2)),
+    }
+    const updatedPlan: TemplateLayoutPlan = {
+      ...activeLayoutPlan,
+      tableLayout: updatedTable,
+      isCalibrated: true,
+      updatedAt: new Date().toISOString(),
+    }
+    if (selectedContent) selectedContent.layoutPlan = updatedPlan
+    await onSaveLayout(activeTemplate.id, updatedPlan)
+  }
+
+  const handleStartColumnDividerDrag = (colIndex: number, e: React.MouseEvent) => {
+    e.stopPropagation()
+    e.preventDefault()
+    if (!activeLayoutPlan?.tableLayout || !activeTemplate || !onSaveLayout) return
+
+    const table = activeLayoutPlan.tableLayout
+    if (colIndex < 0 || colIndex >= table.columns.length - 1) return
+
+    setColDividerDragIndex(colIndex)
+
+    const container =
+      (e.currentTarget.closest('.ocr-canvas-container') as HTMLDivElement | null) ||
+      activeContainerRef.current
+    if (!container) return
+
+    const containerRect = container.getBoundingClientRect()
+    const tablePixelWidth = containerRect.width * ((table.width ?? 84) / 100)
+    const startMouseX = e.clientX
+
+    const initialColumns = table.columns.map((col) => ({ ...col }))
+    const colA = initialColumns[colIndex]
+    const colB = initialColumns[colIndex + 1]
+    const combinedWidth = colA.widthPercent + colB.widthPercent
+    const initialWidthA = colA.widthPercent
+
+    let latestUpdatedCols = initialColumns
+
+    const handleWindowMouseMove = (moveEvent: MouseEvent) => {
+      const dxPixels = moveEvent.clientX - startMouseX
+      const dxPercent = (dxPixels / tablePixelWidth) * 100
+
+      const minColPercent = 3
+      const newWidthA = Math.max(
+        minColPercent,
+        Math.min(combinedWidth - minColPercent, Number((initialWidthA + dxPercent).toFixed(2))),
+      )
+      const newWidthB = Number((combinedWidth - newWidthA).toFixed(2))
+
+      const updatedCols = latestUpdatedCols.map((c, i) => {
+        if (i === colIndex) return { ...c, widthPercent: newWidthA }
+        if (i === colIndex + 1) return { ...c, widthPercent: newWidthB }
+        return c
+      })
+
+      let runningX = 0
+      for (const c of updatedCols) {
+        c.xPercent = Number(runningX.toFixed(2))
+        runningX += c.widthPercent
+      }
+
+      latestUpdatedCols = updatedCols
+
+      const updatedTable: TemplateTableLayout = {
+        ...table,
+        columns: updatedCols,
+      }
+      const updatedPlan: TemplateLayoutPlan = {
+        ...activeLayoutPlan,
+        tableLayout: updatedTable,
+        isCalibrated: true,
+        updatedAt: new Date().toISOString(),
+      }
+      if (selectedContent) selectedContent.layoutPlan = updatedPlan
+    }
+
+    const handleWindowMouseUp = async () => {
+      setColDividerDragIndex(null)
+      window.removeEventListener('mousemove', handleWindowMouseMove)
+      window.removeEventListener('mouseup', handleWindowMouseUp)
+
+      const updatedTable: TemplateTableLayout = {
+        ...table,
+        columns: latestUpdatedCols,
+      }
+      const updatedPlan: TemplateLayoutPlan = {
+        ...activeLayoutPlan,
+        tableLayout: updatedTable,
+        isCalibrated: true,
+        updatedAt: new Date().toISOString(),
+      }
+      await onSaveLayout(activeTemplate.id, updatedPlan)
+      if (selectedContent) selectedContent.layoutPlan = updatedPlan
+    }
+
+    window.addEventListener('mousemove', handleWindowMouseMove)
+    window.addEventListener('mouseup', handleWindowMouseUp)
+  }
+
+  const handleStartInlineEditCol = (colId: string, currentLabel: string, e: React.MouseEvent) => {
+    e.stopPropagation()
+    setInlineEditingColId(colId)
+    setInlineEditingColTitle(currentLabel)
+  }
+
+  const handleFinishInlineEditCol = async () => {
+    if (!inlineEditingColId || !activeTemplate || !activeLayoutPlan?.tableLayout || !onSaveLayout) {
+      setInlineEditingColId(null)
+      return
+    }
+
+    const trimmed = inlineEditingColTitle.trim() || 'Column'
+    const newKey = slugifyVariableKey(trimmed)
+    const updatedCols = activeLayoutPlan.tableLayout.columns.map((c) =>
+      c.id === inlineEditingColId ? { ...c, label: trimmed, key: newKey } : c,
+    )
+
+    const updatedTable: TemplateTableLayout = {
+      ...activeLayoutPlan.tableLayout,
+      columns: updatedCols,
+    }
+    const updatedPlan: TemplateLayoutPlan = {
+      ...activeLayoutPlan,
+      tableLayout: updatedTable,
+      isCalibrated: true,
+      updatedAt: new Date().toISOString(),
+    }
+
+    setInlineEditingColId(null)
+    setInlineEditingColTitle('')
+    if (selectedContent) selectedContent.layoutPlan = updatedPlan
+    await onSaveLayout(activeTemplate.id, updatedPlan)
+  }
+
+  const handleCanvasMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return
+    // Ignore clicks inside popovers, slot badges, table controls, dividers, inputs, or buttons
+    if (
+      (e.target as HTMLElement).closest('.ocr-slot-popover') ||
+      (e.target as HTMLElement).closest('.configured-user-slot') ||
+      (e.target as HTMLElement).closest('.table-top-toolbar') ||
+      (e.target as HTMLElement).closest('.table-header-band') ||
+      (e.target as HTMLElement).closest('.table-resize-handle-bottom') ||
+      (e.target as HTMLElement).closest('.table-resize-handle-right') ||
+      (e.target as HTMLElement).closest('.table-col-divider-handle') ||
+      (e.target as HTMLElement).closest('button') ||
+      (e.target as HTMLElement).closest('input')
+    ) {
+      return
+    }
+
+    if (editingSlot) {
+      setEditingSlot(null)
+    }
+
+    activeContainerRef.current = e.currentTarget
+    const rect = e.currentTarget.getBoundingClientRect()
+    const x = Math.max(0, Math.min(100, ((e.clientX - rect.left) / rect.width) * 100))
+    const y = Math.max(0, Math.min(100, ((e.clientY - rect.top) / rect.height) * 100))
+
+    setDrawStart({ x, y })
+    setDrawCurrent({ x, y })
+    setIsDrawing(true)
+    setSnappedBox(null)
   }
 
   const renderCanvasContent = (isModal: boolean) => {
@@ -385,19 +1585,20 @@ export default function TemplatesView({
     }
 
     return (
-      <div className="ocr-canvas-container" style={{ position: 'relative' }}>
+      <div
+        className="ocr-canvas-container is-drawable"
+        style={{ position: 'relative' }}
+        onMouseDown={handleCanvasMouseDown}
+        onDragOver={handleCanvasDragOver}
+        onDragLeave={handleCanvasDragLeave}
+        onDrop={handleCanvasDrop}
+      >
         <img
           src={activeOcrData?.previewDataUrl || selectedContent.dataUrl}
           alt={selectedContent.name}
           className="ocr-template-image"
-          onClick={() => {
-            if (!editingSlot && !isModal) {
-              setIsEnlarged(true)
-            } else {
-              setEditingSlot(null)
-            }
-          }}
-          style={{ cursor: !isModal ? 'zoom-in' : 'default' }}
+          draggable={false}
+          style={{ cursor: 'crosshair', userSelect: 'none' }}
         />
 
         {/* Floating Hint Pill when in normal split view */}
@@ -411,179 +1612,438 @@ export default function TemplatesView({
             }}
             title="Click to enlarge for detailed review"
           >
-            ⛶ Click to Enlarge
+            <span>⛶</span>
+            <span>Click to Enlarge</span>
           </button>
         )}
 
-        {/* Layer 1: Green OCR Recognized Labels */}
-        {showOcrBoxes && activeOcrData && (
-          <div className="ocr-boxes-overlay">
-            {activeOcrData.blocks.map((block) => (
-              <div
-                key={block.id}
-                className={`ocr-box-item${hoveredBlockId === block.id ? ' is-hovered' : ''}`}
-                style={{
-                  left: `${block.box.x}%`,
-                  top: `${block.box.y}%`,
-                  width: `${block.box.width}%`,
-                  height: `${block.box.height}%`,
-                }}
-                onMouseEnter={() => setHoveredBlockId(block.id)}
-                onMouseLeave={() => setHoveredBlockId(null)}
-              >
-                <span className="ocr-tooltip-text">{block.text}</span>
-              </div>
-            ))}
-          </div>
-        )}
-
-        {/* Layer 2: Purple Dynamic Table Grid */}
-        {showTableGrid && activeLayoutPlan?.tableLayout && (
-          <div className="ocr-table-grid-overlay">
-            {/* Header Band */}
-            <div
-              className="ocr-table-header-band"
-              style={{
-                left: `${activeLayoutPlan.tableLayout.columns[0]?.xPercent || 5}%`,
-                top: `${activeLayoutPlan.tableLayout.headerY}%`,
-                width: `${
-                  (activeLayoutPlan.tableLayout.columns[
-                    activeLayoutPlan.tableLayout.columns.length - 1
-                  ]?.xPercent || 90) +
-                  (activeLayoutPlan.tableLayout.columns[
-                    activeLayoutPlan.tableLayout.columns.length - 1
-                  ]?.widthPercent || 10) -
-                  (activeLayoutPlan.tableLayout.columns[0]?.xPercent || 5)
-                }%`,
-                height: `${activeLayoutPlan.tableLayout.headerHeight}%`,
-              }}
-            >
-              <span className="ocr-table-badge-tag">
-                Line Items Table ({activeLayoutPlan.tableLayout.columns.length} cols)
+        {/* User Interactive Expandable Line Items Table */}
+        {activeLayoutPlan?.tableLayout && (
+          <div
+            className="interactive-template-table"
+            style={{
+              left: `${activeLayoutPlan.tableLayout.x ?? 8}%`,
+              top: `${activeLayoutPlan.tableLayout.headerY}%`,
+              width: `${activeLayoutPlan.tableLayout.width ?? 84}%`,
+              height: `${activeLayoutPlan.tableLayout.endY - activeLayoutPlan.tableLayout.headerY}%`,
+            }}
+          >
+            <div className="table-top-toolbar" onClick={(e) => e.stopPropagation()}>
+              <span className="table-title-badge">
+                📊 Line Items Table ({activeLayoutPlan.tableLayout.columns.length} Cols ·{' '}
+                {Math.max(
+                  1,
+                  Math.floor(
+                    (activeLayoutPlan.tableLayout.endY - activeLayoutPlan.tableLayout.startY) /
+                      activeLayoutPlan.tableLayout.rowHeight,
+                  ),
+                )}{' '}
+                Rows)
               </span>
+              <button
+                type="button"
+                className="table-tool-btn"
+                onClick={() => handleAddTableColumn()}
+                title="Add a new column"
+              >
+                ＋ Col
+              </button>
+              <button
+                type="button"
+                className="table-tool-btn"
+                onClick={handleQuickAddRow}
+                title="Add 1 row"
+              >
+                ＋ Row
+              </button>
+              <button
+                type="button"
+                className="table-tool-btn"
+                onClick={handleQuickRemoveRow}
+                title="Remove 1 row"
+              >
+                − Row
+              </button>
+              <button
+                type="button"
+                className="table-tool-btn"
+                onClick={() => setIsTableModalOpen(true)}
+                title="Configure Columns, Rows & Sizing"
+              >
+                ⚙️ Config
+              </button>
+              <button
+                type="button"
+                className="table-tool-btn danger"
+                onClick={handleDeleteTable}
+                title="Remove Table Grid"
+              >
+                🗑 Remove
+              </button>
             </div>
 
-            {/* Table Body Container & Vertical Columns */}
             <div
-              className="ocr-table-body-zone"
+              className="table-header-band"
               style={{
-                left: `${activeLayoutPlan.tableLayout.columns[0]?.xPercent || 5}%`,
-                top: `${activeLayoutPlan.tableLayout.startY}%`,
-                width: `${
-                  (activeLayoutPlan.tableLayout.columns[
-                    activeLayoutPlan.tableLayout.columns.length - 1
-                  ]?.xPercent || 90) +
-                  (activeLayoutPlan.tableLayout.columns[
-                    activeLayoutPlan.tableLayout.columns.length - 1
-                  ]?.widthPercent || 10) -
-                  (activeLayoutPlan.tableLayout.columns[0]?.xPercent || 5)
-                }%`,
-                height: `${
-                  activeLayoutPlan.tableLayout.endY -
-                  activeLayoutPlan.tableLayout.startY
-                }%`,
+                height: `${Math.min(
+                  30,
+                  (activeLayoutPlan.tableLayout.headerHeight /
+                    (activeLayoutPlan.tableLayout.endY - activeLayoutPlan.tableLayout.headerY)) *
+                    100,
+                )}%`,
               }}
             >
-              {/* Dotted Row Guides */}
-              {[0, 1, 2, 3, 4, 5, 6, 7].map((rowIndex) => {
-                const rowTop = rowIndex * (activeLayoutPlan.tableLayout?.rowHeight || 3.5)
-                if (rowTop > (activeLayoutPlan.tableLayout?.endY || 80) - (activeLayoutPlan.tableLayout?.startY || 40)) return null
-                return (
-                  <div
-                    key={`row-guide-${rowIndex}`}
-                    className="ocr-table-row-guide"
-                    style={{ top: `${rowTop}%`, height: '1px' }}
-                  />
-                )
-              })}
+              {activeLayoutPlan.tableLayout.columns.map((col, idx) => (
+                <div
+                  key={col.id || `col-${idx}`}
+                  className="table-header-col-cell"
+                  style={{ width: `${col.widthPercent}%` }}
+                >
+                  {inlineEditingColId === col.id ? (
+                    <input
+                      type="text"
+                      className="inline-col-name-input"
+                      value={inlineEditingColTitle}
+                      autoFocus
+                      onChange={(e) => setInlineEditingColTitle(e.target.value)}
+                      onBlur={handleFinishInlineEditCol}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') handleFinishInlineEditCol()
+                        if (e.key === 'Escape') setInlineEditingColId(null)
+                      }}
+                      onClick={(e) => e.stopPropagation()}
+                    />
+                  ) : (
+                    <div
+                      className="col-header-label-wrap"
+                      onClick={(e) => handleStartInlineEditCol(col.id, col.label, e)}
+                      title={`Click to rename column "${col.label}"`}
+                    >
+                      <span className="col-header-label-text">{col.label}</span>
+                      <span className="col-header-edit-icon">✎</span>
+                    </div>
+                  )}
+
+                  {activeLayoutPlan.tableLayout!.columns.length > 1 && (
+                    <button
+                      type="button"
+                      className="col-header-del-btn"
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        handleRemoveTableColumn(col.id)
+                      }}
+                      title={`Remove column "${col.label}"`}
+                    >
+                      ×
+                    </button>
+                  )}
+
+                  {/* Resizable Divider between column idx and idx+1 */}
+                  {idx < activeLayoutPlan.tableLayout!.columns.length - 1 && (
+                    <div
+                      className={`table-col-divider-handle ${colDividerDragIndex === idx ? 'is-dragging' : ''}`}
+                      onMouseDown={(e) => handleStartColumnDividerDrag(idx, e)}
+                      title="Drag to resize column width"
+                    >
+                      <div className="table-col-divider-line" />
+                    </div>
+                  )}
+                </div>
+              ))}
+
+              {/* Add Column quick button right at header strip end */}
+              <button
+                type="button"
+                className="table-header-add-col-btn"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  handleAddTableColumn()
+                }}
+                title="Add new column to the table"
+              >
+                ＋
+              </button>
             </div>
 
-            {/* Individual Column Guidelines */}
-            {activeLayoutPlan.tableLayout.columns.map((col) => (
-              <div
-                key={col.id}
-                className="ocr-table-col-divider"
-                style={{
-                  left: `${col.xPercent}%`,
-                  width: `${col.widthPercent}%`,
-                  top: `${activeLayoutPlan.tableLayout?.headerY}%`,
-                  height: `${
-                    (activeLayoutPlan.tableLayout?.endY || 80) -
-                    (activeLayoutPlan.tableLayout?.headerY || 40)
-                  }%`,
-                }}
-              >
-                <span className="ocr-col-header-pill">{col.label}</span>
+            <div className="table-rows-body-zone">
+              {Array.from({
+                length: Math.min(
+                  15,
+                  Math.max(
+                    1,
+                    Math.floor(
+                      (activeLayoutPlan.tableLayout.endY - activeLayoutPlan.tableLayout.startY) /
+                        activeLayoutPlan.tableLayout.rowHeight,
+                    ),
+                  ),
+                ),
+              }).map((_, rIdx) => (
+                <div
+                  key={`row-guide-${rIdx}`}
+                  className="table-sample-row-line"
+                  style={{
+                    top: `${
+                      ((rIdx * activeLayoutPlan.tableLayout!.rowHeight) /
+                        (activeLayoutPlan.tableLayout!.endY - activeLayoutPlan.tableLayout!.startY)) *
+                      100
+                    }%`,
+                  }}
+                />
+              ))}
+
+              <div className="table-col-dividers-overlay">
+                {activeLayoutPlan.tableLayout.columns.map((col, idx) => (
+                  <div
+                    key={`col-body-${col.id || idx}`}
+                    className="table-body-col-cell"
+                    style={{ width: `${col.widthPercent}%` }}
+                  >
+                    {idx < activeLayoutPlan.tableLayout!.columns.length - 1 && (
+                      <div
+                        className={`table-col-divider-handle is-body-divider ${colDividerDragIndex === idx ? 'is-dragging' : ''}`}
+                        onMouseDown={(e) => handleStartColumnDividerDrag(idx, e)}
+                        title="Drag to resize column width"
+                      />
+                    )}
+                  </div>
+                ))}
               </div>
-            ))}
+            </div>
+
+            {/* Bottom Handle: Quick +/- buttons & Click & Drag to expand/shrink height */}
+            <div
+              className="table-resize-handle-bottom"
+              onMouseDown={(e) => {
+                if ((e.target as HTMLElement).closest('button')) return
+                e.stopPropagation()
+                setTableResizeMode('height')
+                const container = activeContainerRef.current
+                if (!container) return
+                const rect = container.getBoundingClientRect()
+                const yPct = ((e.clientY - rect.top) / rect.height) * 100
+                setTableResizeStart({
+                  y: yPct,
+                  x: 0,
+                  initialEndY: activeLayoutPlan.tableLayout!.endY,
+                  initialWidth: activeLayoutPlan.tableLayout!.width || 84,
+                })
+              }}
+              title="Click & Drag down to expand table rows, or use +/- buttons"
+            >
+              <button
+                type="button"
+                className="table-quick-row-btn"
+                onClick={handleQuickRemoveRow}
+                title="Remove 1 row"
+              >
+                − Row
+              </button>
+              <div className="resize-handle-pill">⬍ Drag to Expand / Shrink</div>
+              <button
+                type="button"
+                className="table-quick-row-btn"
+                onClick={handleQuickAddRow}
+                title="Add 1 row"
+              >
+                ＋ Row
+              </button>
+            </div>
+
+            {/* Right Handle: Click & Drag to widen/narrow table */}
+            <div
+              className="table-resize-handle-right"
+              onMouseDown={(e) => {
+                e.stopPropagation()
+                setTableResizeMode('width')
+                const container = activeContainerRef.current
+                if (!container) return
+                const rect = container.getBoundingClientRect()
+                const xPct = ((e.clientX - rect.left) / rect.width) * 100
+                setTableResizeStart({
+                  x: xPct,
+                  y: 0,
+                  initialEndY: activeLayoutPlan.tableLayout!.endY,
+                  initialWidth: activeLayoutPlan.tableLayout!.width || 84,
+                })
+              }}
+              title="Click & Drag to adjust table width"
+            />
           </div>
         )}
 
-        {/* Layer 3: Cyan Value Target Slots */}
-        {showTargetSlots && activeLayoutPlan && (
-          <div className="ocr-target-slots-overlay">
+        {/* Drop Ghost Preview while dragging tools from toolbox */}
+        {dropGhost && (
+          <div
+            className={`drop-ghost-preview${dropGhost.isSnapped ? ' is-snapped' : ''}`}
+            style={{
+              left: `${dropGhost.x}%`,
+              top: `${dropGhost.y}%`,
+              width: `${dropGhost.width}%`,
+              height: `${dropGhost.height}%`,
+            }}
+          >
+            <span className="drawing-selection-badge">{dropGhost.label}</span>
+          </div>
+        )}
+
+        {/* Layer 4: Configured User-Drawn Value Slots */}
+        {activeLayoutPlan?.slots && activeLayoutPlan.slots.length > 0 && (
+          <div className="configured-slots-overlay">
             {activeLayoutPlan.slots.map((slot) => {
-              const isHovered = hoveredSlotId === slot.id
+              const isSelected = editingSlot?.id === slot.id
+              const isCheckbox = slot.role === 'checkbox'
               return (
                 <div
                   key={slot.id}
-                  className={`ocr-target-slot-item${isHovered ? ' is-hovered' : ''}`}
+                  className={`configured-user-slot${isCheckbox ? ' is-checkbox' : ''}${isSelected ? ' is-selected' : ''}`}
                   style={{
                     left: `${slot.targetBox.x}%`,
                     top: `${slot.targetBox.y}%`,
                     width: `${slot.targetBox.width}%`,
                     height: `${slot.targetBox.height}%`,
                   }}
-                  onMouseEnter={() => setHoveredSlotId(slot.id)}
-                  onMouseLeave={() => setHoveredSlotId(null)}
                   onClick={(e) => {
                     e.stopPropagation()
                     setEditingSlot(slot)
                   }}
-                  title={`Click to configure: ${slot.label}`}
+                  title={`Click to configure: ${slot.label} (${slot.role})`}
                 >
-                  <span className="ocr-target-badge">{slot.label}</span>
+                  <span className={`configured-slot-badge${isCheckbox ? ' badge-purple' : ''}`}>
+                    {slot.label || slot.role}
+                  </span>
+                  <button
+                    type="button"
+                    className="configured-slot-quick-del"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      void handleDeleteSlot(slot.id)
+                    }}
+                    title="Delete this field"
+                  >
+                    ×
+                  </button>
                 </div>
               )
             })}
           </div>
         )}
 
-        {/* Role Edit Popover */}
+        {/* Layer 5: Active Drag Selection Box + Magnetic Snap */}
+        {isDrawing && drawStart && drawCurrent && (
+          <div
+            className={`drawing-selection-box${snappedBox ? ' is-snapped' : ''}`}
+            style={{
+              left: `${(snappedBox || { x: Math.min(drawStart.x, drawCurrent.x) }).x}%`,
+              top: `${(snappedBox || { y: Math.min(drawStart.y, drawCurrent.y) }).y}%`,
+              width: `${(snappedBox || { width: Math.abs(drawCurrent.x - drawStart.x) }).width}%`,
+              height: `${(snappedBox || { height: Math.abs(drawCurrent.y - drawStart.y) }).height}%`,
+            }}
+          >
+            <span className="drawing-selection-badge">
+              {snappedBox ? '🧲 Snapped to Box' : '✏️ Draw Field'}
+            </span>
+          </div>
+        )}
+
+        {/* Role & Label Edit Popover */}
         {editingSlot && (
           <div
             className="ocr-slot-popover"
             style={{
-              left: `${Math.min(75, editingSlot.targetBox.x)}%`,
-              top: `${editingSlot.targetBox.y + editingSlot.targetBox.height + 1}%`,
+              left:
+                popoverPos !== null
+                  ? `${popoverPos.x}%`
+                  : `${Math.max(2, Math.min(58, editingSlot.targetBox.x))}%`,
+              top:
+                popoverPos !== null
+                  ? `${popoverPos.y}%`
+                  : `${
+                      editingSlot.targetBox.y + editingSlot.targetBox.height > 68
+                        ? Math.max(2, editingSlot.targetBox.y - 28)
+                        : editingSlot.targetBox.y + editingSlot.targetBox.height + 1
+                    }%`,
             }}
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="ocr-slot-popover-title">Configure Value Slot</div>
-            <select
-              className="ocr-slot-select"
-              value={editingSlot.role}
-              onChange={(e) => handleUpdateSlotRole(e.target.value as SemanticSlotRole)}
+            <div
+              className="ocr-slot-popover-header"
+              onMouseDown={handlePopoverHeaderMouseDown}
+              title="Click & drag to move out of the way"
             >
-              {ROLE_OPTIONS.map((opt) => (
-                <option key={opt.role} value={opt.role}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-            <div style={{ display: 'flex', gap: '3px', alignItems: 'center', justifyContent: 'center', margin: '4px 0' }}>
-              <button type="button" className="secondary-button" style={{ padding: '2px 6px', fontSize: '10px' }} onClick={() => handleNudgeSlot(-1, 0, 0, 0)} title="Nudge Left">◀</button>
-              <button type="button" className="secondary-button" style={{ padding: '2px 6px', fontSize: '10px' }} onClick={() => handleNudgeSlot(0, -0.6, 0, 0)} title="Nudge Up">▲</button>
-              <button type="button" className="secondary-button" style={{ padding: '2px 6px', fontSize: '10px' }} onClick={() => handleNudgeSlot(0, 0.6, 0, 0)} title="Nudge Down">▼</button>
-              <button type="button" className="secondary-button" style={{ padding: '2px 6px', fontSize: '10px' }} onClick={() => handleNudgeSlot(1, 0, 0, 0)} title="Nudge Right">▶</button>
-              <button type="button" className="secondary-button" style={{ padding: '2px 6px', fontSize: '10px' }} onClick={() => handleNudgeSlot(0, 0, 2, 0)} title="Widen">W+</button>
-              <button type="button" className="secondary-button" style={{ padding: '2px 6px', fontSize: '10px' }} onClick={() => handleNudgeSlot(0, 0, -2, 0)} title="Narrow">W-</button>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <span className="popover-drag-icon">⠿</span>
+                <span className="ocr-slot-popover-title">Configure Field</span>
+              </div>
+              <button
+                type="button"
+                className="ocr-slot-close-btn"
+                onClick={() => setEditingSlot(null)}
+                title="Close"
+              >
+                ×
+              </button>
             </div>
+
+            <div className="field-edit-label-group">
+              <span className="field-input-title">Field Label / Name</span>
+              <input
+                type="text"
+                className="field-edit-input"
+                value={editingSlot.label}
+                onChange={(e) => handleUpdateSlotLabel(e.target.value)}
+                placeholder="e.g. Customer Name, Invoice #, Vehicle VIN"
+                autoFocus
+              />
+            </div>
+
+            <div className="field-type-segment-group">
+              <button
+                type="button"
+                className={`field-type-pill${editingSlot.role !== 'checkbox' ? ' active' : ''}`}
+                onClick={() => handleToggleSlotType('text')}
+              >
+                <span>📝</span>
+                <span>Text Value</span>
+              </button>
+              <button
+                type="button"
+                className={`field-type-pill${editingSlot.role === 'checkbox' ? ' active' : ''}`}
+                onClick={() => handleToggleSlotType('checkbox')}
+              >
+                <span>☑️</span>
+                <span>Checkbox</span>
+              </button>
+            </div>
+
+            <div className="field-nudge-panel">
+              <div className="field-nudge-subgroup">
+                <span className="field-nudge-label">Pos:</span>
+                <button type="button" className="field-nudge-btn" onClick={() => handleNudgeSlot(-1, 0, 0, 0)} title="Nudge Left">◀</button>
+                <button type="button" className="field-nudge-btn" onClick={() => handleNudgeSlot(0, -0.6, 0, 0)} title="Nudge Up">▲</button>
+                <button type="button" className="field-nudge-btn" onClick={() => handleNudgeSlot(0, 0.6, 0, 0)} title="Nudge Down">▼</button>
+                <button type="button" className="field-nudge-btn" onClick={() => handleNudgeSlot(1, 0, 0, 0)} title="Nudge Right">▶</button>
+              </div>
+
+              <div className="field-nudge-subgroup">
+                <span className="field-nudge-label">Width:</span>
+                <button type="button" className="field-nudge-btn" onClick={() => handleNudgeSlot(0, 0, -2, 0)} title="Narrow (W-)">W-</button>
+                <button type="button" className="field-nudge-btn" onClick={() => handleNudgeSlot(0, 0, 2, 0)} title="Widen (W+)">W+</button>
+              </div>
+            </div>
+
             <div className="ocr-slot-actions">
               <button
-                className="secondary-button"
                 type="button"
-                style={{ padding: '2px 8px', fontSize: '11px' }}
+                className="slot-del-btn"
+                onClick={() => handleDeleteSlot(editingSlot.id)}
+                title="Delete this field"
+              >
+                <span>🗑</span>
+                <span>Remove</span>
+              </button>
+              <button
+                type="button"
+                className="slot-done-btn"
                 onClick={() => setEditingSlot(null)}
               >
                 Done
@@ -601,12 +2061,13 @@ export default function TemplatesView({
 
   return (
     <>
-      <div className="section-header">
+      <div className="welcome-row">
         <div>
-          <h2>Templates &amp; Layout Mapping</h2>
-          <p>
-            Your stationery is scanned entirely on this device. The local engine automatically maps
-            where invoice numbers, contact info, and line item tables align.
+          <p className="eyebrow">DOCUMENT TEMPLATES</p>
+          <h1>Templates & Documents</h1>
+          <p className="intro">
+            Upload your company stationery (PDF, PNG, JPEG). You can toggle between this template and
+            your generated preview
           </p>
         </div>
         <button
@@ -630,38 +2091,31 @@ export default function TemplatesView({
         </p>
       )}
 
-      {/* Upload Dialog Modal */}
+      {/* Upload Modal / Form */}
       {isUploadOpen && (
-        <div className="modal-backdrop" onClick={() => !isSubmitting && setIsUploadOpen(false)}>
-          <section
-            className="modal-card template-upload-modal"
-            onClick={(e) => e.stopPropagation()}
-            role="dialog"
-            aria-modal="true"
-          >
-            <div className="modal-header">
+        <div
+          className="void-dialog-backdrop"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !isSubmitting) setIsUploadOpen(false)
+          }}
+        >
+          <section className="template-upload-dialog" role="dialog" aria-modal="true">
+            <div className="template-dialog-header">
               <div>
-                <span className="badge">NEW STATIONERY</span>
-                <h3>Upload Document Template</h3>
+                <span className="void-dialog-eyebrow">UPLOAD DOCUMENT</span>
+                <h2>Add document template</h2>
               </div>
               <button
-                className="icon-button"
+                className="history-preview-close"
                 type="button"
-                onClick={() => setIsUploadOpen(false)}
-                disabled={isSubmitting}
-                aria-label="Close"
+                onClick={() => !isSubmitting && setIsUploadOpen(false)}
               >
-                ✕
+                ×
               </button>
             </div>
 
-            <p className="modal-lead">
-              Upload your branded PDF, PNG, or JPG document. Point One keeps all files local and
-              automatically detects printable text areas.
-            </p>
-
             <div
-              className={`dropzone${isDragging ? ' dragover' : ''}${selectedFile ? ' has-file' : ''}`}
+              className={`template-dropzone${isDragging ? ' drag-active' : ''}`}
               onDragOver={(e) => {
                 e.preventDefault()
                 setIsDragging(true)
@@ -669,28 +2123,15 @@ export default function TemplatesView({
               onDragLeave={() => setIsDragging(false)}
               onDrop={handleDrop}
               onClick={handleChooseFile}
-              role="button"
-              tabIndex={0}
             >
+              <div className="dropzone-icon">⌑</div>
               {selectedFile ? (
-                <div className="dropzone-file-info">
-                  <div className="file-icon">
-                    {selectedFile.mimeType === 'application/pdf' ? '📄' : '🖼'}
-                  </div>
-                  <div>
-                    <strong>{selectedFile.fileName}</strong>
-                    <span>{formatSize(selectedFile.sizeBytes)}</span>
-                  </div>
-                  <button
-                    className="text-button"
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      setSelectedFile(null)
-                    }}
-                  >
-                    Change
-                  </button>
+                <div className="dropzone-file-selected">
+                  <strong>{selectedFile.fileName}</strong>
+                  <span>
+                    {formatSize(selectedFile.sizeBytes)} · {selectedFile.mimeType}
+                  </span>
+                  <small>Click or drop another file to replace</small>
                 </div>
               ) : (
                 <div className="dropzone-prompt">
@@ -744,7 +2185,7 @@ export default function TemplatesView({
                 onClick={handleSubmit}
                 disabled={isSubmitting || !selectedFile}
               >
-                {isSubmitting ? 'Uploading & Scanning…' : 'Save template'}
+                {isSubmitting ? 'Uploading…' : 'Save template'}
               </button>
             </div>
           </section>
@@ -865,6 +2306,107 @@ export default function TemplatesView({
               })}
             </div>
           )}
+
+          {/* Left-Sidebar Document Builder Toolbox */}
+          {activeTemplate && (
+            <div className="builder-toolbox-card">
+              <div className="builder-toolbox-header">
+                <span className="builder-toolbox-title">BUILDER TOOLS</span>
+                <span className="builder-toolbox-hint">Drag onto document or click tool to draw</span>
+              </div>
+
+              <div className="builder-tools-list">
+                {/* 1. Text Input Field */}
+                <div
+                  className={`builder-tool-item tool-text${activeDrawingTool === 'text' ? ' is-active-tool' : ''}`}
+                  draggable
+                  onDragStart={(e) => handleToolDragStart(e, 'text')}
+                  onClick={() => setActiveDrawingTool(activeDrawingTool === 'text' ? 'auto' : 'text')}
+                  title="Drag onto canvas or click to enter Draw Text mode"
+                >
+                  <div className="tool-item-icon">📝</div>
+                  <div className="tool-item-info">
+                    <strong>Text Input Field</strong>
+                    <span>Invoice #, Dates, Bill To, Totals</span>
+                  </div>
+                  <span className="tool-drag-handle">⋮⋮</span>
+                </div>
+
+                {/* 2. Checkbox Option */}
+                <div
+                  className={`builder-tool-item tool-checkbox${activeDrawingTool === 'checkbox' ? ' is-active-tool' : ''}`}
+                  draggable
+                  onDragStart={(e) => handleToolDragStart(e, 'checkbox')}
+                  onClick={() => setActiveDrawingTool(activeDrawingTool === 'checkbox' ? 'auto' : 'checkbox')}
+                  title="Drag onto canvas or click to enter Draw Checkbox mode"
+                >
+                  <div className="tool-item-icon">☑️</div>
+                  <div className="tool-item-info">
+                    <strong>Checkbox Option (✓)</strong>
+                    <span>Payment modes, options, terms</span>
+                  </div>
+                  <span className="tool-drag-handle">⋮⋮</span>
+                </div>
+
+                {/* 3. Line Items Table Grid */}
+                <div
+                  className={`builder-tool-item tool-table${activeDrawingTool === 'table' ? ' is-active-tool' : ''}`}
+                  draggable
+                  onDragStart={(e) => handleToolDragStart(e, 'table')}
+                  onClick={() => {
+                    if (activeLayoutPlan?.tableLayout) {
+                      setIsTableModalOpen(true)
+                    } else {
+                      setActiveDrawingTool(activeDrawingTool === 'table' ? 'auto' : 'table')
+                    }
+                  }}
+                  title={
+                    activeLayoutPlan?.tableLayout
+                      ? 'Click to configure existing table or drag a new one'
+                      : 'Drag onto canvas to place an expandable line items table'
+                  }
+                >
+                  <div className="tool-item-icon">📊</div>
+                  <div className="tool-item-info">
+                    <strong>Line Items Table</strong>
+                    <span>
+                      {activeLayoutPlan?.tableLayout
+                        ? `${activeLayoutPlan.tableLayout.columns.length} columns (Click to edit)`
+                        : 'Expandable rows & custom columns'}
+                    </span>
+                  </div>
+                  <span className="tool-drag-handle">⋮⋮</span>
+                </div>
+
+                {/* 4. Notes / Multiline Block */}
+                <div
+                  className={`builder-tool-item tool-notes${activeDrawingTool === 'notes' ? ' is-active-tool' : ''}`}
+                  draggable
+                  onDragStart={(e) => handleToolDragStart(e, 'notes')}
+                  onClick={() => setActiveDrawingTool(activeDrawingTool === 'notes' ? 'auto' : 'notes')}
+                  title="Drag onto canvas for multiline payment notes"
+                >
+                  <div className="tool-item-icon">📄</div>
+                  <div className="tool-item-info">
+                    <strong>Notes / Terms Block</strong>
+                    <span>Multiline instructions & bank info</span>
+                  </div>
+                  <span className="tool-drag-handle">⋮⋮</span>
+                </div>
+              </div>
+
+              {activeDrawingTool !== 'auto' && (
+                <div className="builder-active-tool-banner">
+                  <span>
+                    Tool: <strong>{activeDrawingTool.toUpperCase()}</strong>
+                  </span>
+                  <button type="button" onClick={() => setActiveDrawingTool('auto')}>
+                    Reset to Auto
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Right Column: Interactive Layout Mapped Preview */}
@@ -879,86 +2421,28 @@ export default function TemplatesView({
                       {activeTemplate.fileName} ({formatSize(activeTemplate.sizeBytes)})
                     </span>
                   </div>
-                  {activeLayoutPlan && (
+                  {ocrScanning ? (
+                    <span className="ocr-detected-pill" style={{ background: '#eff6ff', color: '#1d4ed8', borderColor: '#bfdbfe' }}>
+                      <span className="pulse-green-dot" style={{ background: '#2563eb' }} />
+                      Scanning document…
+                    </span>
+                  ) : activeOcrData ? (
                     <span className="ocr-detected-pill">
                       <span className="pulse-green-dot" />
-                      {activeLayoutPlan.slots.length} Value Slots
-                      {activeLayoutPlan.tableLayout
-                        ? ` · Table (${activeLayoutPlan.tableLayout.columns.length} cols)`
-                        : ''}
+                      Ready · Auto-snap &amp; Suggest active
                     </span>
-                  )}
+                  ) : null}
                 </div>
 
-                {/* Layer Toggles & Actions */}
+                {/* Toolbar Controls: Mapped Count & Enlarge */}
                 <div className="ocr-panel-controls">
-                  <div className="ocr-mode-toggles">
-                    <label className="ocr-toggle-pill pill-green">
-                      <input
-                        type="checkbox"
-                        checked={showOcrBoxes}
-                        onChange={(e) => setShowOcrBoxes(e.target.checked)}
-                      />
-                      <span>OCR Labels</span>
-                    </label>
-
-                    <label className="ocr-toggle-pill">
-                      <input
-                        type="checkbox"
-                        checked={showTargetSlots}
-                        onChange={(e) => setShowTargetSlots(e.target.checked)}
-                      />
-                      <span>Value Targets</span>
-                    </label>
-
-                    <label className="ocr-toggle-pill pill-purple">
-                      <input
-                        type="checkbox"
-                        checked={showTableGrid}
-                        onChange={(e) => setShowTableGrid(e.target.checked)}
-                      />
-                      <span>Table Grid</span>
-                    </label>
-                  </div>
+                  <span className="ocr-toggle-pill" style={{ background: '#eff6ff', borderColor: '#bfdbfe', color: '#1d4ed8', fontWeight: 700 }}>
+                    Mapped: {activeLayoutPlan?.slots?.length || 0} fields
+                  </span>
 
                   <button
-                    className="issue-button"
+                    className="ocr-toolbar-btn btn-secondary"
                     type="button"
-                    style={{
-                      padding: '6px 12px',
-                      fontSize: '11px',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '5px',
-                      background: localAiStatus.available ? 'linear-gradient(135deg, #4f46e5, #7c3aed)' : '#4b5563',
-                    }}
-                    onClick={handleRunAiMapping}
-                    disabled={isAiMapping || !activeTemplate || !activeOcrData}
-                    title={
-                      localAiStatus.available
-                        ? `Local AI Ready (${localAiStatus.models.join(', ') || 'Llama 3.2'})`
-                        : 'Local AI service is setting up or offline'
-                    }
-                  >
-                    {isAiMapping ? '✦ AI Thinking…' : '✦ Map with Local AI'}
-                  </button>
-
-                  {onSaveLayout && activeLayoutPlan && (
-                    <button
-                      className="issue-button"
-                      type="button"
-                      style={{ padding: '6px 12px', fontSize: '11px' }}
-                      onClick={handleSaveLayoutConfirmation}
-                      title="Save this template mapping layout permanently"
-                    >
-                      ✓ Save Layout
-                    </button>
-                  )}
-
-                  <button
-                    className="secondary-button"
-                    type="button"
-                    style={{ padding: '6px 10px', fontSize: '11px', display: 'flex', alignItems: 'center', gap: '4px' }}
                     onClick={() => setIsEnlarged(true)}
                     title="Enlarge preview for detailed review"
                   >
@@ -966,28 +2450,54 @@ export default function TemplatesView({
                   </button>
 
                   <button
-                    className="secondary-button ocr-rescan-btn"
+                    className={`ocr-toolbar-btn ${saveTemplateSuccess ? 'btn-save-success' : 'btn-primary'}`}
                     type="button"
-                    onClick={handleManualRescan}
-                    disabled={ocrScanning}
-                    title="Run native Windows/macOS OCR scan again"
+                    onClick={handleSaveTemplateToDb}
+                    disabled={isSavingTemplate}
+                    title="Save all mapped fields and table locations to database"
+                    style={{
+                      background: saveTemplateSuccess ? '#10b981' : '#4f46e5',
+                      color: '#ffffff',
+                      border: 'none',
+                      fontWeight: 700,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '6px',
+                      boxShadow: saveTemplateSuccess ? '0 0 10px rgba(16, 185, 129, 0.4)' : undefined,
+                      transition: 'all 0.2s ease',
+                    }}
                   >
-                    {ocrScanning ? 'Scanning…' : '⟳ Re-scan'}
+                    {isSavingTemplate ? (
+                      <>💾 Saving…</>
+                    ) : saveTemplateSuccess ? (
+                      <>✓ Saved to DB</>
+                    ) : (
+                      <>💾 Save Template</>
+                    )}
                   </button>
                 </div>
               </header>
-
-              {saveSuccessMessage && (
-                <p className="notice" style={{ margin: '8px 16px 0', borderRadius: '4px' }}>
-                  {saveSuccessMessage}
-                </p>
-              )}
 
               {ocrError && (
                 <p className="storage-error ocr-feedback-banner" role="alert">
                   {ocrError}
                 </p>
               )}
+
+              <div className="ocr-drawing-instruction-bar">
+                <span>
+                  ✏️ <strong>Click &amp; Drag</strong> to draw an input box or checkbox. Detected contours snap automatically 🧲.
+                </span>
+                {activeLayoutPlan?.slots && activeLayoutPlan.slots.length > 0 && (
+                  <button
+                    type="button"
+                    className="clear-all-link"
+                    onClick={handleClearAllSlots}
+                  >
+                    Clear all fields ({activeLayoutPlan.slots.length})
+                  </button>
+                )}
+              </div>
 
               <div className="ocr-paper-stage">
                 <div className="ocr-paper-viewport">
@@ -1044,49 +2554,34 @@ export default function TemplatesView({
             </div>
 
             <div className="ocr-mode-toggles">
-              <label className="ocr-toggle-pill pill-green">
-                <input
-                  type="checkbox"
-                  checked={showOcrBoxes}
-                  onChange={(e) => setShowOcrBoxes(e.target.checked)}
-                />
-                <span>OCR Labels</span>
-              </label>
-
-              <label className="ocr-toggle-pill">
-                <input
-                  type="checkbox"
-                  checked={showTargetSlots}
-                  onChange={(e) => setShowTargetSlots(e.target.checked)}
-                />
-                <span>Value Targets</span>
-              </label>
-
-              <label className="ocr-toggle-pill pill-purple">
-                <input
-                  type="checkbox"
-                  checked={showTableGrid}
-                  onChange={(e) => setShowTableGrid(e.target.checked)}
-                />
-                <span>Table Grid</span>
-              </label>
+              <span className="ocr-toggle-pill" style={{ background: '#eff6ff', borderColor: '#bfdbfe', color: '#1d4ed8', fontWeight: 700 }}>
+                Mapped: {activeLayoutPlan?.slots?.length || 0} fields
+              </span>
             </div>
 
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              {onSaveLayout && activeLayoutPlan && (
-                <button
-                  className="issue-button"
-                  type="button"
-                  style={{ padding: '6px 14px', fontSize: '11px' }}
-                  onClick={handleSaveLayoutConfirmation}
-                >
-                  ✓ Save Layout
-                </button>
-              )}
               <button
-                className="secondary-button"
+                className={`ocr-toolbar-btn ${saveTemplateSuccess ? 'btn-save-success' : 'btn-primary'}`}
                 type="button"
-                style={{ padding: '6px 14px', fontSize: '11px' }}
+                onClick={handleSaveTemplateToDb}
+                disabled={isSavingTemplate}
+                title="Save all mapped fields and table locations to database"
+                style={{
+                  background: saveTemplateSuccess ? '#10b981' : '#4f46e5',
+                  color: '#ffffff',
+                  border: 'none',
+                  fontWeight: 700,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                }}
+              >
+                {isSavingTemplate ? 'Saving…' : saveTemplateSuccess ? '✓ Saved to DB' : '💾 Save Template'}
+              </button>
+
+              <button
+                className="ocr-toolbar-btn btn-secondary"
+                type="button"
                 onClick={() => setIsEnlarged(false)}
               >
                 ✕ Close (Esc)
@@ -1098,6 +2593,241 @@ export default function TemplatesView({
             <div className="ocr-enlarge-viewport">
               {renderCanvasContent(true)}
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Table Configuration Modal */}
+      {isTableModalOpen && activeLayoutPlan?.tableLayout && (
+        <div className="table-config-modal-backdrop" onClick={() => setIsTableModalOpen(false)}>
+          <div className="table-config-dialog" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
+            <header className="table-config-header">
+              <div>
+                <h3>Configure Line Items Table</h3>
+                <p>Customize column names, widths, row heights, and table boundaries</p>
+              </div>
+              <button
+                type="button"
+                className="table-config-close-btn"
+                onClick={() => setIsTableModalOpen(false)}
+                title="Close"
+              >
+                ×
+              </button>
+            </header>
+
+            <div className="table-config-body">
+              {/* Section 1: Columns */}
+              <div className="table-config-section">
+                <span className="table-config-section-title">
+                  Table Columns ({activeLayoutPlan.tableLayout.columns.length})
+                </span>
+                <div className="table-cols-list">
+                  {activeLayoutPlan.tableLayout.columns.map((col, idx) => (
+                    <div key={col.id || `col-edit-${idx}`} className="table-col-row">
+                      <span style={{ fontSize: '11px', fontWeight: 700, color: '#94a3b8', minWidth: '18px' }}>
+                        #{idx + 1}
+                      </span>
+                      <input
+                        type="text"
+                        className="col-label-input"
+                        value={col.label}
+                        onChange={(e) => handleUpdateTableColumn(col.id, { label: e.target.value })}
+                        placeholder="Column Name"
+                      />
+                      <div className="col-width-box">
+                        <input
+                          type="number"
+                          min="3"
+                          max="85"
+                          value={Math.round(col.widthPercent)}
+                          onChange={(e) =>
+                            handleUpdateTableColumn(col.id, { widthPercent: Number(e.target.value) })
+                          }
+                        />
+                        <span>%</span>
+                      </div>
+                      <button
+                        type="button"
+                        className="table-col-del-btn"
+                        onClick={() => handleRemoveTableColumn(col.id)}
+                        disabled={activeLayoutPlan.tableLayout!.columns.length <= 1}
+                        title="Remove column"
+                      >
+                        ×
+                      </button>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="table-col-actions">
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    style={{ fontSize: '11px', padding: '4px 10px' }}
+                    onClick={handleAddTableColumn}
+                  >
+                    ＋ Add Column
+                  </button>
+                  <button
+                    type="button"
+                    className="text-button"
+                    style={{ fontSize: '11px' }}
+                    onClick={handleRedetectColumnsFromDocument}
+                    title="Re-scan document header strip to auto-detect columns"
+                  >
+                    🔍 Re-detect from Document
+                  </button>
+                </div>
+              </div>
+
+              {/* Section 2: Rows & Expansion */}
+              <div className="table-config-section">
+                <span className="table-config-section-title">Row Height &amp; Table Expansion</span>
+                <div className="table-expand-controls">
+                  <div className="table-control-btn-group">
+                    <span>Row Height:</span>
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      style={{ padding: '2px 8px', fontSize: '11px' }}
+                      onClick={() => handleAdjustRowHeight(-0.3)}
+                      title="Smaller rows"
+                    >
+                      －
+                    </button>
+                    <strong style={{ fontSize: '11px', minWidth: '40px', textAlign: 'center' }}>
+                      {activeLayoutPlan.tableLayout.rowHeight.toFixed(1)}%
+                    </strong>
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      style={{ padding: '2px 8px', fontSize: '11px' }}
+                      onClick={() => handleAdjustRowHeight(0.3)}
+                      title="Taller rows"
+                    >
+                      ＋
+                    </button>
+                  </div>
+
+                  <div className="table-control-btn-group">
+                    <span>Rows in table:</span>
+                    <strong style={{ fontSize: '11px', color: '#4f46e5' }}>
+                      {Math.max(
+                        1,
+                        Math.floor(
+                          (activeLayoutPlan.tableLayout.endY - activeLayoutPlan.tableLayout.startY) /
+                            activeLayoutPlan.tableLayout.rowHeight,
+                        ),
+                      )}{' '}
+                      rows preview
+                    </strong>
+                  </div>
+
+                  <div className="table-control-btn-group">
+                    <span>Height:</span>
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      style={{ padding: '3px 8px', fontSize: '11px' }}
+                      onClick={() => handleAdjustTableDimension(5, 0, 0, 0)}
+                      title="Expand downward"
+                    >
+                      ⬍ Expand (+5%)
+                    </button>
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      style={{ padding: '3px 8px', fontSize: '11px' }}
+                      onClick={() => handleAdjustTableDimension(-5, 0, 0, 0)}
+                      title="Shrink upward"
+                    >
+                      Shrink (-5%)
+                    </button>
+                  </div>
+
+                  <div className="table-control-btn-group">
+                    <span>Width:</span>
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      style={{ padding: '3px 8px', fontSize: '11px' }}
+                      onClick={() => handleAdjustTableDimension(0, 5, 0, 0)}
+                      title="Widen table"
+                    >
+                      ⬌ Widen (+5%)
+                    </button>
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      style={{ padding: '3px 8px', fontSize: '11px' }}
+                      onClick={() => handleAdjustTableDimension(0, -5, 0, 0)}
+                      title="Narrow table"
+                    >
+                      Narrow (-5%)
+                    </button>
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '6px' }}>
+                  <span style={{ fontSize: '11px', fontWeight: 600, color: '#334155' }}>Nudge Position:</span>
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    style={{ padding: '2px 8px', fontSize: '11px' }}
+                    onClick={() => handleAdjustTableDimension(0, 0, 0, -1)}
+                    title="Nudge Left"
+                  >
+                    ◀
+                  </button>
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    style={{ padding: '2px 8px', fontSize: '11px' }}
+                    onClick={() => handleAdjustTableDimension(0, 0, -1, 0)}
+                    title="Nudge Up"
+                  >
+                    ▲
+                  </button>
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    style={{ padding: '2px 8px', fontSize: '11px' }}
+                    onClick={() => handleAdjustTableDimension(0, 0, 1, 0)}
+                    title="Nudge Down"
+                  >
+                    ▼
+                  </button>
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    style={{ padding: '2px 8px', fontSize: '11px' }}
+                    onClick={() => handleAdjustTableDimension(0, 0, 0, 1)}
+                    title="Nudge Right"
+                  >
+                    ▶
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <footer className="table-config-footer">
+              <button
+                type="button"
+                className="secondary-button"
+                style={{ color: '#dc2626', borderColor: '#fca5a5' }}
+                onClick={handleDeleteTable}
+              >
+                🗑 Delete Table Grid
+              </button>
+              <button
+                type="button"
+                className="issue-button"
+                onClick={() => setIsTableModalOpen(false)}
+              >
+                Done
+              </button>
+            </footer>
           </div>
         </div>
       )}

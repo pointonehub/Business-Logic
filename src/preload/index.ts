@@ -10,6 +10,7 @@ import type {
   SavedInvoice,
   SecuritySettings,
   TemplateKind,
+  TemplateOcrResult,
 } from '../shared/invoice'
 
 contextBridge.exposeInMainWorld('pointOne', {
@@ -52,4 +53,6 @@ contextBridge.exposeInMainWorld('pointOne', {
   saveTemplateLayout: (id: string, layoutPlan: any): Promise<boolean> => ipcRenderer.invoke('template:save-layout', id, layoutPlan),
   checkLocalAiStatus: (): Promise<{ available: boolean; models: string[] }> => ipcRenderer.invoke('ai:check-status'),
   runLocalAiMapping: (id: string): Promise<any> => ipcRenderer.invoke('ai:run-mapping', id),
+  exportDetectionImage: (fileName: string, dataUrl: string): Promise<string | null> =>
+    ipcRenderer.invoke('template:export-detection-image', fileName, dataUrl),
 })
