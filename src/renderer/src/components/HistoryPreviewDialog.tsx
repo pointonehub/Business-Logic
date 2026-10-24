@@ -224,66 +224,89 @@ export default function HistoryPreviewDialog({
                 })}
 
                 {/* Live Overlaid Line Items Table */}
-                {matchingTemplate.layoutPlan?.tableLayout && (
-                  <div
-                    className="template-live-table-overlay"
-                    style={{
-                      position: 'absolute',
-                      left: `${matchingTemplate.layoutPlan.tableLayout.x ?? 8}%`,
-                      top: `${matchingTemplate.layoutPlan.tableLayout.startY}%`,
-                      width: `${matchingTemplate.layoutPlan.tableLayout.width ?? 84}%`,
-                      maxHeight: `${matchingTemplate.layoutPlan.tableLayout.endY - matchingTemplate.layoutPlan.tableLayout.startY}%`,
-                      display: 'flex',
-                      flexDirection: 'column',
-                      overflow: 'hidden',
-                      pointerEvents: 'none',
-                      zIndex: 15,
-                    }}
-                  >
-                    {historyPreview.items.map((item, rIdx) => {
-                      const table = matchingTemplate.layoutPlan!.tableLayout!
-                      const minHeightPx = table.minRowHeightPx ?? 37
-                      return (
-                        <div
-                          key={item.id || rIdx}
-                          className="template-live-table-row"
-                          style={{
-                            width: '100%',
-                            minHeight: `${minHeightPx}px`,
-                            display: 'flex',
-                            alignItems: 'center',
-                            boxSizing: 'border-box',
-                            padding: '2px 0',
-                          }}
-                        >
-                          {table.columns.map((col) => {
-                            const val = getColumnPreviewValue(col, item, rIdx, historyPreview.details.currency)
-                            return (
-                              <div
-                                key={col.id}
-                                className="template-live-table-cell"
-                                style={{
-                                  width: `${col.widthPercent}%`,
-                                  wordBreak: 'break-word',
-                                  whiteSpace: 'pre-wrap',
-                                  lineHeight: 1.35,
-                                  fontSize: 'calc(10.5px * var(--app-font-scale, 1))',
-                                  fontWeight: 500,
-                                  color: '#0f172a',
-                                  padding: '2px 4px',
-                                  textAlign: isNumericCol(col) ? 'right' : 'left',
-                                  boxSizing: 'border-box',
-                                }}
-                              >
-                                {val}
-                              </div>
-                            )
-                          })}
-                        </div>
-                      )
-                    })}
-                  </div>
-                )}
+                {matchingTemplate.layoutPlan?.tableLayout && (() => {
+                  const table = matchingTemplate.layoutPlan!.tableLayout!
+                  const headerTop = table.headerY ?? table.y ?? 0
+                  let effectiveStartY = table.startY
+
+                  // Self-healing: if an existing template was saved with the legacy oversized headerHeight (> 3.0%),
+                  // automatically calibrate startY to the bottom of the OCR header text blocks so row 1 is never skipped!
+                  if (matchingTemplate.ocrData?.blocks && (table.headerHeight > 3.0 || table.startY - headerTop > 3.2)) {
+                    const tableLeft = (table.x ?? 8) - 1.5
+                    const tableRight = (table.x ?? 8) + (table.width ?? 84) + 1.5
+                    const headerBlocks = matchingTemplate.ocrData.blocks.filter((b) => {
+                      const text = (b.text || '').trim()
+                      if (!text || text.length === 0 || /^[|\-=_~.]+$/.test(text)) return false
+                      const cy = b.box.y + b.box.height / 2
+                      const cx = b.box.x + b.box.width / 2
+                      return cy >= headerTop - 0.5 && cy <= headerTop + 4.0 && cx >= tableLeft && cx <= tableRight
+                    })
+                    if (headerBlocks.length > 0) {
+                      const maxBottom = Math.max(...headerBlocks.map((b) => b.box.y + b.box.height))
+                      effectiveStartY = Number((maxBottom + 0.35).toFixed(2))
+                    }
+                  }
+
+                  return (
+                    <div
+                      className="template-live-table-overlay"
+                      style={{
+                        position: 'absolute',
+                        left: `${table.x ?? 8}%`,
+                        top: `${effectiveStartY}%`,
+                        width: `${table.width ?? 84}%`,
+                        maxHeight: `${table.endY - effectiveStartY}%`,
+                        display: 'flex',
+                        flexDirection: 'column',
+                        overflow: 'hidden',
+                        pointerEvents: 'none',
+                        zIndex: 15,
+                      }}
+                    >
+                      {historyPreview.items.map((item, rIdx) => {
+                        const minHeightPx = table.minRowHeightPx ?? 37
+                        return (
+                          <div
+                            key={item.id || rIdx}
+                            className="template-live-table-row"
+                            style={{
+                              width: '100%',
+                              minHeight: `${minHeightPx}px`,
+                              display: 'flex',
+                              alignItems: 'center',
+                              boxSizing: 'border-box',
+                              padding: '2px 0',
+                            }}
+                          >
+                            {table.columns.map((col) => {
+                              const val = getColumnPreviewValue(col, item, rIdx, historyPreview.details.currency)
+                              return (
+                                <div
+                                  key={col.id}
+                                  className="template-live-table-cell"
+                                  style={{
+                                    width: `${col.widthPercent}%`,
+                                    wordBreak: 'break-word',
+                                    whiteSpace: 'pre-wrap',
+                                    lineHeight: 1.35,
+                                    fontSize: 'calc(10.5px * var(--app-font-scale, 1))',
+                                    fontWeight: 500,
+                                    color: '#0f172a',
+                                    padding: '2px 4px',
+                                    textAlign: isNumericCol(col) ? 'right' : 'left',
+                                    boxSizing: 'border-box',
+                                  }}
+                                >
+                                  {val}
+                                </div>
+                              )
+                            })}
+                          </div>
+                        )
+                      })}
+                    </div>
+                  )
+                })()}
               </div>
             </article>
           )
