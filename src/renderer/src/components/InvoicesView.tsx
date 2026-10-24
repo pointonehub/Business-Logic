@@ -1,4 +1,3 @@
-import { useState, useEffect } from 'react'
 import type { DocumentTemplate, SavedInvoice } from '../../../shared/invoice'
 import type { DocumentTypeEntry } from '../utils'
 import { formatCurrency } from '../utils'
@@ -28,30 +27,7 @@ export default function InvoicesView({
   onNavigateDrafts,
   onNavigateTemplates,
 }: Props) {
-  const [creationModalKind, setCreationModalKind] = useState<'proforma' | 'commercial' | null>(null)
-  const [selectedTemplateId, setSelectedTemplateId] = useState<string | null>(null)
-
   const hasTemplates = templates && templates.length > 0
-  const matchingTemplates = creationModalKind
-    ? templates.filter((t) => t.kind === creationModalKind)
-    : []
-  const hasMatchingTemplate = matchingTemplates.length > 0
-
-  useEffect(() => {
-    if (creationModalKind) {
-      const matching = templates.filter((t) => t.kind === creationModalKind)
-      setSelectedTemplateId(matching.length > 0 ? matching[0].id : null)
-    }
-  }, [creationModalKind, templates])
-
-  useEffect(() => {
-    if (!creationModalKind) return
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setCreationModalKind(null)
-    }
-    window.addEventListener('keydown', handleKeyDown)
-    return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [creationModalKind])
 
   return (
     <>
@@ -94,7 +70,7 @@ export default function InvoicesView({
             <button
               className={`document-card${hasActiveTemplate ? ' has-template' : ''}`}
               key={doc.label}
-              onClick={() => setCreationModalKind(doc.kind)}
+              onClick={() => onOpenDocument(doc.kind, hasActiveTemplate ? 'template' : 'generated')}
             >
               {hasActiveTemplate ? (
                 <div
@@ -167,211 +143,6 @@ export default function InvoicesView({
           )
         })}
       </div>
-
-      {/* Creation Method Selection Modal: Generate vs Template */}
-      {creationModalKind && (
-        <div className="creation-method-backdrop" onClick={() => setCreationModalKind(null)}>
-          <div
-            className="creation-method-dialog"
-            onClick={(e) => e.stopPropagation()}
-            role="dialog"
-            aria-modal="true"
-          >
-            <button
-              className="creation-method-close"
-              onClick={() => setCreationModalKind(null)}
-              title="Close"
-              type="button"
-            >
-              ×
-            </button>
-
-            <div className="creation-method-header">
-              <p className="eyebrow">
-                NEW {creationModalKind === 'proforma' ? 'PROFORMA INVOICE' : 'INVOICE'}
-              </p>
-              <h2>Choose how to create your document</h2>
-              <p>
-                Select whether to generate a standard document or use your custom business template.
-              </p>
-            </div>
-
-            <div className="creation-method-grid">
-              {/* Option 1: Generate */}
-              <div
-                className="creation-method-card is-generated"
-                onClick={() => {
-                  onOpenDocument(creationModalKind, 'generated')
-                  setCreationModalKind(null)
-                }}
-              >
-                <div>
-                  <span
-                    className="creation-method-badge"
-                    style={{ background: '#ffedd5', color: '#c2410c' }}
-                  >
-                    BUILT-IN STANDARD
-                  </span>
-                  <div className="creation-method-art">
-                    <div className="paper">
-                      <div className="paper-top">
-                        <b>P1</b>
-                        <i />
-                      </div>
-                      <div className="paper-title" />
-                      <div className="paper-lines">
-                        <i />
-                        <i />
-                      </div>
-                    </div>
-                  </div>
-                  <h3>Generate</h3>
-                  <div className="sub-title">Standard Point One Layout</div>
-                  <p>
-                    Create an invoice using the built-in clean layout. Perfect for quick billing without
-                    custom stationery.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  className="issue-button creation-method-btn"
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    onOpenDocument(creationModalKind, 'generated')
-                    setCreationModalKind(null)
-                  }}
-                >
-                  Generate {creationModalKind === 'proforma' ? 'Proforma' : 'Invoice'} <span>→</span>
-                </button>
-              </div>
-
-              {/* Option 2: Template */}
-              <div
-                className={`creation-method-card is-templated ${!hasMatchingTemplate ? 'is-empty' : ''}`}
-                onClick={() => {
-                  if (hasMatchingTemplate) {
-                    onOpenDocument(creationModalKind, 'template', selectedTemplateId || matchingTemplates[0]?.id)
-                    setCreationModalKind(null)
-                  } else {
-                    onNavigateTemplates()
-                    setCreationModalKind(null)
-                  }
-                }}
-              >
-                <div>
-                  <span
-                    className="creation-method-badge"
-                    style={{ background: '#ede9fe', color: '#6d28d9' }}
-                  >
-                    BUSINESS TEMPLATE
-                  </span>
-                  <div className="creation-method-art">
-                    <div className="paper" style={{ border: '1.5px solid #8b5cf6' }}>
-                      <div className="paper-top">
-                        <b style={{ color: '#7c3aed' }}>▧</b>
-                        <i />
-                      </div>
-                      <div className="paper-title" style={{ background: '#c4b5fd' }} />
-                      <div className="paper-lines">
-                        <i />
-                        <i />
-                      </div>
-                    </div>
-                  </div>
-                  <h3>Template</h3>
-                  <div className="sub-title">
-                    {hasMatchingTemplate
-                      ? `Using "${matchingTemplates[0].name}"`
-                      : 'Custom Business Stationery'}
-                  </div>
-                  <p>
-                    {hasMatchingTemplate
-                      ? `Create directly on your official template with your mapped fields and table layout.`
-                      : `No custom template configured for ${
-                          creationModalKind === 'proforma' ? 'proforma' : 'commercial'
-                        } invoices yet. Upload your business stationery in the Templates tab.`}
-                  </p>
-
-                  {matchingTemplates.length > 1 && (
-                    <div
-                      style={{ marginBottom: '14px' }}
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <label
-                        style={{
-                          fontSize: '11px',
-                          fontWeight: 700,
-                          color: '#6d28d9',
-                          display: 'block',
-                          marginBottom: '4px',
-                        }}
-                      >
-                        SELECT TEMPLATE:
-                      </label>
-                      <select
-                        value={selectedTemplateId || matchingTemplates[0].id}
-                        onChange={(e) => setSelectedTemplateId(e.target.value)}
-                        style={{
-                          width: '100%',
-                          padding: '6px 8px',
-                          borderRadius: '6px',
-                          border: '1px solid #c4b5fd',
-                          background: '#fff',
-                          fontSize: '12px',
-                        }}
-                      >
-                        {matchingTemplates.map((t) => (
-                          <option key={t.id} value={t.id}>
-                            {t.name}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  )}
-                </div>
-
-                <button
-                  type="button"
-                  className={
-                    hasMatchingTemplate
-                      ? 'secondary-button creation-method-btn'
-                      : 'text-button creation-method-btn'
-                  }
-                  style={
-                    hasMatchingTemplate
-                      ? {
-                          borderColor: '#8b5cf6',
-                          color: '#6d28d9',
-                          background: '#f5f3ff',
-                        }
-                      : { color: '#6d28d9', fontWeight: 700 }
-                  }
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    if (hasMatchingTemplate) {
-                      onOpenDocument(creationModalKind, 'template', selectedTemplateId || matchingTemplates[0]?.id)
-                      setCreationModalKind(null)
-                    } else {
-                      onNavigateTemplates()
-                      setCreationModalKind(null)
-                    }
-                  }}
-                >
-                  {hasMatchingTemplate ? (
-                    <>
-                      Use Template <span>→</span>
-                    </>
-                  ) : (
-                    <>
-                      Upload Template in Templates <span>↗</span>
-                    </>
-                  )}
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
 
       {!hasTemplates && (
         <section className="setup-banner">
