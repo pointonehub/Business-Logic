@@ -290,7 +290,8 @@ export default function InvoicePreview({
                     const descColWidthPct = descCol?.widthPercent || 35
                     const tableWidthPx = 794 * ((table.width ?? 84) / 100)
                     const colWidthPx = tableWidthPx * (descColWidthPct / 100)
-                    const charsPerLine = Math.max(15, Math.floor((colWidthPx - 16) / 6.5))
+                    // Strict text wrap model matching preview column (max ~28 characters per line)
+                    const charsPerLine = Math.min(28, Math.max(15, Math.floor((colWidthPx - 16) / 8.5)))
 
                     const getLineUnits = (text: string): number => {
                       if (!text || text.trim().length === 0) return 1
@@ -319,7 +320,7 @@ export default function InvoicePreview({
                       return Math.max(1, totalLines)
                     }
 
-                    // Natural content height: minimum 37px per row (1-2 lines), expanding snuggly with text
+                    // Natural content height: minimum 37px per row (1-2 lines), expanding with 18px line height
                     const getRowHeightPx = (item: LineItem): number => {
                       let linesInRow = getLineUnits(item.description || '')
                       if (item.customColumns) {
@@ -329,19 +330,13 @@ export default function InvoicePreview({
                           }
                         }
                       }
-                      return Math.max(37, 12 + linesInRow * 15)
+                      return Math.max(37, 12 + linesInRow * 18)
                     }
 
-                    const totalNeededPx = items.reduce((sum, item) => sum + getRowHeightPx(item), 0)
-
-                    // Proportional fit if total content exceeds available boundary
-                    const scaleFactor =
-                      totalNeededPx > availHeightPx && totalNeededPx > 0
-                        ? Math.max(0.55, Math.min(1.0, availHeightPx / totalNeededPx))
-                        : 1.0
-
-                    const dynamicFontScale = Math.max(0.78, Number(scaleFactor.toFixed(2)))
-                    const dynamicPaddingY = Math.max(2, Math.round(6 * scaleFactor))
+                    // No auto-shrinking to accommodate overflow: rows maintain true physical size
+                    const scaleFactor = 1.0
+                    const dynamicFontScale = 1.0
+                    const dynamicPaddingY = 6
 
                     const fullTableEndY =
                       table.endY ??

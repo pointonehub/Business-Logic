@@ -205,8 +205,8 @@ export default function InvoiceEditor({
     const descColWidthPct = descCol?.widthPercent || 35
     const tableWidthPx = 794 * ((table.width ?? 84) / 100)
     const colWidthPx = tableWidthPx * (descColWidthPct / 100)
-    // Typical character width at 10.5px font with padding: ~6.5px per character
-    const charsPerLine = Math.max(15, Math.floor((colWidthPx - 16) / 6.5))
+    // Strict text wrap model matching preview column (max ~28 characters per line)
+    const charsPerLine = Math.min(28, Math.max(15, Math.floor((colWidthPx - 16) / 8.5)))
 
     // Function to calculate exact line units used by a string
     const getLineUnits = (text: string): number => {
@@ -236,7 +236,7 @@ export default function InvoiceEditor({
       return Math.max(1, totalLines)
     }
 
-    // Natural content height: minimum 37px per row (1-2 lines), expanding snuggly with text lines
+    // Natural content height: minimum 37px per row (1-2 lines), expanding with 18px line height
     const getRowHeightPx = (item: LineItem): number => {
       let linesInRow = getLineUnits(item.description || '')
       if (item.customColumns) {
@@ -246,13 +246,13 @@ export default function InvoiceEditor({
           }
         }
       }
-      return Math.max(37, 12 + linesInRow * 15)
+      return Math.max(37, 12 + linesInRow * 18)
     }
 
     const totalUsedPx = items.reduce((sum, item) => sum + getRowHeightPx(item), 0)
     const remainingPx = availHeightPx - totalUsedPx
 
-    // Confirm if there is still space to enter another 37px row within the overall table length
+    // Strictly reject adding another row when remaining height cannot fit another 37px row
     const isAtCapacity = remainingPx < 37
 
     return {
