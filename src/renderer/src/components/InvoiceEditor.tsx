@@ -752,53 +752,6 @@ export default function InvoiceEditor({
                       </label>
                     </div>
                   </section>
-
-                  {/* Collapsible Additional Settings */}
-                  <details
-                    className="form-card"
-                    style={{ cursor: 'pointer', padding: '14px 18px', background: '#fafafa' }}
-                  >
-                    <summary style={{ fontWeight: 700, color: '#475569', fontSize: '12px' }}>
-                      ⚙️ Additional Issuer &amp; Base Details
-                    </summary>
-                    <div
-                      style={{
-                        marginTop: '14px',
-                        display: 'grid',
-                        gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
-                        gap: '10px',
-                      }}
-                    >
-                      <label className="field full-field">
-                        Issuer Business Name
-                        <input
-                          name="companyName"
-                          value={details.companyName}
-                          onChange={updateDetails}
-                          placeholder="Issuer business name"
-                        />
-                      </label>
-                      <label className="field">
-                        Business Email
-                        <input
-                          name="companyEmail"
-                          type="email"
-                          value={details.companyEmail}
-                          onChange={updateDetails}
-                          placeholder="accounts@company.com"
-                        />
-                      </label>
-                      <label className="field">
-                        Business Address
-                        <input
-                          name="companyAddress"
-                          value={details.companyAddress}
-                          onChange={updateDetails}
-                          placeholder="Business address"
-                        />
-                      </label>
-                    </div>
-                  </details>
                 </>
               ) : (
                 <>
