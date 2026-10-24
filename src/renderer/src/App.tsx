@@ -411,12 +411,9 @@ export default function App() {
   }, [matchingTemplate?.id])
 
   const historyTemplate = useMemo(() => {
-    if (!historyPreview) return null
-    if (historyPreview.templateId) {
-      return templates.find((t) => t.id === historyPreview.templateId) || null
-    }
-    return templates.find((t) => t.kind === historyPreview.kind) || null
-  }, [historyPreview, templates])
+    if (!historyPreview?.templateId) return null
+    return templates.find((t) => t.id === historyPreview.templateId) || null
+  }, [historyPreview?.templateId, templates])
 
   useEffect(() => {
     if (historyTemplate && !templateContents[historyTemplate.id]) {
@@ -545,9 +542,6 @@ export default function App() {
     setStorageError('')
     if (document.templateId) {
       setSelectedTemplateId(document.templateId)
-      setPreviewMode('template')
-    } else if (templates.some((t) => t.kind === document.kind)) {
-      setSelectedTemplateId(null)
       setPreviewMode('template')
     } else {
       setSelectedTemplateId(null)

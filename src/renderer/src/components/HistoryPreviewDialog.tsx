@@ -1,4 +1,3 @@
-import { useState, useEffect } from 'react'
 import type {
   SavedInvoice,
   DocumentTemplate,
@@ -44,17 +43,7 @@ export default function HistoryPreviewDialog({
 }: Props) {
   if (!historyPreview) return null
 
-  const [displayMode, setDisplayMode] = useState<'standard' | 'template'>('template')
-
-  useEffect(() => {
-    if (!historyPreview) return
-    if (historyPreview.templateId || matchingTemplate) {
-      setDisplayMode('template')
-    } else {
-      setDisplayMode('standard')
-    }
-  }, [historyPreview?.id, historyPreview?.templateId, matchingTemplate?.id])
-
+  const isTemplateDoc = Boolean(historyPreview.templateId && matchingTemplate)
   const activeLogo = historyPreview.details.companyLogo || companyLogo
   const activeScale = historyPreview.details.companyLogoScale ?? companyLogoScale ?? 100
 
@@ -96,34 +85,11 @@ export default function HistoryPreviewDialog({
         aria-labelledby="history-preview-title"
       >
         <header className="history-preview-toolbar">
-          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+          <div>
             <span className="preview-label">DOCUMENT PREVIEW</span>
             <span className={`history-status history-status-${historyPreview.status}`}>
               {historyPreview.status}
             </span>
-            {matchingTemplate && (
-              <div
-                className="preview-mode-toggle history-mode-toggle"
-                role="group"
-                aria-label="Preview format"
-                style={{ margin: 0 }}
-              >
-                <button
-                  type="button"
-                  className={`mode-toggle-btn ${displayMode === 'standard' ? 'active' : ''}`}
-                  onClick={() => setDisplayMode('standard')}
-                >
-                  ▦ Standard
-                </button>
-                <button
-                  type="button"
-                  className={`mode-toggle-btn ${displayMode === 'template' ? 'active' : ''}`}
-                  onClick={() => setDisplayMode('template')}
-                >
-                  ▧ Templated
-                </button>
-              </div>
-            )}
           </div>
           <button
             className="history-preview-close"
@@ -134,7 +100,7 @@ export default function HistoryPreviewDialog({
           </button>
         </header>
 
-        {displayMode === 'template' && matchingTemplate ? (
+        {isTemplateDoc && matchingTemplate ? (
           templateLoading || !templateContent?.dataUrl ? (
             <article
               className="history-preview-paper"
