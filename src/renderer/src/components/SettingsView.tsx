@@ -402,7 +402,7 @@ export default function SettingsView({
           onClick={onSave}
           disabled={isSavingSettings}
         >
-          {isSavingSettings ? 'Saving…' : settingsSaveSuccess ? 'Saved' : 'Save business setup'}
+          {isSavingSettings ? 'Saving…' : settingsSaveSuccess ? 'Saved' : 'Save'}
         </button>
       </div>
     </section>
