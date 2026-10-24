@@ -1,4 +1,5 @@
 import type { SavedInvoice } from '../../../shared/invoice'
+import { formatCurrency } from '../utils'
 
 type HistoryGroup = {
   key: 'drafts' | 'invoices' | 'proforma'
@@ -144,11 +145,7 @@ export default function HistoryView({
                       {document.status}
                     </span>
                     <b>
-                      {new Intl.NumberFormat(undefined, {
-                        style: 'currency',
-                        currency: document.details.currency,
-                        maximumFractionDigits: 2,
-                      }).format(document.total)}
+                      {formatCurrency(document.total, document.details.currency)}
                     </b>
                     <span className="history-open-chevron" aria-hidden="true">›</span>
                   </button>

@@ -1,5 +1,6 @@
 import type { DocumentTemplate, SavedInvoice } from '../../../shared/invoice'
 import type { DocumentTypeEntry } from '../utils'
+import { formatCurrency } from '../utils'
 
 type Props = {
   templates?: DocumentTemplate[]
@@ -201,11 +202,7 @@ export default function InvoicesView({
                       {new Date(document.updatedAt).toLocaleDateString()}
                     </span>
                     <b>
-                      {new Intl.NumberFormat(undefined, {
-                        style: 'currency',
-                        currency: document.details.currency,
-                        maximumFractionDigits: 2,
-                      }).format(document.total)}
+                      {formatCurrency(document.total, document.details.currency)}
                     </b>
                   </button>
                   {document.status === 'draft' && (

@@ -30,12 +30,21 @@ export default function HistoryPreviewDialog({
   const activeLogo = historyPreview.details.companyLogo || companyLogo
   const activeScale = historyPreview.details.companyLogoScale ?? companyLogoScale ?? 100
 
-  const fmt = (currency: string) =>
-    new Intl.NumberFormat(undefined, {
-      style: 'currency',
-      currency,
-      maximumFractionDigits: 2,
-    })
+  const fmt = (currency: string) => {
+    try {
+      return new Intl.NumberFormat(undefined, {
+        style: 'currency',
+        currency: (currency || 'USD').toUpperCase().trim(),
+        maximumFractionDigits: 2,
+      })
+    } catch {
+      return new Intl.NumberFormat(undefined, {
+        style: 'currency',
+        currency: 'USD',
+        maximumFractionDigits: 2,
+      })
+    }
+  }
 
   return (
     <div

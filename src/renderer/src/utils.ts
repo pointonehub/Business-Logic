@@ -40,6 +40,22 @@ export const createLineItem = (): LineItem => ({
 export const roundMoney = (value: number): number =>
   Math.round((value + Number.EPSILON) * 100) / 100
 
+export function formatCurrency(amount: number, currency: string): string {
+  try {
+    return new Intl.NumberFormat(undefined, {
+      style: 'currency',
+      currency: (currency || 'USD').toUpperCase().trim(),
+      maximumFractionDigits: 2,
+    }).format(amount)
+  } catch {
+    return new Intl.NumberFormat(undefined, {
+      style: 'currency',
+      currency: 'USD',
+      maximumFractionDigits: 2,
+    }).format(amount)
+  }
+}
+
 export function makeInitialDetails(
   settings: BusinessSettings,
   defaults: DocumentDefaults,

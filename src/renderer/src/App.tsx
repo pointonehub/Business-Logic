@@ -316,15 +316,21 @@ export default function App() {
     return { subtotal, tax, total: roundMoney(subtotal + tax) }
   }, [details?.taxRate, items])
 
-  const currencyFormat = useMemo(
-    () =>
-      new Intl.NumberFormat(undefined, {
+  const currencyFormat = useMemo(() => {
+    try {
+      return new Intl.NumberFormat(undefined, {
         style: 'currency',
-        currency: details?.currency || 'NGN',
+        currency: (details?.currency || 'USD').toUpperCase().trim(),
         maximumFractionDigits: 2,
-      }),
-    [details?.currency],
-  )
+      })
+    } catch {
+      return new Intl.NumberFormat(undefined, {
+        style: 'currency',
+        currency: 'USD',
+        maximumFractionDigits: 2,
+      })
+    }
+  }, [details?.currency])
 
   const openDocument = (kind: DocumentKind, preferredMode?: 'template' | 'generated') => {
     setDocumentKind(kind)

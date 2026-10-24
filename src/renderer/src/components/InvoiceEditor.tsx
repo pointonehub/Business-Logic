@@ -13,6 +13,7 @@ import type {
 } from '../../../shared/invoice'
 import type { DocumentTypeEntry } from '../utils'
 import { localDate } from '../utils'
+import { POPULAR_CURRENCIES, WORLD_CURRENCIES } from '../../../shared/currencies'
 import Sidebar, { type ActiveView } from './Sidebar'
 import InvoicePreview from './InvoicePreview'
 import VoidDialog from './VoidDialog'
@@ -809,10 +810,20 @@ export default function InvoiceEditor({
                       <label className="field">
                         Currency
                         <select name="currency" value={details.currency} onChange={updateDetails}>
-                          <option value="NGN">NGN — Nigerian naira</option>
-                          <option value="USD">USD — US dollar</option>
-                          <option value="GBP">GBP — British pound</option>
-                          <option value="EUR">EUR — Euro</option>
+                          <optgroup label="Popular Currencies">
+                            {POPULAR_CURRENCIES.map((c) => (
+                              <option key={`pop-t-${c.code}`} value={c.code}>
+                                {c.code} — {c.name} ({c.symbol})
+                              </option>
+                            ))}
+                          </optgroup>
+                          <optgroup label="All World Currencies (A–Z)">
+                            {WORLD_CURRENCIES.map((c) => (
+                              <option key={`w-t-${c.code}`} value={c.code}>
+                                {c.code} — {c.name} ({c.symbol})
+                              </option>
+                            ))}
+                          </optgroup>
                         </select>
                       </label>
                       <label className="field">
@@ -1039,10 +1050,20 @@ export default function InvoiceEditor({
                       <label className="field">
                         Currency
                         <select name="currency" value={details.currency} onChange={updateDetails}>
-                          <option value="NGN">NGN — Nigerian naira</option>
-                          <option value="USD">USD — US dollar</option>
-                          <option value="GBP">GBP — British pound</option>
-                          <option value="EUR">EUR — Euro</option>
+                          <optgroup label="Popular Currencies">
+                            {POPULAR_CURRENCIES.map((c) => (
+                              <option key={`pop-t-${c.code}`} value={c.code}>
+                                {c.code} — {c.name} ({c.symbol})
+                              </option>
+                            ))}
+                          </optgroup>
+                          <optgroup label="All World Currencies (A–Z)">
+                            {WORLD_CURRENCIES.map((c) => (
+                              <option key={`w-t-${c.code}`} value={c.code}>
+                                {c.code} — {c.name} ({c.symbol})
+                              </option>
+                            ))}
+                          </optgroup>
                         </select>
                       </label>
                       <label className="field">

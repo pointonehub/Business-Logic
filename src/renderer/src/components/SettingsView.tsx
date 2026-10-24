@@ -1,5 +1,6 @@
 import { useState, useRef, type ChangeEvent, type DragEvent } from 'react'
 import type { BusinessSettings, DocumentDefaults } from '../../../shared/invoice'
+import { POPULAR_CURRENCIES, WORLD_CURRENCIES } from '../../../shared/currencies'
 
 type Props = {
   settingsForm: BusinessSettings
@@ -270,10 +271,20 @@ export default function SettingsView({
               onChangeSettingsForm({ ...settingsForm, currency: event.target.value })
             }
           >
-            <option value="NGN">NGN — Nigerian naira</option>
-            <option value="USD">USD — US dollar</option>
-            <option value="GBP">GBP — British pound</option>
-            <option value="EUR">EUR — Euro</option>
+            <optgroup label="Popular Currencies">
+              {POPULAR_CURRENCIES.map((c) => (
+                <option key={`pop-${c.code}`} value={c.code}>
+                  {c.code} — {c.name} ({c.symbol})
+                </option>
+              ))}
+            </optgroup>
+            <optgroup label="All World Currencies (A–Z)">
+              {WORLD_CURRENCIES.map((c) => (
+                <option key={c.code} value={c.code}>
+                  {c.code} — {c.name} ({c.symbol})
+                </option>
+              ))}
+            </optgroup>
           </select>
         </label>
       </section>

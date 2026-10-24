@@ -4,8 +4,9 @@ import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readSync, rea
 import { dirname, join, resolve } from 'node:path'
 import { appearanceThemes, type AppearanceSettings, type BusinessSettings, type DocumentDefaults, type DocumentKind, type DocumentStatus, type DocumentTemplate, type DocumentTemplateContent, type InvoiceDetails, type InvoiceDraftInput, type LineItem, type SavedInvoice, type TemplateKind, type TemplateLayoutPlan, type TemplateOcrResult } from '../shared/invoice'
 import { generateAdaptiveLayoutPlan } from '../shared/spatial-mapper'
+import { isValidCurrency } from '../shared/currencies'
 
-const schemaVersion = 10
+const schemaVersion = 11
 const pointOneApplicationId = 0x50314c47
 
 type InvoiceRow = {
@@ -53,8 +54,8 @@ function normalizeInput(raw: unknown): InvoiceDraftInput {
   if (!details || typeof details !== 'object') throw new Error('Invoice details are missing.')
   if (!Array.isArray(input.items) || input.items.length < 1 || input.items.length > 100) throw new Error('Add between 1 and 100 line items.')
 
-  const currency = text(details.currency, 'currency', 3, true)
-  if (!['NGN', 'USD', 'GBP', 'EUR'].includes(currency)) throw new Error('Unsupported currency.')
+  const currency = text(details.currency, 'currency', 5, true).toUpperCase()
+  if (!isValidCurrency(currency)) throw new Error(`Unsupported currency '${currency}'.`)
   const taxRate = Number(details.taxRate)
   if (!Number.isFinite(taxRate) || taxRate < 0 || taxRate > 100) throw new Error('Tax rate must be between 0 and 100%.')
   const items: LineItem[] = input.items.map((rawItem, index) => {
@@ -195,7 +196,7 @@ function createCurrentTables(database: Database.Database): void {
       issue_date TEXT NOT NULL,
       due_date TEXT NOT NULL,
       valid_until_date TEXT NOT NULL DEFAULT '',
-      currency TEXT NOT NULL CHECK (currency IN ('NGN', 'USD', 'GBP', 'EUR')),
+      currency TEXT NOT NULL CHECK (length(currency) >= 2 AND length(currency) <= 5),
       tax_rate REAL NOT NULL CHECK (tax_rate >= 0 AND tax_rate <= 100),
       notes TEXT NOT NULL DEFAULT '',
       issued_at TEXT,
@@ -237,7 +238,7 @@ function createCurrentTables(database: Database.Database): void {
       company_name TEXT NOT NULL DEFAULT '',
       company_email TEXT NOT NULL DEFAULT '',
       company_address TEXT NOT NULL DEFAULT '',
-      currency TEXT NOT NULL DEFAULT 'NGN' CHECK (currency IN ('NGN', 'USD', 'GBP', 'EUR')),
+      currency TEXT NOT NULL DEFAULT 'NGN' CHECK (length(currency) >= 2 AND length(currency) <= 5),
       tax_rate REAL NOT NULL DEFAULT 0 CHECK (tax_rate >= 0 AND tax_rate <= 100),
       company_logo TEXT NOT NULL DEFAULT '',
       company_logo_scale INTEGER NOT NULL DEFAULT 100 CHECK (company_logo_scale BETWEEN 30 AND 300)
@@ -343,6 +344,71 @@ function initialize(database: Database.Database): void {
       if (!defaultsColumns.some((column) => column.name === 'use_valid_until')) database.exec('ALTER TABLE document_defaults ADD COLUMN use_valid_until INTEGER NOT NULL DEFAULT 0 CHECK (use_valid_until IN (0, 1))')
       if (!defaultsColumns.some((column) => column.name === 'valid_until_days')) database.exec('ALTER TABLE document_defaults ADD COLUMN valid_until_days INTEGER NOT NULL DEFAULT 30 CHECK (valid_until_days BETWEEN 0 AND 365)')
     }
+
+    // Migration to version 11: relax currency CHECK constraints to allow all global ISO currencies
+    const bSettingsSql = (database.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='business_settings'").get() as { sql: string } | undefined)?.sql || ''
+    if (bSettingsSql.includes("CHECK (currency IN ('NGN', 'USD', 'GBP', 'EUR'))")) {
+      database.exec(`
+        CREATE TABLE business_settings_new (
+          id INTEGER PRIMARY KEY CHECK (id = 1),
+          company_name TEXT NOT NULL DEFAULT '',
+          company_email TEXT NOT NULL DEFAULT '',
+          company_address TEXT NOT NULL DEFAULT '',
+          currency TEXT NOT NULL DEFAULT 'NGN' CHECK (length(currency) >= 2 AND length(currency) <= 5),
+          tax_rate REAL NOT NULL DEFAULT 0 CHECK (tax_rate >= 0 AND tax_rate <= 100),
+          company_logo TEXT NOT NULL DEFAULT '',
+          company_logo_scale INTEGER NOT NULL DEFAULT 100 CHECK (company_logo_scale BETWEEN 30 AND 300)
+        );
+        INSERT INTO business_settings_new (id, company_name, company_email, company_address, currency, tax_rate, company_logo, company_logo_scale)
+          SELECT id, company_name, company_email, company_address, currency, tax_rate, company_logo, company_logo_scale FROM business_settings;
+        DROP TABLE business_settings;
+        ALTER TABLE business_settings_new RENAME TO business_settings;
+      `)
+    }
+
+    const invSql = (database.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='invoices'").get() as { sql: string } | undefined)?.sql || ''
+    if (invSql.includes("CHECK (currency IN ('NGN', 'USD', 'GBP', 'EUR'))")) {
+      database.pragma('foreign_keys = OFF')
+      database.exec(`
+        CREATE TABLE invoices_new (
+          id TEXT PRIMARY KEY,
+          kind TEXT NOT NULL DEFAULT 'commercial' CHECK (kind IN ('commercial', 'proforma')),
+          status TEXT NOT NULL CHECK (status IN ('draft', 'issued', 'void')),
+          company_name TEXT NOT NULL,
+          company_email TEXT NOT NULL DEFAULT '',
+          company_address TEXT NOT NULL DEFAULT '',
+          customer_name TEXT NOT NULL,
+          customer_email TEXT NOT NULL DEFAULT '',
+          customer_address TEXT NOT NULL DEFAULT '',
+          invoice_number TEXT UNIQUE,
+          issue_date TEXT NOT NULL,
+          due_date TEXT NOT NULL,
+          valid_until_date TEXT NOT NULL DEFAULT '',
+          currency TEXT NOT NULL CHECK (length(currency) >= 2 AND length(currency) <= 5),
+          tax_rate REAL NOT NULL CHECK (tax_rate >= 0 AND tax_rate <= 100),
+          notes TEXT NOT NULL DEFAULT '',
+          issued_at TEXT,
+          voided_at TEXT,
+          void_reason TEXT,
+          pdf_path TEXT,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          custom_fields TEXT,
+          template_id TEXT,
+          CHECK (
+            (status = 'draft' AND invoice_number IS NULL AND issued_at IS NULL AND voided_at IS NULL)
+            OR (status = 'issued' AND invoice_number IS NOT NULL AND issued_at IS NOT NULL AND voided_at IS NULL)
+            OR (status = 'void' AND invoice_number IS NOT NULL AND issued_at IS NOT NULL AND voided_at IS NOT NULL AND void_reason IS NOT NULL)
+          )
+        );
+        INSERT INTO invoices_new (id, kind, status, company_name, company_email, company_address, customer_name, customer_email, customer_address, invoice_number, issue_date, due_date, valid_until_date, currency, tax_rate, notes, issued_at, voided_at, void_reason, pdf_path, created_at, updated_at, custom_fields, template_id)
+          SELECT id, kind, status, company_name, company_email, company_address, customer_name, customer_email, customer_address, invoice_number, issue_date, due_date, COALESCE(valid_until_date, ''), currency, tax_rate, notes, issued_at, voided_at, void_reason, pdf_path, created_at, updated_at, custom_fields, template_id FROM invoices;
+        DROP TABLE invoices;
+        ALTER TABLE invoices_new RENAME TO invoices;
+      `)
+      database.pragma('foreign_keys = ON')
+    }
+
     database.pragma(`user_version = ${schemaVersion}`)
   }
   const violations = database.pragma('foreign_key_check') as unknown[]
@@ -610,8 +676,8 @@ export function createDocumentStore(getUserDataPath: () => string) {
       const companyName = text(input.companyName, 'Business name', 200)
       const companyEmail = text(input.companyEmail, 'Business email', 254)
       const companyAddress = text(input.companyAddress, 'Business address', 500)
-      const currency = text(input.currency, 'Currency', 3, true)
-      if (!['NGN', 'USD', 'GBP', 'EUR'].includes(currency)) throw new Error('Unsupported currency.')
+      const currency = text(input.currency, 'Currency', 5, true).toUpperCase()
+      if (!isValidCurrency(currency)) throw new Error(`Unsupported currency '${currency}'.`)
       const taxRate = Number(input.taxRate)
       if (!Number.isFinite(taxRate) || taxRate < 0 || taxRate > 100) throw new Error('Tax rate must be between 0 and 100%.')
       let companyLogo = ''
