@@ -269,7 +269,8 @@ function createCurrentTables(database: Database.Database): void {
       content BLOB NOT NULL CHECK (length(content) BETWEEN 1 AND 26214400),
       updated_at TEXT NOT NULL,
       ocr_data TEXT,
-      layout_plan TEXT
+      layout_plan TEXT,
+      is_preset INTEGER NOT NULL DEFAULT 1
     );
     CREATE INDEX IF NOT EXISTS document_templates_kind_name_idx ON document_templates(kind, name COLLATE NOCASE);
   `)
@@ -331,6 +332,7 @@ function initialize(database: Database.Database): void {
     const templateColumns = database.pragma('table_info(document_templates)') as { name: string }[]
     if (!templateColumns.some((column) => column.name === 'ocr_data')) database.exec("ALTER TABLE document_templates ADD COLUMN ocr_data TEXT")
     if (!templateColumns.some((column) => column.name === 'layout_plan')) database.exec("ALTER TABLE document_templates ADD COLUMN layout_plan TEXT")
+    if (!templateColumns.some((column) => column.name === 'is_preset')) database.exec("ALTER TABLE document_templates ADD COLUMN is_preset INTEGER NOT NULL DEFAULT 1")
     const invoiceColumns = database.pragma('table_info(invoices)') as { name: string }[]
     if (!invoiceColumns.some((column) => column.name === 'custom_fields')) database.exec("ALTER TABLE invoices ADD COLUMN custom_fields TEXT")
     if (!invoiceColumns.some((column) => column.name === 'template_id')) database.exec("ALTER TABLE invoices ADD COLUMN template_id TEXT")
@@ -878,7 +880,7 @@ export function createDocumentStore(getUserDataPath: () => string) {
 
     listTemplates(): DocumentTemplate[] {
       const db = getDatabase()
-      const rows = db.prepare('SELECT id, kind, name, file_name, mime_type, length(content) as size_bytes, updated_at, ocr_data, layout_plan FROM document_templates ORDER BY updated_at DESC').all() as { id: string; kind: TemplateKind; name: string; file_name: string; mime_type: 'application/pdf' | 'image/jpeg' | 'image/png'; size_bytes: number; updated_at: string; ocr_data: string | null; layout_plan: string | null }[]
+      const rows = db.prepare('SELECT id, kind, name, file_name, mime_type, length(content) as size_bytes, updated_at, ocr_data, layout_plan, is_preset FROM document_templates ORDER BY updated_at DESC').all() as { id: string; kind: TemplateKind; name: string; file_name: string; mime_type: 'application/pdf' | 'image/jpeg' | 'image/png'; size_bytes: number; updated_at: string; ocr_data: string | null; layout_plan: string | null; is_preset?: number }[]
       return rows.map((r) => {
         const ocrData = r.ocr_data ? (JSON.parse(r.ocr_data) as TemplateOcrResult) : null
         const layoutPlan = r.layout_plan ? (JSON.parse(r.layout_plan) as TemplateLayoutPlan) : null
@@ -890,6 +892,7 @@ export function createDocumentStore(getUserDataPath: () => string) {
           mimeType: r.mime_type,
           sizeBytes: r.size_bytes,
           updatedAt: r.updated_at,
+          isPreset: Boolean(r.is_preset ?? 1),
           ocrData,
           layoutPlan,
         }
@@ -898,7 +901,7 @@ export function createDocumentStore(getUserDataPath: () => string) {
 
     getTemplateContent(id: string): DocumentTemplateContent | null {
       const db = getDatabase()
-      const row = db.prepare('SELECT id, kind, name, file_name, mime_type, content, length(content) as size_bytes, updated_at, ocr_data, layout_plan FROM document_templates WHERE id = ?').get(id) as { id: string; kind: TemplateKind; name: string; file_name: string; mime_type: 'application/pdf' | 'image/jpeg' | 'image/png'; content: Buffer; size_bytes: number; updated_at: string; ocr_data: string | null; layout_plan: string | null } | undefined
+      const row = db.prepare('SELECT id, kind, name, file_name, mime_type, content, length(content) as size_bytes, updated_at, ocr_data, layout_plan, is_preset FROM document_templates WHERE id = ?').get(id) as { id: string; kind: TemplateKind; name: string; file_name: string; mime_type: 'application/pdf' | 'image/jpeg' | 'image/png'; content: Buffer; size_bytes: number; updated_at: string; ocr_data: string | null; layout_plan: string | null; is_preset?: number } | undefined
       if (!row) return null
       const base64 = row.content.toString('base64')
       const dataUrl = `data:${row.mime_type};base64,${base64}`
@@ -912,6 +915,7 @@ export function createDocumentStore(getUserDataPath: () => string) {
         mimeType: row.mime_type,
         sizeBytes: row.size_bytes,
         updatedAt: row.updated_at,
+        isPreset: Boolean(row.is_preset ?? 1),
         ocrData,
         layoutPlan,
         dataUrl,
@@ -921,16 +925,18 @@ export function createDocumentStore(getUserDataPath: () => string) {
     saveTemplateOcr(id: string, ocrData: TemplateOcrResult): void {
       const db = getDatabase()
       // Spatial mapper distance calculation and layout generation paused per user instruction
-      db.prepare('UPDATE document_templates SET ocr_data = ? WHERE id = ?').run(
+      db.prepare('UPDATE document_templates SET ocr_data = ?, is_preset = 1, updated_at = ? WHERE id = ?').run(
         JSON.stringify(ocrData),
+        new Date().toISOString(),
         id,
       )
     },
 
     saveTemplateLayout(id: string, layoutPlan: TemplateLayoutPlan): void {
       const db = getDatabase()
-      db.prepare('UPDATE document_templates SET layout_plan = ? WHERE id = ?').run(
+      db.prepare('UPDATE document_templates SET layout_plan = ?, is_preset = 1, updated_at = ? WHERE id = ?').run(
         JSON.stringify(layoutPlan),
+        new Date().toISOString(),
         id,
       )
     },
@@ -942,7 +948,17 @@ export function createDocumentStore(getUserDataPath: () => string) {
       return { id: row.id, mimeType: row.mime_type, buffer: row.content }
     },
 
-    saveTemplate(input: { id?: string; kind: TemplateKind; name: string; fileName: string; mimeType: string; buffer: Buffer }): DocumentTemplate {
+    saveTemplate(input: {
+      id?: string
+      kind: TemplateKind
+      name: string
+      fileName: string
+      mimeType: string
+      buffer: Buffer
+      ocrData?: TemplateOcrResult | null
+      layoutPlan?: TemplateLayoutPlan | null
+      isPreset?: boolean
+    }): DocumentTemplate {
       const db = getDatabase()
       const id = input.id || randomUUID()
       const now = new Date().toISOString()
@@ -951,11 +967,25 @@ export function createDocumentStore(getUserDataPath: () => string) {
       if (input.buffer.length < 1 || input.buffer.length > 26214400) throw new Error('File size must be between 1 byte and 25 MB.')
       const name = text(input.name, 'Template name', 100, true)
       const fileName = text(input.fileName, 'File name', 255, true)
+      const ocrJson = input.ocrData ? JSON.stringify(input.ocrData) : null
+      const layoutJson = input.layoutPlan ? JSON.stringify(input.layoutPlan) : null
+      const isPreset = input.isPreset === false ? 0 : 1
+
       db.prepare(`
-        INSERT INTO document_templates (id, kind, name, file_name, mime_type, content, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(id) DO UPDATE SET kind = excluded.kind, name = excluded.name, file_name = excluded.file_name, mime_type = excluded.mime_type, content = excluded.content, updated_at = excluded.updated_at
-      `).run(id, input.kind, name, fileName, input.mimeType, input.buffer, now)
+        INSERT INTO document_templates (id, kind, name, file_name, mime_type, content, updated_at, ocr_data, layout_plan, is_preset)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          kind = excluded.kind,
+          name = excluded.name,
+          file_name = excluded.file_name,
+          mime_type = excluded.mime_type,
+          content = excluded.content,
+          updated_at = excluded.updated_at,
+          ocr_data = COALESCE(excluded.ocr_data, document_templates.ocr_data),
+          layout_plan = COALESCE(excluded.layout_plan, document_templates.layout_plan),
+          is_preset = excluded.is_preset
+      `).run(id, input.kind, name, fileName, input.mimeType, input.buffer, now, ocrJson, layoutJson, isPreset)
+
       return {
         id,
         kind: input.kind,
@@ -964,6 +994,9 @@ export function createDocumentStore(getUserDataPath: () => string) {
         mimeType: input.mimeType as 'application/pdf' | 'image/jpeg' | 'image/png',
         sizeBytes: input.buffer.length,
         updatedAt: now,
+        isPreset: Boolean(isPreset),
+        ocrData: input.ocrData || null,
+        layoutPlan: input.layoutPlan || null,
       }
     },
 

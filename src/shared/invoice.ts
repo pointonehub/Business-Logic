@@ -96,6 +96,7 @@ export type DocumentTemplate = {
   mimeType: 'application/pdf' | 'image/jpeg' | 'image/png'
   sizeBytes: number
   updatedAt: string
+  isPreset?: boolean
   ocrData?: TemplateOcrResult | null
   layoutPlan?: TemplateLayoutPlan | null
 }

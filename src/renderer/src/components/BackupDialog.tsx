@@ -56,9 +56,7 @@ export default function BackupDialog({
         {mode === 'create' ? (
           <>
             <p>
-              Choose a passphrase with at least 12 characters. You'll need this same passphrase to
-              restore the backup. Point One does not save it, and it cannot be recovered if
-              forgotten.
+              Choose a passphrase with at least 12 characters. All invoices, business preferences, and document template presets (including custom field mappings and table grids) are securely encrypted into your backup file.
             </p>
             <label className="field">
               Backup passphrase

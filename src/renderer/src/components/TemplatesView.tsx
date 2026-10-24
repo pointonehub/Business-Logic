@@ -2531,7 +2531,7 @@ export default function TemplatesView({
                     type="button"
                     onClick={handleSaveTemplateToDb}
                     disabled={isSavingTemplate}
-                    title="Save all mapped fields and table locations to database"
+                    title="Save this template layout into the database as a preset (safely included in backups)"
                     style={{
                       background: saveTemplateSuccess ? '#10b981' : '#4f46e5',
                       color: '#ffffff',
@@ -2545,11 +2545,11 @@ export default function TemplatesView({
                     }}
                   >
                     {isSavingTemplate ? (
-                      <>💾 Saving…</>
+                      <>💾 Saving Preset…</>
                     ) : saveTemplateSuccess ? (
-                      <>✓ Saved to DB</>
+                      <>✓ Preset Saved to DB</>
                     ) : (
-                      <>💾 Save Template</>
+                      <>💾 Save Preset</>
                     )}
                   </button>
                 </div>
@@ -2642,7 +2642,7 @@ export default function TemplatesView({
                 type="button"
                 onClick={handleSaveTemplateToDb}
                 disabled={isSavingTemplate}
-                title="Save all mapped fields and table locations to database"
+                title="Save this template layout into the database as a preset (safely included in backups)"
                 style={{
                   background: saveTemplateSuccess ? '#10b981' : '#4f46e5',
                   color: '#ffffff',
@@ -2653,7 +2653,7 @@ export default function TemplatesView({
                   gap: '6px',
                 }}
               >
-                {isSavingTemplate ? 'Saving…' : saveTemplateSuccess ? '✓ Saved to DB' : '💾 Save Template'}
+                {isSavingTemplate ? 'Saving Preset…' : saveTemplateSuccess ? '✓ Preset Saved to DB' : '💾 Save Preset'}
               </button>
 
               <button
