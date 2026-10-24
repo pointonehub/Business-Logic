@@ -146,7 +146,11 @@ export default function InvoiceEditor({
 
   const isTemplatedMode =
     previewMode === 'template' &&
-    Boolean(matchingTemplate?.layoutPlan?.slots && matchingTemplate.layoutPlan.slots.length > 0)
+    Boolean(
+      matchingTemplate?.layoutPlan &&
+        ((matchingTemplate.layoutPlan.slots && matchingTemplate.layoutPlan.slots.length > 0) ||
+          matchingTemplate.layoutPlan.tableLayout),
+    )
 
   const templateColumns = matchingTemplate?.layoutPlan?.tableLayout?.columns || []
 
@@ -174,32 +178,73 @@ export default function InvoiceEditor({
     )
   }
 
-  // Dynamic table capacity guard based on drawn boundary & 37px minimum row height
+  // Dynamic table capacity guard based on drawn boundary & template table row layout
   const tableCapacityInfo = (() => {
-    if (!isTemplatedMode || !matchingTemplate?.layoutPlan?.tableLayout) {
+    if (!matchingTemplate?.layoutPlan?.tableLayout) {
       return { isAtCapacity: false, maxRowsEstimate: 99, currentRows: items.length, remainingSpacePct: 100 }
     }
     const table = matchingTemplate.layoutPlan.tableLayout
     const headerTop = table.headerY ?? table.y ?? 0
-    const startY = table.startY && (table.startY - headerTop <= 3.4)
-      ? table.startY
-      : Number((headerTop + 3.3).toFixed(2))
-    const totalTableHeightPct = Math.max(10, (table.endY ?? 70) - startY)
-    const minRowPct = table.rowHeight || 3.3
+    const startY =
+      table.startY && table.startY - headerTop <= 3.4
+        ? table.startY
+        : Number((headerTop + 3.3).toFixed(2))
+    const endY =
+      table.endY ??
+      (table.y !== undefined && table.height !== undefined ? table.y + table.height : 70)
+    const totalTableHeightPct = Math.max(10, endY - startY)
+
+    // Baseline row count:
+    // 1. Explicit maxRows if calibrated, OR
+    // 2. If rowHeight is > 4.0, compute from rowHeight, OR
+    // 3. Fallback to 7 rows (standard stationery table layout for typical ~32-35% boundary)
+    const maxRowsLimit =
+      table.maxRows ||
+      (table.rowHeight && table.rowHeight >= 4.0
+        ? Math.max(1, Math.round(totalTableHeightPct / table.rowHeight))
+        : Math.max(4, Math.round(totalTableHeightPct / 4.8)) || 7)
+
+    const baseRowPct =
+      table.rowHeight && table.rowHeight >= 4.0
+        ? table.rowHeight
+        : Number((totalTableHeightPct / maxRowsLimit).toFixed(2))
+
+    // Estimate description column width to accurately model text wraps
+    const descCol = table.columns?.find(
+      (c) => (c.role || inferTableColumnRole(c.label, c.key)) === 'description',
+    )
+    const descColWidthPct = descCol?.widthPercent || 35
+    // Character wrap threshold per line (approx 1 character per 0.95% column width)
+    const charsPerLine = Math.max(22, Math.round(descColWidthPct * 0.95))
 
     const totalUsedPct = items.reduce((sum, item) => {
-      const descLen = (item.description || '').length
-      const lines = Math.max(1, Math.ceil(descLen / 36))
-      return sum + (minRowPct * (lines > 1 ? lines * 0.9 : 1))
+      const desc = item.description || ''
+      const explicitLines = desc.split('\n')
+      let totalLines = 0
+      for (const line of explicitLines) {
+        totalLines += Math.max(1, Math.ceil(line.length / charsPerLine))
+      }
+      totalLines = Math.max(1, totalLines)
+
+      // Baseline row uses baseRowPct; each additional wrapped text line adds ~1.35% canvas height
+      const extraHeightPct = totalLines > 1 ? (totalLines - 1) * 1.35 : 0
+      return sum + baseRowPct + extraHeightPct
     }, 0)
 
     const remainingSpacePct = Math.max(0, totalTableHeightPct - totalUsedPct)
-    const isAtCapacity = remainingSpacePct < (minRowPct * 0.75)
-    const maxRowsEstimate = Math.max(1, Math.floor(totalTableHeightPct / minRowPct))
+
+    // Table is at capacity if:
+    // 1. Remaining space is less than another base row, OR
+    // 2. Total used height reaches the drawn bottom boundary, OR
+    // 3. Item count reaches the template's max rows limit
+    const isAtCapacity =
+      remainingSpacePct < (baseRowPct * 0.85) ||
+      totalUsedPct >= (totalTableHeightPct - 0.2) ||
+      items.length >= maxRowsLimit
 
     return {
       isAtCapacity,
-      maxRowsEstimate,
+      maxRowsEstimate: maxRowsLimit,
       currentRows: items.length,
       remainingSpacePct: Number(remainingSpacePct.toFixed(1)),
       totalTableHeightPct: Number(totalTableHeightPct.toFixed(1)),
@@ -1362,7 +1407,7 @@ export default function InvoiceEditor({
                     </div>
 
                     <div className="enlarged-table-body">
-                      {isTemplatedMode && templateColumns.length > 0 ? (
+                      {templateColumns.length > 0 ? (
                         <div className="enlarged-table-scroll-area">
                           <div style={{ minWidth: `${Math.max(650, templateColumns.length * 130)}px` }}>
                             <div

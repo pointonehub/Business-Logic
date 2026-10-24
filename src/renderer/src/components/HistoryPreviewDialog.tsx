@@ -255,7 +255,16 @@ export default function HistoryPreviewDialog({
                       }}
                     >
                       {historyPreview.items.map((item, rIdx) => {
-                        const minHeightPx = table.minRowHeightPx ?? 37
+                        const baselineRowPct =
+                          table.rowHeight && table.rowHeight >= 4.0
+                            ? table.rowHeight
+                            : table.maxRows
+                            ? maxAvailableHeightPct / table.maxRows
+                            : Math.max(3.3, maxAvailableHeightPct / 7)
+                        const minHeightPx =
+                          table.minRowHeightPx && table.minRowHeightPx >= 40
+                            ? table.minRowHeightPx
+                            : Math.max(37, Math.round((baselineRowPct / 100) * 1120))
                         return (
                           <div
                             key={item.id || rIdx}

@@ -813,6 +813,11 @@ export default function TemplatesView({
     const tblEndY = tblHeaderY + tblH
     const detectedColumns = detectColumnsFromHeaderStrip(tableBox, activeOcrData?.blocks, tblHeaderHeight)
 
+    const availableH = tblH - tblHeaderHeight
+    const defaultRows = Math.max(4, Math.min(12, Math.round(availableH / 4.8) || 7))
+    const rowHeight = Number((availableH / defaultRows).toFixed(2))
+    const minRowHeightPx = Math.max(37, Math.round((rowHeight / 100) * 1120))
+
     const newTableLayout: TemplateTableLayout = {
       x: Number(tblX.toFixed(2)),
       y: Number(tblHeaderY.toFixed(2)),
@@ -822,8 +827,9 @@ export default function TemplatesView({
       headerHeight: 3.3,
       startY: Number(tblStartY.toFixed(2)),
       endY: Number(tblEndY.toFixed(2)),
-      rowHeight: 3.3,
-      minRowHeightPx: 37,
+      rowHeight,
+      minRowHeightPx,
+      maxRows: defaultRows,
       columns: detectedColumns,
     }
 
@@ -1023,6 +1029,10 @@ export default function TemplatesView({
       if (activeDrawingTool === 'table') {
         const headerHeight = 3.3 // Fixed 37px header height
         const detectedColumns = detectColumnsFromHeaderStrip(finalBox, activeOcrData?.blocks, headerHeight)
+        const availableH = finalBox.height - headerHeight
+        const defaultRows = Math.max(4, Math.min(12, Math.round(availableH / 4.8) || 7))
+        const rowHeight = Number((availableH / defaultRows).toFixed(2))
+        const minRowHeightPx = Math.max(37, Math.round((rowHeight / 100) * 1120))
         const newTableLayout: TemplateTableLayout = {
           x: Number(finalBox.x.toFixed(2)),
           y: Number(finalBox.y.toFixed(2)),
@@ -1032,8 +1042,9 @@ export default function TemplatesView({
           headerHeight: 3.3,
           startY: Number((finalBox.y + headerHeight).toFixed(2)),
           endY: Number((finalBox.y + finalBox.height).toFixed(2)),
-          rowHeight: 3.3,
-          minRowHeightPx: 37,
+          rowHeight,
+          minRowHeightPx,
+          maxRows: defaultRows,
           columns: detectedColumns,
         }
         const updatedPlan: TemplateLayoutPlan = {
@@ -1326,6 +1337,11 @@ export default function TemplatesView({
       const tblStartY = tblHeaderY + tblHeaderHeight
       const detectedColumns = detectColumnsFromHeaderStrip(tableBox, activeOcrData?.blocks, tblHeaderHeight)
 
+      const availableH = tblH - tblHeaderHeight
+      const defaultRows = Math.max(4, Math.min(12, Math.round(availableH / 4.8) || 7))
+      const rowHeight = Number((availableH / defaultRows).toFixed(2))
+      const minRowHeightPx = Math.max(37, Math.round((rowHeight / 100) * 1120))
+
       const newTableLayout: TemplateTableLayout = {
         x: Number(tblX.toFixed(2)),
         y: Number(tblHeaderY.toFixed(2)),
@@ -1335,8 +1351,9 @@ export default function TemplatesView({
         headerHeight: 3.3,
         startY: Number(tblStartY.toFixed(2)),
         endY: Number(tblEndY.toFixed(2)),
-        rowHeight: 3.3,
-        minRowHeightPx: 37,
+        rowHeight,
+        minRowHeightPx,
+        maxRows: defaultRows,
         columns: detectedColumns,
       }
 
@@ -1590,6 +1607,29 @@ export default function TemplatesView({
     if (selectedContent) selectedContent.layoutPlan = updatedPlan
   }
 
+  const handleSetMaxRows = async (count: number) => {
+    if (!activeTemplate || !activeLayoutPlan?.tableLayout || !onSaveLayout) return
+    const currentTable = activeLayoutPlan.tableLayout
+    const safeCount = Math.max(1, Math.min(30, Math.round(count)))
+    const availableHeight = Math.max(5, currentTable.endY - currentTable.startY)
+    const newRowHeight = Number((availableHeight / safeCount).toFixed(2))
+    const minRowHeightPx = Math.max(37, Math.round((newRowHeight / 100) * 1120))
+    const updatedTable: TemplateTableLayout = {
+      ...currentTable,
+      maxRows: safeCount,
+      rowHeight: newRowHeight,
+      minRowHeightPx,
+    }
+    const updatedPlan: TemplateLayoutPlan = {
+      ...activeLayoutPlan,
+      tableLayout: updatedTable,
+      isCalibrated: true,
+      updatedAt: new Date().toISOString(),
+    }
+    await onSaveLayout(activeTemplate.id, updatedPlan)
+    if (selectedContent) selectedContent.layoutPlan = updatedPlan
+  }
+
   const handleSetStartY = async (newStartY: number) => {
     if (!activeTemplate || !activeLayoutPlan?.tableLayout || !onSaveLayout) return
     const currentTable = activeLayoutPlan.tableLayout
@@ -1718,44 +1758,17 @@ export default function TemplatesView({
     e?.stopPropagation()
     if (!activeTemplate || !activeLayoutPlan?.tableLayout || !onSaveLayout) return
     const currentTable = activeLayoutPlan.tableLayout
-    const step = currentTable.rowHeight || 2.8
-    const newEndY = Math.min(98, Number((currentTable.endY + step).toFixed(2)))
-    const updatedTable: TemplateTableLayout = {
-      ...currentTable,
-      endY: newEndY,
-      height: Number((newEndY - currentTable.headerY).toFixed(2)),
-    }
-    const updatedPlan: TemplateLayoutPlan = {
-      ...activeLayoutPlan,
-      tableLayout: updatedTable,
-      isCalibrated: true,
-      updatedAt: new Date().toISOString(),
-    }
-    if (selectedContent) selectedContent.layoutPlan = updatedPlan
-    await onSaveLayout(activeTemplate.id, updatedPlan)
+    const currentRows = currentTable.maxRows || Math.max(1, Math.round((currentTable.endY - currentTable.startY) / currentTable.rowHeight))
+    await handleSetMaxRows(currentRows + 1)
   }
 
   const handleQuickRemoveRow = async (e?: React.MouseEvent) => {
     e?.stopPropagation()
     if (!activeTemplate || !activeLayoutPlan?.tableLayout || !onSaveLayout) return
     const currentTable = activeLayoutPlan.tableLayout
-    const step = currentTable.rowHeight || 2.8
-    const minEndY = currentTable.startY + step
-    if (currentTable.endY - step < minEndY - 0.1) return
-    const newEndY = Math.max(minEndY, Number((currentTable.endY - step).toFixed(2)))
-    const updatedTable: TemplateTableLayout = {
-      ...currentTable,
-      endY: newEndY,
-      height: Number((newEndY - currentTable.headerY).toFixed(2)),
-    }
-    const updatedPlan: TemplateLayoutPlan = {
-      ...activeLayoutPlan,
-      tableLayout: updatedTable,
-      isCalibrated: true,
-      updatedAt: new Date().toISOString(),
-    }
-    if (selectedContent) selectedContent.layoutPlan = updatedPlan
-    await onSaveLayout(activeTemplate.id, updatedPlan)
+    const currentRows = currentTable.maxRows || Math.max(1, Math.round((currentTable.endY - currentTable.startY) / currentTable.rowHeight))
+    if (currentRows <= 1) return
+    await handleSetMaxRows(currentRows - 1)
   }
 
   const handleStartColumnDividerDrag = (colIndex: number, e: React.MouseEvent) => {
@@ -3393,16 +3406,63 @@ export default function TemplatesView({
                   </div>
 
                   <div className="table-control-btn-group">
-                    <span>Rows in table:</span>
-                    <strong style={{ fontSize: '11px', color: '#4f46e5' }}>
-                      {Math.max(
-                        1,
-                        Math.floor(
-                          (activeLayoutPlan.tableLayout.endY - activeLayoutPlan.tableLayout.startY) /
-                            activeLayoutPlan.tableLayout.rowHeight,
-                        ),
-                      )}{' '}
-                      rows preview
+                    <span>Target Rows:</span>
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      style={{ padding: '2px 8px', fontSize: '11px' }}
+                      onClick={() => {
+                        const current = activeLayoutPlan.tableLayout!.maxRows || Math.max(1, Math.round((activeLayoutPlan.tableLayout!.endY - activeLayoutPlan.tableLayout!.startY) / activeLayoutPlan.tableLayout!.rowHeight))
+                        handleSetMaxRows(Math.max(1, current - 1))
+                      }}
+                      title="Fewer rows (makes each row taller)"
+                    >
+                      －
+                    </button>
+                    <input
+                      type="number"
+                      min="1"
+                      max="30"
+                      value={
+                        activeLayoutPlan.tableLayout.maxRows ||
+                        Math.max(
+                          1,
+                          Math.round(
+                            (activeLayoutPlan.tableLayout.endY - activeLayoutPlan.tableLayout.startY) /
+                              activeLayoutPlan.tableLayout.rowHeight,
+                          ),
+                        )
+                      }
+                      onChange={(e) => {
+                        const val = parseInt(e.target.value, 10)
+                        if (!isNaN(val) && val >= 1 && val <= 30) {
+                          handleSetMaxRows(val)
+                        }
+                      }}
+                      style={{
+                        width: '46px',
+                        padding: '3px 4px',
+                        fontSize: '11px',
+                        fontWeight: 700,
+                        textAlign: 'center',
+                        borderRadius: '4px',
+                        border: '1px solid #cbd5e1',
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      style={{ padding: '2px 8px', fontSize: '11px' }}
+                      onClick={() => {
+                        const current = activeLayoutPlan.tableLayout!.maxRows || Math.max(1, Math.round((activeLayoutPlan.tableLayout!.endY - activeLayoutPlan.tableLayout!.startY) / activeLayoutPlan.tableLayout!.rowHeight))
+                        handleSetMaxRows(Math.min(30, current + 1))
+                      }}
+                      title="More rows (makes each row shorter)"
+                    >
+                      ＋
+                    </button>
+                    <strong style={{ fontSize: '11px', color: '#4f46e5', marginLeft: '6px' }}>
+                      rows fit boundary
                     </strong>
                     <span
                       style={{
@@ -3414,9 +3474,9 @@ export default function TemplatesView({
                         fontWeight: 600,
                         marginLeft: '6px',
                       }}
-                      title="Each line item starts at min 37px and auto-expands in height if text exhausts the line"
+                      title="Rows fit drawn table boundary and auto-expand for multi-line descriptions"
                     >
-                      Min: 37px (Auto-expands)
+                      Auto-expands
                     </span>
                   </div>
 
