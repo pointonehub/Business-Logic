@@ -283,34 +283,65 @@ export default function InvoicePreview({
                     const maxAvailableHeightPct = Math.max(10, (table.endY ?? 70) - effectiveStartY)
                     const availHeightPx = (maxAvailableHeightPct / 100) * 1120
 
-                    // Dynamic Auto-Fit: Ensure last entries are never cut off or missed
+                    // Dynamic Auto-Fit: Calculate row units (each line = 37px unit)
                     const descCol = table.columns?.find(
                       (c) => (c.role || inferTableColumnRole(c.label, c.key)) === 'description',
                     )
                     const descColWidthPct = descCol?.widthPercent || 35
-                    const charsPerLine = Math.max(22, Math.round(descColWidthPct * 0.95))
+                    const tableWidthPx = 794 * ((table.width ?? 84) / 100)
+                    const colWidthPx = tableWidthPx * (descColWidthPct / 100)
+                    const charsPerLine = Math.max(15, Math.floor((colWidthPx - 16) / 6.5))
 
-                    const totalNeededPx = items.reduce((sum, item) => {
-                      const desc = item.description || ''
-                      const explicitLines = desc.split('\n')
+                    const getLineUnits = (text: string): number => {
+                      if (!text || text.trim().length === 0) return 1
+                      const paragraphs = text.split(/\r?\n/)
                       let totalLines = 0
-                      for (const line of explicitLines) {
-                        totalLines += Math.max(1, Math.ceil(line.length / charsPerLine))
+                      for (const para of paragraphs) {
+                        if (para.length === 0) {
+                          totalLines += 1
+                        } else {
+                          const words = para.split(/\s+/)
+                          let currentLineLen = 0
+                          let paraLines = 1
+                          for (const word of words) {
+                            if (currentLineLen === 0) {
+                              currentLineLen = word.length
+                            } else if (currentLineLen + 1 + word.length <= charsPerLine) {
+                              currentLineLen += 1 + word.length
+                            } else {
+                              paraLines += 1
+                              currentLineLen = word.length
+                            }
+                          }
+                          totalLines += paraLines
+                        }
                       }
-                      totalLines = Math.max(1, totalLines)
-                      const extraPx = totalLines > 1 ? (totalLines - 1) * 15 : 0
-                      return sum + 37 + extraPx
-                    }, 0)
+                      return Math.max(1, totalLines)
+                    }
 
-                    // Compute dynamic compression factor when accumulated rows + text wraps approach boundary
+                    const getRowUnits = (item: LineItem): number => {
+                      let linesInRow = getLineUnits(item.description || '')
+                      if (item.customColumns) {
+                        for (const val of Object.values(item.customColumns)) {
+                          if (typeof val === 'string' && val.length > 0) {
+                            linesInRow = Math.max(linesInRow, getLineUnits(val))
+                          }
+                        }
+                      }
+                      return linesInRow
+                    }
+
+                    const totalUsedUnits = items.reduce((sum, item) => sum + getRowUnits(item), 0)
+                    const totalNeededPx = totalUsedUnits * 37
+
+                    // Proportional fit if total content exceeds available boundary
                     const scaleFactor =
                       totalNeededPx > availHeightPx && totalNeededPx > 0
-                        ? Math.max(0.65, Math.min(1.0, availHeightPx / totalNeededPx))
+                        ? Math.max(0.55, Math.min(1.0, availHeightPx / totalNeededPx))
                         : 1.0
 
-                    const dynamicRowMinHeight = Math.max(20, Math.round(37 * scaleFactor))
+                    const dynamicFontScale = Math.max(0.78, Number(scaleFactor.toFixed(2)))
                     const dynamicPaddingY = Math.max(2, Math.round(8 * scaleFactor))
-                    const dynamicFontScale = Math.max(0.82, Number(scaleFactor.toFixed(2)))
 
                     return (
                       <div
@@ -329,13 +360,15 @@ export default function InvoicePreview({
                         }}
                       >
                         {items.map((item, rIdx) => {
+                          const lines = getRowUnits(item)
+                          const rowHeightPx = Math.max(20, Math.round(lines * 37 * scaleFactor))
                           return (
                             <div
                               key={item.id || rIdx}
                               className="template-live-table-row"
                               style={{
                                 width: '100%',
-                                minHeight: `${dynamicRowMinHeight}px`,
+                                minHeight: `${rowHeightPx}px`,
                                 display: 'flex',
                                 alignItems: 'flex-start',
                                 boxSizing: 'border-box',
