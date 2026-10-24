@@ -711,12 +711,19 @@ export default function InvoiceEditor({
                                 }
                                 if (role === 'description') {
                                   return (
-                                    <input
+                                    <textarea
                                       key={col.id}
-                                      type="text"
+                                      rows={1}
                                       value={item.description}
                                       onChange={(e) => updateItem(item.id, 'description', e.target.value)}
                                       placeholder={col.label}
+                                      style={{
+                                        minHeight: '37px',
+                                        resize: 'vertical',
+                                        lineHeight: 1.35,
+                                        padding: '7px 8px',
+                                        boxSizing: 'border-box',
+                                      }}
                                     />
                                   )
                                 }
@@ -785,11 +792,19 @@ export default function InvoiceEditor({
                         <div className="line-item-list">
                           {items.map((item) => (
                             <div className="line-item-input" key={item.id}>
-                              <input
+                              <textarea
                                 aria-label="Item description"
+                                rows={1}
                                 value={item.description}
                                 onChange={(event) => updateItem(item.id, 'description', event.target.value)}
                                 placeholder="Product or service"
+                                style={{
+                                  minHeight: '37px',
+                                  resize: 'vertical',
+                                  lineHeight: 1.35,
+                                  padding: '7px 8px',
+                                  boxSizing: 'border-box',
+                                }}
                               />
                               <input
                                 aria-label="Quantity"
@@ -1417,12 +1432,19 @@ export default function InvoiceEditor({
                                     }
                                     if (role === 'description') {
                                       return (
-                                        <input
+                                        <textarea
                                           key={`enlarged-${col.id}`}
-                                          type="text"
+                                          rows={1}
                                           value={item.description}
                                           onChange={(e) => updateItem(item.id, 'description', e.target.value)}
                                           placeholder={col.label}
+                                          style={{
+                                            minHeight: '40px',
+                                            resize: 'vertical',
+                                            lineHeight: 1.35,
+                                            padding: '8px 10px',
+                                            boxSizing: 'border-box',
+                                          }}
                                         />
                                       )
                                     }
@@ -1503,11 +1525,18 @@ export default function InvoiceEditor({
                                       gridTemplateColumns: 'minmax(280px, 3fr) minmax(90px, 1fr) minmax(130px, 1.2fr) minmax(130px, 1.2fr) 44px',
                                     }}
                                   >
-                                    <input
-                                      type="text"
+                                    <textarea
+                                      rows={1}
                                       value={item.description}
                                       onChange={(e) => updateItem(item.id, 'description', e.target.value)}
                                       placeholder="Product or service description"
+                                      style={{
+                                        minHeight: '40px',
+                                        resize: 'vertical',
+                                        lineHeight: 1.35,
+                                        padding: '8px 10px',
+                                        boxSizing: 'border-box',
+                                      }}
                                     />
                                     <input
                                       type="number"

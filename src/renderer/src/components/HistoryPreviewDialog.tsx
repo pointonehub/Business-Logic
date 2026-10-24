@@ -232,27 +232,28 @@ export default function HistoryPreviewDialog({
                       left: `${matchingTemplate.layoutPlan.tableLayout.x ?? 8}%`,
                       top: `${matchingTemplate.layoutPlan.tableLayout.startY}%`,
                       width: `${matchingTemplate.layoutPlan.tableLayout.width ?? 84}%`,
-                      height: `${matchingTemplate.layoutPlan.tableLayout.endY - matchingTemplate.layoutPlan.tableLayout.startY}%`,
+                      maxHeight: `${matchingTemplate.layoutPlan.tableLayout.endY - matchingTemplate.layoutPlan.tableLayout.startY}%`,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      overflow: 'hidden',
                       pointerEvents: 'none',
                       zIndex: 15,
                     }}
                   >
                     {historyPreview.items.map((item, rIdx) => {
                       const table = matchingTemplate.layoutPlan!.tableLayout!
-                      const rowTopPercent = rIdx * table.rowHeight
-                      if (table.startY + rowTopPercent + table.rowHeight > table.endY + 2) return null
+                      const minHeightPx = table.minRowHeightPx ?? 37
                       return (
                         <div
                           key={item.id || rIdx}
                           className="template-live-table-row"
                           style={{
-                            position: 'absolute',
-                            top: `${rowTopPercent}%`,
-                            left: 0,
-                            right: 0,
-                            height: `${table.rowHeight}%`,
+                            width: '100%',
+                            minHeight: `${minHeightPx}px`,
                             display: 'flex',
                             alignItems: 'center',
+                            boxSizing: 'border-box',
+                            padding: '2px 0',
                           }}
                         >
                           {table.columns.map((col) => {
@@ -263,14 +264,15 @@ export default function HistoryPreviewDialog({
                                 className="template-live-table-cell"
                                 style={{
                                   width: `${col.widthPercent}%`,
-                                  overflow: 'hidden',
-                                  textOverflow: 'ellipsis',
-                                  whiteSpace: 'nowrap',
+                                  wordBreak: 'break-word',
+                                  whiteSpace: 'pre-wrap',
+                                  lineHeight: 1.35,
                                   fontSize: 'calc(10.5px * var(--app-font-scale, 1))',
                                   fontWeight: 500,
                                   color: '#0f172a',
-                                  padding: '0 4px',
+                                  padding: '2px 4px',
                                   textAlign: isNumericCol(col) ? 'right' : 'left',
+                                  boxSizing: 'border-box',
                                 }}
                               >
                                 {val}

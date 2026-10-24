@@ -184,6 +184,7 @@ Example:
       startY: Number(startY.toFixed(2)),
       endY: Number(endY.toFixed(2)),
       rowHeight: 3.5,
+      minRowHeightPx: 37,
       columns,
     }
   }

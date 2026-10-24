@@ -166,6 +166,7 @@ export type TemplateTableLayout = {
   startY: number
   endY: number
   rowHeight: number
+  minRowHeightPx?: number
   columns: TableColumnMapping[]
 }
 

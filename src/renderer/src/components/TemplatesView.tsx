@@ -784,7 +784,7 @@ export default function TemplatesView({
     const tableBox = { x: tblX, y: tblHeaderY, width: tblW, height: tblH }
     const detectedColumns = detectColumnsFromHeaderStrip(tableBox, activeOcrData?.blocks, tblHeaderHeight)
 
-    const rowHeight = Math.max(2.2, Math.min(4.5, (tblEndY - tblStartY) / 5))
+    const rowHeight = Math.max(3.3, Math.min(4.5, (tblEndY - tblStartY) / 5))
     const newTableLayout: TemplateTableLayout = {
       x: Number(tblX.toFixed(2)),
       y: Number(tblHeaderY.toFixed(2)),
@@ -795,6 +795,7 @@ export default function TemplatesView({
       startY: Number(tblStartY.toFixed(2)),
       endY: Number(tblEndY.toFixed(2)),
       rowHeight: Number(rowHeight.toFixed(2)),
+      minRowHeightPx: 37,
       columns: detectedColumns,
     }
 
@@ -1003,7 +1004,8 @@ export default function TemplatesView({
           headerHeight: Number(headerHeight.toFixed(2)),
           startY: Number((finalBox.y + headerHeight).toFixed(2)),
           endY: Number((finalBox.y + finalBox.height).toFixed(2)),
-          rowHeight: 2.8,
+          rowHeight: 3.5,
+          minRowHeightPx: 37,
           columns: detectedColumns,
         }
         const updatedPlan: TemplateLayoutPlan = {
@@ -1305,7 +1307,8 @@ export default function TemplatesView({
         headerHeight: Number(tblHeaderHeight.toFixed(2)),
         startY: Number(tblStartY.toFixed(2)),
         endY: Number(tblEndY.toFixed(2)),
-        rowHeight: 2.8,
+        rowHeight: 3.5,
+        minRowHeightPx: 37,
         columns: detectedColumns,
       }
 
@@ -3268,6 +3271,20 @@ export default function TemplatesView({
                       )}{' '}
                       rows preview
                     </strong>
+                    <span
+                      style={{
+                        fontSize: '10px',
+                        color: '#166534',
+                        background: '#dcfce7',
+                        padding: '2px 7px',
+                        borderRadius: '4px',
+                        fontWeight: 600,
+                        marginLeft: '6px',
+                      }}
+                      title="Each line item starts at min 37px and auto-expands in height if text exhausts the line"
+                    >
+                      Min: 37px (Auto-expands)
+                    </span>
                   </div>
 
                   <div className="table-control-btn-group">
