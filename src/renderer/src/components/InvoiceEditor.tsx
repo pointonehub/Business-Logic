@@ -1189,7 +1189,7 @@ export default function InvoiceEditor({
 
               <p className="preview-disclaimer">
                 {previewMode === 'template'
-                  ? 'Template preview mode. Next AI feature will map text directly into this document.'
+                  ? 'Inputs are mapped directly into this document template.'
                   : 'Draft preview. Confirm details and numbering before issuing. Totals are calculated locally.'}
               </p>
             </aside>
