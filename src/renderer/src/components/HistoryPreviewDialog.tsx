@@ -1,4 +1,3 @@
-import logoUrl from '../assets/point-one-logo.png'
 import type { SavedInvoice } from '../../../shared/invoice'
 
 type Props = {
@@ -97,18 +96,7 @@ export default function HistoryPreviewDialog({
                     }}
                   />
                 </div>
-              ) : (
-                <span
-                  className="preview-brand-mark"
-                  style={{
-                    width: `${Math.round(28 * (activeScale / 100))}px`,
-                    height: `${Math.round(28 * (activeScale / 100))}px`,
-                    marginBottom: '9px',
-                  }}
-                >
-                  <img src={logoUrl} alt="Point One" />
-                </span>
-              )}
+              ) : null}
               <h2>{historyPreview.details.companyName}</h2>
               {historyPreview.details.companyAddress && (
                 <p>{historyPreview.details.companyAddress}</p>

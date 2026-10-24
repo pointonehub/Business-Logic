@@ -1,4 +1,3 @@
-import logoUrl from '../assets/point-one-logo.png'
 import type {
   DocumentKind,
   DocumentStatus,
@@ -389,18 +388,7 @@ export default function InvoicePreview({
                 }}
               />
             </div>
-          ) : (
-            <div
-              className="preview-brand-mark"
-              style={{
-                width: `${Math.round(28 * (activeScale / 100))}px`,
-                height: `${Math.round(28 * (activeScale / 100))}px`,
-                marginBottom: '9px',
-              }}
-            >
-              <img src={logoUrl} alt="Point One" />
-            </div>
-          )}
+          ) : null}
           <h2>{details.companyName || 'Your business'}</h2>
           {details.companyAddress && <p>{details.companyAddress}</p>}
           {details.companyEmail && <p>{details.companyEmail}</p>}

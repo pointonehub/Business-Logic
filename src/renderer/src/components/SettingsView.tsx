@@ -1,5 +1,4 @@
 import { useState, useRef, type ChangeEvent, type DragEvent } from 'react'
-import logoUrl from '../assets/point-one-logo.png'
 import type { BusinessSettings, DocumentDefaults } from '../../../shared/invoice'
 
 type Props = {
@@ -171,16 +170,27 @@ export default function SettingsView({
                 </div>
               ) : (
                 <div className="logo-placeholder-stage">
-                  <img
-                    src={logoUrl}
-                    alt="Point One default"
-                    style={{
-                      maxHeight: `${Math.round(40 * ((settingsForm.companyLogoScale ?? 100) / 100))}px`,
-                      maxWidth: '100%',
-                      objectFit: 'contain',
-                    }}
-                  />
-                  <span>Default brand mark</span>
+                  <div className="logo-placeholder-icon-wrap">
+                    <svg
+                      className="logo-placeholder-svg"
+                      width="38"
+                      height="38"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="#94a3b8"
+                      strokeWidth="1.6"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    >
+                      <rect x="2" y="3" width="20" height="15" rx="3" ry="3" strokeDasharray="3 2" />
+                      <circle cx="7.5" cy="8" r="1.5" />
+                      <path d="m21 14-5.2-4.2a1 1 0 0 0-1.3.1L5 18" />
+                      <circle cx="17.5" cy="17.5" r="4.5" fill="#3b82f6" stroke="#ffffff" strokeWidth="1.5" />
+                      <line x1="17.5" y1="15.5" x2="17.5" y2="19.5" stroke="#ffffff" strokeWidth="1.5" />
+                      <line x1="15.5" y1="17.5" x2="19.5" y2="17.5" stroke="#ffffff" strokeWidth="1.5" />
+                    </svg>
+                  </div>
+                  <span className="logo-placeholder-title">Add company logo</span>
                 </div>
               )}
               <span className="logo-box-hover-hint">Click or drop image</span>
@@ -208,7 +218,7 @@ export default function SettingsView({
                     className="text-button danger-text"
                     onClick={handleRemoveLogo}
                   >
-                    Reset to default
+                    Remove logo
                   </button>
                 )}
               </div>
@@ -218,24 +228,26 @@ export default function SettingsView({
 
               {logoError && <p className="storage-error" role="alert">{logoError}</p>}
 
-              <div className="logo-scale-row">
-                <label className="field font-size-field full-field">
-                  Logo scale <strong>{settingsForm.companyLogoScale ?? 100}%</strong>
-                  <input
-                    type="range"
-                    min="40"
-                    max="200"
-                    step="5"
-                    value={settingsForm.companyLogoScale ?? 100}
-                    onChange={(event) =>
-                      onChangeSettingsForm({
-                        ...settingsForm,
-                        companyLogoScale: Number(event.target.value),
-                      })
-                    }
-                  />
-                </label>
-              </div>
+              {settingsForm.companyLogo && (
+                <div className="logo-scale-row">
+                  <label className="field font-size-field full-field">
+                    Logo scale <strong>{settingsForm.companyLogoScale ?? 100}%</strong>
+                    <input
+                      type="range"
+                      min="40"
+                      max="200"
+                      step="5"
+                      value={settingsForm.companyLogoScale ?? 100}
+                      onChange={(event) =>
+                        onChangeSettingsForm({
+                          ...settingsForm,
+                          companyLogoScale: Number(event.target.value),
+                        })
+                      }
+                    />
+                  </label>
+                </div>
+              )}
             </div>
           </div>
         </div>

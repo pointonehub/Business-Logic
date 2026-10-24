@@ -899,12 +899,25 @@ button:disabled { cursor: not-allowed; }
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 6px;
+  justify-content: center;
+  gap: 8px;
+  padding: 6px;
+  text-align: center;
 }
-.logo-placeholder-stage span {
-  font-size: calc(8px * var(--app-font-scale));
-  color: #798391;
+.logo-placeholder-icon-wrap {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.15s ease;
+}
+.company-logo-preview-box:hover .logo-placeholder-icon-wrap {
+  transform: translateY(-2px);
+}
+.logo-placeholder-title {
+  font-size: calc(8.5px * var(--app-font-scale));
+  color: #64748b;
   font-weight: 600;
+  letter-spacing: -0.01em;
 }
 .logo-box-hover-hint {
   position: absolute;
