@@ -472,16 +472,23 @@ export default function TemplatesView({
 
   const filteredTemplates = templates.filter((t) => filterKind === 'all' || t.kind === filterKind)
 
-  // Ensure an active template is selected if available
-  useEffect(() => {
-    if (!selectedTemplateId && templates.length > 0) {
-      setSelectedTemplateId(templates[0].id)
-    } else if (selectedTemplateId && !templates.some((t) => t.id === selectedTemplateId)) {
-      setSelectedTemplateId(templates[0]?.id || null)
-    }
-  }, [templates, selectedTemplateId])
+  // Ensure active template is strictly chosen from the current filtered list
+  const activeTemplate =
+    filteredTemplates.find((t) => t.id === selectedTemplateId) ||
+    filteredTemplates[0] ||
+    null
 
-  const activeTemplate = templates.find((t) => t.id === selectedTemplateId) || null
+  // Keep selectedTemplateId in sync with the active filtered list
+  useEffect(() => {
+    if (activeTemplate) {
+      if (selectedTemplateId !== activeTemplate.id) {
+        setSelectedTemplateId(activeTemplate.id)
+      }
+    } else {
+      setSelectedTemplateId(null)
+      setSelectedContent(null)
+    }
+  }, [filterKind, activeTemplate?.id])
 
   // Load content & trigger OCR when active template changes
   useEffect(() => {
@@ -620,9 +627,11 @@ export default function TemplatesView({
       setIsUploadOpen(false)
       setSelectedFile(null)
       setTemplateName('')
-      setTemplateKind('commercial')
       if (newTemplate?.id) {
         setSelectedTemplateId(newTemplate.id)
+        if (filterKind !== 'all' && filterKind !== newTemplate.kind) {
+          setFilterKind(newTemplate.kind)
+        }
       }
     } catch (err) {
       setUploadError(err instanceof Error ? err.message : 'Could not upload template.')
@@ -2153,7 +2162,7 @@ export default function TemplatesView({
           onClick={() => {
             setSelectedFile(null)
             setTemplateName('')
-            setTemplateKind('commercial')
+            setTemplateKind(filterKind !== 'all' ? filterKind : 'commercial')
             setUploadError('')
             setIsUploadOpen(true)
           }}
@@ -2610,12 +2619,39 @@ export default function TemplatesView({
             </div>
           ) : (
             <div className="ocr-empty-placeholder">
-              <div className="empty-icon">⌑</div>
-              <h3>Template OCR Preview</h3>
+              <div className="empty-icon">📄</div>
+              <h3>
+                {filterKind === 'proforma'
+                  ? 'No Proforma Template Selected'
+                  : filterKind === 'other'
+                    ? 'No Letterhead Template Selected'
+                    : filterKind === 'commercial'
+                      ? 'No Invoice Template Selected'
+                      : 'No Template Selected'}
+              </h3>
               <p>
-                Select a template from the list on the left or upload a new stationery file to view
-                the automatically mapped text areas and value insertion slots.
+                {filterKind === 'proforma'
+                  ? 'Upload your business proforma stationery (PDF, PNG, or JPEG) to start visually mapping input fields and line item tables.'
+                  : filterKind === 'other'
+                    ? 'Upload your company letterhead (PDF, PNG, or JPEG) to configure field slots and layout mappings.'
+                    : filterKind === 'commercial'
+                      ? 'Upload your business invoice stationery to start visually mapping input fields and line item tables.'
+                      : 'Select a template from the list on the left or upload a new stationery file to begin mapping.'}
               </p>
+              <button
+                type="button"
+                className="issue-button"
+                style={{ marginTop: '14px', alignSelf: 'center' }}
+                onClick={() => {
+                  setSelectedFile(null)
+                  setTemplateName('')
+                  setTemplateKind(filterKind !== 'all' ? filterKind : 'commercial')
+                  setUploadError('')
+                  setIsUploadOpen(true)
+                }}
+              >
+                ＋ Upload {filterKind === 'proforma' ? 'Proforma' : filterKind === 'other' ? 'Letterhead' : 'Invoice'} Template
+              </button>
             </div>
           )}
         </div>
