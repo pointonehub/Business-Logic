@@ -396,19 +396,19 @@ export default function InvoiceEditor({
                   <div className="preview-mode-toggle">
                     <button
                       type="button"
-                      className={previewMode === 'template' ? 'active' : ''}
-                      onClick={() => onChangePreviewMode('template')}
-                      title="Switch to custom business template mode"
-                    >
-                      ▧ Templated
-                    </button>
-                    <button
-                      type="button"
                       className={previewMode === 'generated' ? 'active' : ''}
                       onClick={() => onChangePreviewMode('generated')}
                       title="Switch to standard generated mode"
                     >
                       ▦ Standard
+                    </button>
+                    <button
+                      type="button"
+                      className={previewMode === 'template' ? 'active' : ''}
+                      onClick={() => onChangePreviewMode('template')}
+                      title="Switch to custom business template mode"
+                    >
+                      ▧ Templated
                     </button>
                   </div>
                 </div>
