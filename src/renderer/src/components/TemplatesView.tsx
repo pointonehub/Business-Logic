@@ -122,6 +122,35 @@ function slugifyVariableKey(label: string, isCheckbox = false): string {
  * finds all OCR detected words, clusters multi-word titles, sorts left-to-right,
  * and generates matching columns with proportional width percentages.
  */
+function detectHeaderHeight(
+  tableBox: { x: number; y: number; width: number; height: number },
+  blocks: OcrDetectedBlock[] | undefined
+): number {
+  if (!blocks || blocks.length === 0) return 2.3
+
+  const headerTop = tableBox.y - 1.0
+  const headerSearchBottom = tableBox.y + Math.min(6.0, Math.max(3.0, tableBox.height * 0.22))
+  const tableLeft = tableBox.x - 1.5
+  const tableRight = tableBox.x + tableBox.width + 1.5
+
+  const headerBlocks = blocks.filter((b) => {
+    const text = (b.text || '').trim()
+    if (!text || text.length === 0 || /^[|\-=_~.]+$/.test(text)) return false
+    const cy = b.box.y + b.box.height / 2
+    const cx = b.box.x + b.box.width / 2
+    return cy >= headerTop && cy <= headerSearchBottom && cx >= tableLeft && cx <= tableRight
+  })
+
+  if (headerBlocks.length > 0) {
+    const maxBottom = Math.max(...headerBlocks.map((b) => b.box.y + b.box.height))
+    // Add small clearance padding (0.3% - 0.4%) below header text
+    const measuredHeight = maxBottom - tableBox.y + 0.35
+    return Number(Math.max(1.8, Math.min(3.2, measuredHeight)).toFixed(2))
+  }
+
+  return 2.3
+}
+
 function detectColumnsFromHeaderStrip(
   tableBox: { x: number; y: number; width: number; height: number },
   blocks: OcrDetectedBlock[] | undefined,
@@ -134,7 +163,7 @@ function detectColumnsFromHeaderStrip(
   }
 
   const headerY = tableBox.y
-  const actualHeaderH = headerHeightPercent || Math.min(5.0, Math.max(2.4, tableBox.height * 0.16))
+  const actualHeaderH = headerHeightPercent || detectHeaderHeight(tableBox, blocks)
   const headerTop = headerY - 1.2
   const headerBottom = headerY + actualHeaderH + 1.4
   const tableLeft = tableBox.x - 1.5
@@ -778,10 +807,10 @@ export default function TemplatesView({
       }
     }
 
-    const tblHeaderHeight = Math.min(4.5, Math.max(2.2, box.height <= 8 ? box.height : box.height * 0.16))
+    const tableBox = { x: tblX, y: tblHeaderY, width: tblW, height: tblH }
+    const tblHeaderHeight = detectHeaderHeight(tableBox, activeOcrData?.blocks)
     const tblStartY = tblHeaderY + tblHeaderHeight
     const tblEndY = tblHeaderY + tblH
-    const tableBox = { x: tblX, y: tblHeaderY, width: tblW, height: tblH }
     const detectedColumns = detectColumnsFromHeaderStrip(tableBox, activeOcrData?.blocks, tblHeaderHeight)
 
     const rowHeight = Math.max(3.3, Math.min(4.5, (tblEndY - tblStartY) / 5))
@@ -993,7 +1022,7 @@ export default function TemplatesView({
 
       // If active drawing tool is Table, create/position the table layout
       if (activeDrawingTool === 'table') {
-        const headerHeight = Math.min(4.5, Math.max(2.4, finalBox.height * 0.16))
+        const headerHeight = detectHeaderHeight(finalBox, activeOcrData?.blocks)
         const detectedColumns = detectColumnsFromHeaderStrip(finalBox, activeOcrData?.blocks, headerHeight)
         const newTableLayout: TemplateTableLayout = {
           x: Number(finalBox.x.toFixed(2)),
@@ -1293,9 +1322,9 @@ export default function TemplatesView({
       const tblHeaderY = boundary ? boundary.y : Math.max(10, Math.min(65, rawY - 5))
       const tblH = boundary ? boundary.height : 26
       const tblEndY = tblHeaderY + tblH
-      const tblHeaderHeight = Math.min(4.5, Math.max(2.4, tblH * 0.16))
-      const tblStartY = tblHeaderY + tblHeaderHeight
       const tableBox = { x: tblX, y: tblHeaderY, width: tblW, height: tblH }
+      const tblHeaderHeight = detectHeaderHeight(tableBox, activeOcrData?.blocks)
+      const tblStartY = tblHeaderY + tblHeaderHeight
       const detectedColumns = detectColumnsFromHeaderStrip(tableBox, activeOcrData?.blocks, tblHeaderHeight)
 
       const newTableLayout: TemplateTableLayout = {
@@ -1551,6 +1580,62 @@ export default function TemplatesView({
     const updatedTable: TemplateTableLayout = {
       ...currentTable,
       rowHeight: newRowHeight,
+    }
+    const updatedPlan: TemplateLayoutPlan = {
+      ...activeLayoutPlan,
+      tableLayout: updatedTable,
+      isCalibrated: true,
+      updatedAt: new Date().toISOString(),
+    }
+    await onSaveLayout(activeTemplate.id, updatedPlan)
+    if (selectedContent) selectedContent.layoutPlan = updatedPlan
+  }
+
+  const handleSetStartY = async (newStartY: number) => {
+    if (!activeTemplate || !activeLayoutPlan?.tableLayout || !onSaveLayout) return
+    const currentTable = activeLayoutPlan.tableLayout
+    const headerTop = currentTable.headerY ?? currentTable.y ?? 0
+    const safeStartY = Number(Math.max(headerTop + 0.5, Math.min(currentTable.endY - 2, newStartY)).toFixed(2))
+    const updatedTable: TemplateTableLayout = {
+      ...currentTable,
+      startY: safeStartY,
+      headerHeight: Number(Math.max(1.0, safeStartY - headerTop).toFixed(2)),
+    }
+    const updatedPlan: TemplateLayoutPlan = {
+      ...activeLayoutPlan,
+      tableLayout: updatedTable,
+      isCalibrated: true,
+      updatedAt: new Date().toISOString(),
+    }
+    await onSaveLayout(activeTemplate.id, updatedPlan)
+    if (selectedContent) selectedContent.layoutPlan = updatedPlan
+  }
+
+  const handleAdjustStartY = async (delta: number) => {
+    if (!activeTemplate || !activeLayoutPlan?.tableLayout || !onSaveLayout) return
+    const currentTable = activeLayoutPlan.tableLayout
+    const newStartY = Number((currentTable.startY + delta).toFixed(2))
+    await handleSetStartY(newStartY)
+  }
+
+  const handleSnapToFirstRow = async () => {
+    if (!activeTemplate || !activeLayoutPlan?.tableLayout || !onSaveLayout) return
+    const currentTable = activeLayoutPlan.tableLayout
+    const headerTop = currentTable.headerY ?? currentTable.y ?? 0
+    const calibratedH = detectHeaderHeight(
+      {
+        x: currentTable.x || 8,
+        y: headerTop,
+        width: currentTable.width || 84,
+        height: (currentTable.endY || 70) - headerTop,
+      },
+      activeOcrData?.blocks
+    )
+    const newStartY = Number((headerTop + calibratedH).toFixed(2))
+    const updatedTable: TemplateTableLayout = {
+      ...currentTable,
+      startY: newStartY,
+      headerHeight: calibratedH,
     }
     const updatedPlan: TemplateLayoutPlan = {
       ...activeLayoutPlan,
@@ -3215,6 +3300,55 @@ export default function TemplatesView({
               <div className="table-config-section">
                 <span className="table-config-section-title">Row Height &amp; Table Expansion</span>
                 <div className="table-expand-controls">
+                  <div className="table-control-btn-group">
+                    <span>First Row Start (Y):</span>
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      style={{ padding: '2px 8px', fontSize: '11px' }}
+                      onClick={() => handleAdjustStartY(-0.2)}
+                      title="Nudge first row higher (-0.2%) to fill first line"
+                    >
+                      ▲ Up
+                    </button>
+                    <input
+                      type="number"
+                      step="0.1"
+                      value={Number(activeLayoutPlan.tableLayout.startY.toFixed(1))}
+                      onChange={(e) => {
+                        const val = parseFloat(e.target.value)
+                        if (!isNaN(val)) handleSetStartY(val)
+                      }}
+                      style={{
+                        width: '56px',
+                        padding: '3px 4px',
+                        fontSize: '11px',
+                        fontWeight: 700,
+                        textAlign: 'center',
+                        borderRadius: '4px',
+                        border: '1px solid #cbd5e1',
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      style={{ padding: '2px 8px', fontSize: '11px' }}
+                      onClick={() => handleAdjustStartY(0.2)}
+                      title="Nudge first row lower (+0.2%)"
+                    >
+                      ▼ Down
+                    </button>
+                    <button
+                      type="button"
+                      className="text-button"
+                      style={{ fontSize: '11px', color: '#2563eb', fontWeight: 600, marginLeft: '6px' }}
+                      onClick={handleSnapToFirstRow}
+                      title="Auto-calibrate start position directly below header bar"
+                    >
+                      ⟲ Auto-Snap to Row 1
+                    </button>
+                  </div>
+
                   <div className="table-control-btn-group">
                     <span>Row Height:</span>
                     <button
