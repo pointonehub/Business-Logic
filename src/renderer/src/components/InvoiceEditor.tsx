@@ -1314,15 +1314,6 @@ export default function InvoiceEditor({
                         <h2 id="enlarged-table-title">Line Items Table</h2>
                         <p>Spacious editor with full visibility over all columns, quantities, and totals.</p>
                       </div>
-                      <button
-                        type="button"
-                        className="enlarged-table-close-btn"
-                        onClick={() => setIsTableEnlarged(false)}
-                        title="Done editing (Esc)"
-                      >
-                        <span>Done Editing</span>
-                        <span className="close-x">✕</span>
-                      </button>
                     </div>
 
                     <div className="enlarged-table-body">
