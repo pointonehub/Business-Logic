@@ -142,10 +142,10 @@ export default function InvoiceEditor({
       cols
         .map((c) => {
           const role = c.role || inferTableColumnRole(c.label, c.key)
-          const minW = role === 'quantity' ? '65px' : role === 'description' ? '180px' : '95px'
+          const minW = role === 'quantity' ? '46px' : role === 'description' ? '120px' : '65px'
           return `minmax(${minW}, ${Math.max(1, Math.round(c.widthPercent))}fr)`
         })
-        .join(' ') + ' 32px'
+        .join(' ') + ' 28px'
     )
   }
 
@@ -541,31 +541,53 @@ export default function InvoiceEditor({
                       <div
                         className="templated-table-scroll-container"
                         style={{
-                          overflowX: 'auto',
+                          gridColumn: '1 / -1',
                           width: '100%',
+                          overflowX: 'auto',
                           paddingBottom: '8px',
                         }}
                       >
-                        <div style={{ minWidth: `${Math.max(560, templateColumns.length * 115)}px` }}>
-                          <div
-                            className="templated-items-header"
+                        <div
+                          className="templated-table-inner"
                           style={{
-                            display: 'grid',
-                            gridTemplateColumns: getColsGridTemplate(templateColumns),
-                            gap: '8px',
-                            padding: '6px 0',
-                            borderBottom: '1.5px solid #e2e8f0',
-                            fontWeight: 700,
-                            fontSize: '11px',
-                            color: '#475569',
-                            textTransform: 'uppercase',
+                            width: '100%',
+                            minWidth: '100%',
                           }}
                         >
-                          {templateColumns.map((col) => (
-                            <span key={col.id}>{col.label}</span>
-                          ))}
-                          <span style={{ width: '28px' }} />
-                        </div>
+                          <div
+                            className="templated-items-header"
+                            style={{
+                              display: 'grid',
+                              gridTemplateColumns: getColsGridTemplate(templateColumns),
+                              gap: '8px',
+                              padding: '6px 0',
+                              borderBottom: '1.5px solid #e2e8f0',
+                              fontWeight: 700,
+                              fontSize: '11px',
+                              color: '#475569',
+                              textTransform: 'uppercase',
+                            }}
+                          >
+                            {templateColumns.map((col) => {
+                              const role = col.role || inferTableColumnRole(col.label, col.key)
+                              const isNumeric = role === 'quantity' || role === 'unit_price' || role === 'total'
+                              return (
+                                <span
+                                  key={col.id}
+                                  style={{
+                                    textAlign: isNumeric ? 'right' : 'left',
+                                    overflow: 'hidden',
+                                    textOverflow: 'ellipsis',
+                                    whiteSpace: 'nowrap',
+                                  }}
+                                  title={col.label}
+                                >
+                                  {col.label}
+                                </span>
+                              )
+                            })}
+                            <span style={{ width: '28px' }} />
+                          </div>
 
                         <div className="line-item-list" style={{ marginTop: '8px' }}>
                           {items.map((item) => (
@@ -676,7 +698,8 @@ export default function InvoiceEditor({
                                   setItems((curr) => curr.filter((it) => it.id !== item.id))
                                   setIsDirty(true)
                                 }}
-                                style={{ width: '28px', height: '28px' }}
+                                style={{ width: '28px', height: '28px', justifySelf: 'center' }}
+                                title="Remove row"
                               >
                                 ×
                               </button>
