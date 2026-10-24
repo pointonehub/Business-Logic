@@ -79,41 +79,93 @@ export default function InvoicesView({
       </div>
 
       <div className="document-grid">
-        {documentTypes.map((doc, index) => (
-          <button
-            className="document-card"
-            key={doc.label}
-            onClick={() => setCreationModalKind(doc.kind)}
-          >
-            <div className={`card-art art-${index + 1}`}>
-              <div className="paper">
-                <div className="paper-top">
-                  <b>P1</b>
-                  <i />
+        {documentTypes.map((doc, index) => {
+          const hasActiveTemplate = templates.some(
+            (t) =>
+              t.kind === doc.kind &&
+              (t.isPreset ||
+                (t.layoutPlan?.slots && t.layoutPlan.slots.length > 0) ||
+                Boolean(t.layoutPlan?.tableLayout) ||
+                Boolean(t.layoutPlan?.isCalibrated) ||
+                Boolean(t.ocrData?.blocks && t.ocrData.blocks.length > 0)),
+          )
+
+          return (
+            <button
+              className={`document-card${hasActiveTemplate ? ' has-template' : ''}`}
+              key={doc.label}
+              onClick={() => setCreationModalKind(doc.kind)}
+            >
+              {hasActiveTemplate ? (
+                <div
+                  className={`card-art art-${index + 1}`}
+                  style={{
+                    background: 'linear-gradient(180deg, #f5f3ff 0%, #eef2ff 100%)',
+                  }}
+                >
+                  <div
+                    className="paper"
+                    style={{
+                      border: '1.5px solid #6366f1',
+                      boxShadow: '0 4px 14px rgba(99, 102, 241, 0.15)',
+                    }}
+                  >
+                    <div className="paper-top">
+                      <b style={{ color: '#ffffff', background: '#4f46e5' }}>▧</b>
+                      <i />
+                    </div>
+                    <div className="paper-title" style={{ background: '#818cf8' }} />
+                    <div className="paper-lines">
+                      <i />
+                      <i />
+                    </div>
+                    <div className="paper-total">
+                      <i />
+                      <b style={{ background: '#6366f1' }} />
+                    </div>
+                  </div>
+                  <span
+                    className="art-plus"
+                    style={{
+                      color: '#4f46e5',
+                      boxShadow: '0 2px 8px rgba(79, 70, 229, 0.25)',
+                    }}
+                  >
+                    ▧
+                  </span>
                 </div>
-                <div className="paper-title" />
-                <div className="paper-lines">
-                  <i />
-                  <i />
-                  <i />
+              ) : (
+                <div className={`card-art art-${index + 1}`}>
+                  <div className="paper">
+                    <div className="paper-top">
+                      <b>P1</b>
+                      <i />
+                    </div>
+                    <div className="paper-title" />
+                    <div className="paper-lines">
+                      <i />
+                      <i />
+                      <i />
+                    </div>
+                    <div className="paper-total">
+                      <i />
+                      <b />
+                    </div>
+                  </div>
+                  <span className="art-plus">+</span>
                 </div>
-                <div className="paper-total">
-                  <i />
-                  <b />
+              )}
+              <div className="card-copy">
+                <div className="card-meta">
+                  <span className="card-tag">{doc.tag}</span>
+                  <span className="card-arrow">↗</span>
                 </div>
+                <h3>{doc.label}</h3>
+                <p>{doc.description}</p>
               </div>
-              <span className="art-plus">+</span>
-            </div>
-            <div className="card-copy">
-              <div className="card-meta">
-                <span className="card-tag">{doc.tag}</span>
-                <span className="card-arrow">↗</span>
-              </div>
-              <h3>{doc.label}</h3>
-              <p>{doc.description}</p>
-            </div>
-          </button>
-        ))}
+            </button>
+          )
+        })}
       </div>
 
       {/* Creation Method Selection Modal: Generate vs Template */}
