@@ -389,6 +389,7 @@ export default function TemplatesView({
   const [drawStart, setDrawStart] = useState<{ x: number; y: number } | null>(null)
   const [drawCurrent, setDrawCurrent] = useState<{ x: number; y: number } | null>(null)
   const [snappedBox, setSnappedBox] = useState<OcrBoundingBox | null>(null)
+  const [enableSnapping, setEnableSnapping] = useState(true)
   const activeContainerRef = useRef<HTMLDivElement | null>(null)
 
   // Active Drawing Tool / Mode: 'auto' | 'text' | 'checkbox' | 'table' | 'notes'
@@ -875,7 +876,7 @@ export default function TemplatesView({
         height: Math.abs(rawY - drawStart.y),
       }
 
-      if (activeOcrData?.openCvBoxes && activeOcrData.openCvBoxes.length > 0) {
+      if (enableSnapping && activeOcrData?.openCvBoxes && activeOcrData.openCvBoxes.length > 0) {
         const snap = findSnapBox(currentBox, activeOcrData.openCvBoxes)
         latestSnapRef.current = snap
         setSnappedBox(snap)
@@ -1215,7 +1216,7 @@ export default function TemplatesView({
       height,
     }
 
-    const snapped = activeOcrData?.openCvBoxes ? findSnapBox(ghostBox, activeOcrData.openCvBoxes) : null
+    const snapped = enableSnapping && activeOcrData?.openCvBoxes ? findSnapBox(ghostBox, activeOcrData.openCvBoxes) : null
     const finalBox = snapped || ghostBox
 
     setDropGhost({
@@ -1305,7 +1306,7 @@ export default function TemplatesView({
       height,
     }
 
-    const snapped = activeOcrData?.openCvBoxes ? findSnapBox(rawBox, activeOcrData.openCvBoxes) : null
+    const snapped = enableSnapping && activeOcrData?.openCvBoxes ? findSnapBox(rawBox, activeOcrData.openCvBoxes) : null
     const targetBox = snapped || rawBox
 
     let inferredRole: SemanticSlotRole = 'custom'
@@ -2795,10 +2796,28 @@ export default function TemplatesView({
                       Scanning document…
                     </span>
                   ) : activeOcrData ? (
-                    <span className="ocr-detected-pill">
-                      <span className="pulse-green-dot" />
-                      Ready · Auto-snap &amp; Suggest active
-                    </span>
+                    <button
+                      type="button"
+                      className="ocr-detected-pill"
+                      onClick={() => setEnableSnapping((v) => !v)}
+                      title="Click to toggle auto-snapping on or off"
+                      style={{
+                        cursor: 'pointer',
+                        background: enableSnapping ? '#eaf6ee' : '#f8fafc',
+                        color: enableSnapping ? '#1e7e34' : '#64748b',
+                        borderColor: enableSnapping ? '#b7dfc3' : '#cbd5e1',
+                        transition: 'all 0.15s ease',
+                      }}
+                    >
+                      <span
+                        className="pulse-green-dot"
+                        style={{
+                          background: enableSnapping ? '#2f7d4a' : '#94a3b8',
+                          animation: enableSnapping ? 'pulseDot 1.8s infinite' : 'none',
+                        }}
+                      />
+                      {enableSnapping ? 'Ready · Auto-snap active' : 'Ready · Freeform (Snap off)'}
+                    </button>
                   ) : null}
                 </div>
 
@@ -2807,6 +2826,28 @@ export default function TemplatesView({
                   <span className="ocr-toggle-pill" style={{ background: '#eff6ff', borderColor: '#bfdbfe', color: '#1d4ed8', fontWeight: 700 }}>
                     Mapped: {activeLayoutPlan?.slots?.length || 0} fields
                   </span>
+
+                  <button
+                    className="ocr-toolbar-btn btn-secondary"
+                    type="button"
+                    onClick={() => setEnableSnapping((v) => !v)}
+                    title={
+                      enableSnapping
+                        ? 'Auto-snap is ON: Cursor snaps magnetically to detected boxes. Click to turn off for freeform drawing.'
+                        : 'Auto-snap is OFF (Freeform): Boxes draw exactly at your cursor. Click to enable magnetic auto-snap.'
+                    }
+                    style={{
+                      background: enableSnapping ? '#ecfdf5' : '#ffffff',
+                      color: enableSnapping ? '#047857' : '#64748b',
+                      borderColor: enableSnapping ? '#a7f3d0' : '#d1d5db',
+                      fontWeight: 650,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '5px',
+                    }}
+                  >
+                    {enableSnapping ? '🧲 Snap: ON' : '⊘ Snap: OFF'}
+                  </button>
 
                   <button
                     className="ocr-toolbar-btn btn-secondary"
@@ -2854,7 +2895,11 @@ export default function TemplatesView({
 
               <div className="ocr-drawing-instruction-bar">
                 <span>
-                  ✏️ <strong>Click &amp; Drag</strong> to draw an input box or checkbox. Detected contours snap automatically 🧲.
+                  {enableSnapping ? (
+                    <>✏️ <strong>Click &amp; Drag</strong> to draw an input box or checkbox. Detected contours snap automatically 🧲.</>
+                  ) : (
+                    <>✏️ <strong>Freeform Mode (Snap OFF):</strong> Click &amp; Drag to draw boxes freely with exact dimensions.</>
+                  )}
                 </span>
                 {activeLayoutPlan?.slots && activeLayoutPlan.slots.length > 0 && (
                   <button
@@ -2953,6 +2998,29 @@ export default function TemplatesView({
               <span className="ocr-toggle-pill" style={{ background: '#eff6ff', borderColor: '#bfdbfe', color: '#1d4ed8', fontWeight: 700 }}>
                 Mapped: {activeLayoutPlan?.slots?.length || 0} fields
               </span>
+
+              <button
+                className="ocr-toolbar-btn btn-secondary"
+                type="button"
+                onClick={() => setEnableSnapping((v) => !v)}
+                title={
+                  enableSnapping
+                    ? 'Auto-snap is ON: Cursor snaps magnetically to detected boxes. Click to turn off.'
+                    : 'Auto-snap is OFF (Freeform): Boxes draw exactly at your cursor. Click to enable auto-snap.'
+                }
+                style={{
+                  background: enableSnapping ? '#ecfdf5' : '#ffffff',
+                  color: enableSnapping ? '#047857' : '#64748b',
+                  borderColor: enableSnapping ? '#a7f3d0' : '#d1d5db',
+                  fontWeight: 650,
+                  height: '32px',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '5px',
+                }}
+              >
+                {enableSnapping ? '🧲 Snap: ON' : '⊘ Snap: OFF'}
+              </button>
             </div>
 
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
