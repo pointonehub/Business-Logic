@@ -141,112 +141,42 @@ export default function InvoiceEditor({
   }
 
   const getSlotValue = (slot: TemplateSlotMapping): string => {
+    // 1. Direct 1:1 individual slot value stored strictly by unique slot.id
+    if (details.customFields?.[slot.id] !== undefined) {
+      return details.customFields[slot.id]
+    }
+
     const role = slot.role?.toLowerCase() || ''
     const label = slot.label?.toLowerCase() || ''
 
-    if (
-      role === 'customer_name' ||
-      label.includes('customer name') ||
-      label.includes('client name') ||
-      label.includes('bill to')
-    ) {
-      return (
-        details.customerName ||
-        details.customFields?.customer_name ||
-        details.customFields?.[slot.id] ||
-        ''
-      )
-    }
-    if (role === 'customer_email' || label.includes('customer email') || label.includes('client email')) {
-      return (
-        details.customerEmail ||
-        details.customFields?.customer_email ||
-        details.customFields?.[slot.id] ||
-        ''
-      )
-    }
-    if (
-      role === 'customer_address' ||
-      label.includes('customer address') ||
-      label.includes('client address') ||
-      label.includes('address')
-    ) {
-      return (
-        details.customerAddress ||
-        details.customFields?.customer_address ||
-        details.customFields?.[slot.id] ||
-        ''
-      )
-    }
-    if (
-      role === 'company_name' ||
-      label.includes('company name') ||
-      label.includes('business name')
-    ) {
-      return (
-        details.companyName ||
-        details.customFields?.company_name ||
-        details.customFields?.[slot.id] ||
-        ''
-      )
-    }
-    if (role === 'company_email' || label.includes('company email')) {
-      return (
-        details.companyEmail ||
-        details.customFields?.company_email ||
-        details.customFields?.[slot.id] ||
-        ''
-      )
-    }
-    if (role === 'company_address' || label.includes('company address')) {
-      return (
-        details.companyAddress ||
-        details.customFields?.company_address ||
-        details.customFields?.[slot.id] ||
-        ''
-      )
-    }
+    // 2. System auto-calculated fields
     if (role === 'invoice_number' || label.includes('invoice #') || label.includes('invoice no')) {
-      return details.invoiceNumber || ''
+      return details.invoiceNumber || 'Assigned when issued'
     }
-    if (role === 'issue_date' || label.includes('issue date') || label.includes('date')) {
-      return (
-        details.issueDate ||
-        details.customFields?.issue_date ||
-        details.customFields?.[slot.id] ||
-        ''
-      )
+    if (role === 'subtotal') {
+      return currencyFormat.format(totals.subtotal)
     }
-    if (role === 'due_date' || label.includes('due date')) {
-      return (
-        details.dueDate ||
-        details.customFields?.due_date ||
-        details.customFields?.[slot.id] ||
-        ''
-      )
+    if (role === 'tax') {
+      return currencyFormat.format(totals.tax)
     }
-    if (role === 'valid_until_date' || label.includes('valid until')) {
-      return (
-        details.validUntilDate ||
-        details.customFields?.valid_until_date ||
-        details.customFields?.[slot.id] ||
-        ''
-      )
+    if (role === 'total') {
+      return currencyFormat.format(totals.total)
     }
-    if (role === 'notes' || label.includes('notes') || label.includes('terms')) {
-      return (
-        details.notes ||
-        details.customFields?.notes ||
-        details.customFields?.[slot.id] ||
-        ''
-      )
+
+    // 3. Sensible defaults on first open if not explicitly modified
+    const isShipTo = label.includes('ship') || role.includes('ship')
+    if (
+      !isShipTo &&
+      (role === 'issue_date' || (label.includes('date') && !label.includes('due') && !label.includes('valid')))
+    ) {
+      return details.issueDate || ''
     }
-    return (
-      details.customFields?.[slot.role] ??
-      details.customFields?.[slot.id] ??
-      details.customFields?.[slot.label] ??
-      ''
-    )
+    if (!isShipTo && (role === 'due_date' || label.includes('due date'))) {
+      return details.dueDate || ''
+    }
+
+    // 4. Fallback for legacy documents
+    return details.customFields?.[slot.label] ?? ''
   }
 
   const updateSlotValue = (slot: TemplateSlotMapping, value: string) => {
@@ -256,51 +186,37 @@ export default function InvoiceEditor({
     setDetails((curr) => {
       if (!curr) return curr
       const next = { ...curr }
+
+      // Store exclusively under this slot's unique ID
       next.customFields = {
         ...(curr.customFields || {}),
         [slot.id]: value,
-        [slot.role]: value,
       }
 
+      // Sync primary customer / bill-to name to details.customerName for DB listing / history
+      const isShipTo = label.includes('ship') || role.includes('ship')
       if (
-        role === 'customer_name' ||
-        label.includes('customer name') ||
-        label.includes('client name') ||
-        label.includes('bill to')
+        !isShipTo &&
+        (role === 'customer_name' ||
+          label.includes('customer name') ||
+          label.includes('client name') ||
+          label.includes('bill to'))
       ) {
         next.customerName = value
-      } else if (
-        role === 'customer_email' ||
-        label.includes('customer email') ||
-        label.includes('client email')
-      ) {
+      } else if (!isShipTo && (role === 'customer_email' || label.includes('customer email'))) {
         next.customerEmail = value
-      } else if (
-        role === 'customer_address' ||
-        label.includes('customer address') ||
-        label.includes('client address') ||
-        label.includes('address')
-      ) {
+      } else if (!isShipTo && (role === 'customer_address' || label.includes('customer address'))) {
         next.customerAddress = value
-      } else if (
-        role === 'company_name' ||
-        label.includes('company name') ||
-        label.includes('business name')
-      ) {
+      } else if (role === 'company_name' || label.includes('company name')) {
         next.companyName = value
-      } else if (role === 'company_email' || label.includes('company email')) {
-        next.companyEmail = value
-      } else if (role === 'company_address' || label.includes('company address')) {
-        next.companyAddress = value
-      } else if (role === 'issue_date' || label.includes('issue date') || label.includes('date')) {
+      } else if (role === 'issue_date' || (label.includes('date') && !label.includes('due'))) {
         next.issueDate = value
       } else if (role === 'due_date' || label.includes('due date')) {
         next.dueDate = value
-      } else if (role === 'valid_until_date' || label.includes('valid until')) {
-        next.validUntilDate = value
       } else if (role === 'notes' || label.includes('notes') || label.includes('terms')) {
         next.notes = value
       }
+
       return next
     })
     setIsDirty(true)
@@ -447,10 +363,7 @@ export default function InvoiceEditor({
                             >
                               <input
                                 type="checkbox"
-                                checked={
-                                  details.customFields?.[slot.id] === 'true' ||
-                                  details.customFields?.[slot.role] === 'true'
-                                }
+                                checked={details.customFields?.[slot.id] === 'true'}
                                 onChange={(e) => {
                                   const checked = e.target.checked
                                   setDetails((curr) =>
@@ -460,7 +373,6 @@ export default function InvoiceEditor({
                                           customFields: {
                                             ...(curr.customFields || {}),
                                             [slot.id]: checked ? 'true' : 'false',
-                                            [slot.role]: checked ? 'true' : 'false',
                                           },
                                         }
                                       : curr,

@@ -18,38 +18,26 @@ function getSlotPreviewValue(
   totals: Totals,
   currencyFormat: Intl.NumberFormat,
 ): string {
+  // 1. Direct 1:1 individual slot value stored strictly by unique slot.id
+  if (details.customFields?.[slot.id] !== undefined) {
+    const val = details.customFields[slot.id]
+    if (slot.role === 'checkbox') {
+      return val === 'true' ? '✓' : ''
+    }
+    return val
+  }
+
   const role = slot.role?.toLowerCase() || ''
   const label = slot.label?.toLowerCase() || ''
 
-  if (role === 'invoice_number' || label.includes('invoice #') || label.includes('invoice no') || label.includes('doc #')) {
+  // 2. System auto-calculated slots
+  if (
+    role === 'invoice_number' ||
+    label.includes('invoice #') ||
+    label.includes('invoice no') ||
+    label.includes('doc #')
+  ) {
     return details.invoiceNumber || 'INV-DRAFT'
-  }
-  if (role === 'customer_name' || label.includes('customer name') || label.includes('client name') || label.includes('bill to')) {
-    return details.customerName || details.customFields?.customer_name || details.customFields?.[slot.id] || ''
-  }
-  if (role === 'customer_email' || label.includes('customer email') || label.includes('client email')) {
-    return details.customerEmail || details.customFields?.customer_email || details.customFields?.[slot.id] || ''
-  }
-  if (role === 'customer_address' || label.includes('customer address') || label.includes('client address') || label.includes('address')) {
-    return details.customerAddress || details.customFields?.customer_address || details.customFields?.[slot.id] || ''
-  }
-  if (role === 'company_name' || label.includes('company name') || label.includes('business name')) {
-    return details.companyName || details.customFields?.company_name || details.customFields?.[slot.id] || ''
-  }
-  if (role === 'company_email' || label.includes('company email')) {
-    return details.companyEmail || details.customFields?.company_email || details.customFields?.[slot.id] || ''
-  }
-  if (role === 'company_address' || label.includes('company address')) {
-    return details.companyAddress || details.customFields?.company_address || details.customFields?.[slot.id] || ''
-  }
-  if (role === 'issue_date' || label.includes('issue date') || label.includes('date')) {
-    return details.issueDate || details.customFields?.issue_date || details.customFields?.[slot.id] || ''
-  }
-  if (role === 'due_date' || label.includes('due date')) {
-    return details.dueDate || details.customFields?.due_date || details.customFields?.[slot.id] || ''
-  }
-  if (role === 'valid_until_date' || label.includes('valid until')) {
-    return details.validUntilDate || details.customFields?.valid_until_date || details.customFields?.[slot.id] || ''
   }
   if (role === 'subtotal' || label.includes('subtotal') || label.includes('sub total')) {
     return currencyFormat.format(totals.subtotal)
@@ -57,22 +45,32 @@ function getSlotPreviewValue(
   if (role === 'tax' || label.includes('tax') || label.includes('vat')) {
     return currencyFormat.format(totals.tax)
   }
-  if (role === 'total' || label.includes('total') || label.includes('amount due') || label.includes('grand total')) {
+  if (
+    role === 'total' ||
+    label.includes('total') ||
+    label.includes('amount due') ||
+    label.includes('grand total')
+  ) {
     return currencyFormat.format(totals.total)
   }
-  if (role === 'notes' || label.includes('notes') || label.includes('terms') || label.includes('payment instructions')) {
-    return details.notes || details.customFields?.notes || details.customFields?.[slot.id] || ''
-  }
   if (role === 'checkbox') {
-    return details.customFields?.[slot.id] === 'true' || details.customFields?.[slot.role] === 'true' ? '✓' : ''
+    return details.customFields?.[slot.id] === 'true' ? '✓' : ''
   }
 
-  return (
-    details.customFields?.[slot.role] ??
-    details.customFields?.[slot.id] ??
-    details.customFields?.[slot.label] ??
-    ''
-  )
+  // 3. Fallbacks for default values on first open
+  const isShipTo = label.includes('ship') || role.includes('ship')
+  if (
+    !isShipTo &&
+    (role === 'issue_date' || (label.includes('date') && !label.includes('due') && !label.includes('valid')))
+  ) {
+    return details.issueDate || ''
+  }
+  if (!isShipTo && (role === 'due_date' || label.includes('due date'))) {
+    return details.dueDate || ''
+  }
+
+  // 4. Fallback for legacy documents
+  return details.customFields?.[slot.label] ?? ''
 }
 
 function getColumnPreviewValue(
