@@ -342,14 +342,7 @@ export default function InvoiceEditor({
                       </div>
                     </div>
 
-                    <div
-                      className="templated-slots-grid"
-                      style={{
-                        display: 'grid',
-                        gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
-                        gap: '12px',
-                      }}
-                    >
+                    <div className="templated-slots-grid">
                       {matchingTemplate!.layoutPlan!.slots.map((slot) => {
                         const role = slot.role?.toLowerCase() || ''
                         const label = slot.label?.toLowerCase() || ''
