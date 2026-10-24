@@ -343,66 +343,144 @@ export default function InvoicePreview({
                     const dynamicFontScale = Math.max(0.78, Number(scaleFactor.toFixed(2)))
                     const dynamicPaddingY = Math.max(2, Math.round(8 * scaleFactor))
 
+                    const fullTableEndY =
+                      table.endY ??
+                      (table.y !== undefined && table.height !== undefined ? table.y + table.height : 70)
+                    const fullTableHeightPct = Math.max(10, fullTableEndY - headerTop)
+
                     return (
-                      <div
-                        className="template-live-table-overlay"
-                        style={{
-                          position: 'absolute',
-                          left: `${table.x ?? 8}%`,
-                          top: `${effectiveStartY}%`,
-                          width: `${table.width ?? 84}%`,
-                          maxHeight: `${maxAvailableHeightPct}%`,
-                          display: 'flex',
-                          flexDirection: 'column',
-                          overflow: 'hidden',
-                          pointerEvents: 'none',
-                          zIndex: 15,
-                        }}
-                      >
-                        {items.map((item, rIdx) => {
-                          const lines = getRowUnits(item)
-                          const rowHeightPx = Math.max(20, Math.round(lines * 37 * scaleFactor))
-                          return (
-                            <div
-                              key={item.id || rIdx}
-                              className="template-live-table-row"
+                      <>
+                        {/* Overall Drawn Table Boundary Outline (Blue) */}
+                        <div
+                          className="template-drawn-table-outline"
+                          style={{
+                            position: 'absolute',
+                            left: `${table.x ?? 8}%`,
+                            top: `${headerTop}%`,
+                            width: `${table.width ?? 84}%`,
+                            height: `${fullTableHeightPct}%`,
+                            border: '2px solid #2563eb',
+                            boxSizing: 'border-box',
+                            pointerEvents: 'none',
+                            zIndex: 14,
+                          }}
+                        >
+                          {/* Header region outline (top 37px / 3.3%) */}
+                          <div
+                            style={{
+                              position: 'absolute',
+                              left: 0,
+                              top: 0,
+                              width: '100%',
+                              height: `${Math.min(100, (fixedHeaderPct / fullTableHeightPct) * 100)}%`,
+                              borderBottom: '2px dashed #2563eb',
+                              backgroundColor: 'rgba(37, 99, 235, 0.08)',
+                              boxSizing: 'border-box',
+                            }}
+                          >
+                            <span
                               style={{
-                                width: '100%',
-                                minHeight: `${rowHeightPx}px`,
-                                display: 'flex',
-                                alignItems: 'flex-start',
-                                boxSizing: 'border-box',
-                                padding: '0',
-                                margin: '0',
+                                position: 'absolute',
+                                top: '2px',
+                                right: '4px',
+                                fontSize: '9px',
+                                fontWeight: 700,
+                                color: '#2563eb',
+                                textTransform: 'uppercase',
+                                letterSpacing: '0.5px',
                               }}
                             >
-                              {table.columns.map((col) => {
-                                const val = getColumnPreviewValue(col, item, rIdx, details.currency)
-                                return (
-                                  <div
-                                    key={col.id}
-                                    className="template-live-table-cell"
-                                    style={{
-                                      width: `${col.widthPercent}%`,
-                                      wordBreak: 'break-word',
-                                      whiteSpace: 'pre-wrap',
-                                      lineHeight: 1.3,
-                                      fontSize: `calc(10.5px * ${dynamicFontScale} * var(--app-font-scale, 1))`,
-                                      fontWeight: 500,
-                                      color: '#0f172a',
-                                      padding: `${dynamicPaddingY}px 4px`,
-                                      textAlign: isNumericCol(col) ? 'right' : 'left',
-                                      boxSizing: 'border-box',
-                                    }}
-                                  >
-                                    {val}
-                                  </div>
-                                )
-                              })}
-                            </div>
-                          )
-                        })}
-                      </div>
+                              Header (37px)
+                            </span>
+                          </div>
+                          <span
+                            style={{
+                              position: 'absolute',
+                              bottom: '2px',
+                              right: '4px',
+                              fontSize: '9px',
+                              fontWeight: 700,
+                              color: '#2563eb',
+                              textTransform: 'uppercase',
+                              letterSpacing: '0.5px',
+                            }}
+                          >
+                            Table Boundary Limit
+                          </span>
+                        </div>
+
+                        {/* Live Overlaid Line Items Table with Blue Outlines */}
+                        <div
+                          className="template-live-table-overlay"
+                          style={{
+                            position: 'absolute',
+                            left: `${table.x ?? 8}%`,
+                            top: `${effectiveStartY}%`,
+                            width: `${table.width ?? 84}%`,
+                            maxHeight: `${maxAvailableHeightPct}%`,
+                            display: 'flex',
+                            flexDirection: 'column',
+                            overflow: 'hidden',
+                            pointerEvents: 'none',
+                            zIndex: 15,
+                            border: '2px solid #2563eb',
+                            boxSizing: 'border-box',
+                          }}
+                        >
+                          {items.map((item, rIdx) => {
+                            const lines = getRowUnits(item)
+                            const rowHeightPx = Math.max(20, Math.round(lines * 37 * scaleFactor))
+                            return (
+                              <div
+                                key={item.id || rIdx}
+                                className="template-live-table-row"
+                                style={{
+                                  width: '100%',
+                                  minHeight: `${rowHeightPx}px`,
+                                  display: 'flex',
+                                  alignItems: 'flex-start',
+                                  boxSizing: 'border-box',
+                                  padding: '0',
+                                  margin: '0',
+                                  borderBottom: '1.5px solid #2563eb',
+                                  backgroundColor:
+                                    rIdx % 2 === 0
+                                      ? 'rgba(37, 99, 235, 0.04)'
+                                      : 'rgba(37, 99, 235, 0.09)',
+                                }}
+                              >
+                                {table.columns.map((col, cIdx) => {
+                                  const val = getColumnPreviewValue(col, item, rIdx, details.currency)
+                                  return (
+                                    <div
+                                      key={col.id}
+                                      className="template-live-table-cell"
+                                      style={{
+                                        width: `${col.widthPercent}%`,
+                                        wordBreak: 'break-word',
+                                        whiteSpace: 'pre-wrap',
+                                        lineHeight: 1.3,
+                                        fontSize: `calc(10.5px * ${dynamicFontScale} * var(--app-font-scale, 1))`,
+                                        fontWeight: 500,
+                                        color: '#0f172a',
+                                        padding: `${dynamicPaddingY}px 4px`,
+                                        textAlign: isNumericCol(col) ? 'right' : 'left',
+                                        boxSizing: 'border-box',
+                                        borderRight:
+                                          cIdx < table.columns.length - 1
+                                            ? '1px dashed #3b82f6'
+                                            : 'none',
+                                      }}
+                                    >
+                                      {val}
+                                    </div>
+                                  )
+                                })}
+                              </div>
+                            )
+                          })}
+                        </div>
+                      </>
                     )
                   })()}
                 </div>
