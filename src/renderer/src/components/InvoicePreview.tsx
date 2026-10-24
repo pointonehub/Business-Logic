@@ -10,9 +10,9 @@ import type {
 } from '../../../shared/invoice'
 import { roundMoney } from '../utils'
 
-type Totals = { subtotal: number; tax: number; total: number }
+export type Totals = { subtotal: number; tax: number; total: number }
 
-function getSlotPreviewValue(
+export function getSlotPreviewValue(
   slot: TemplateSlotMapping,
   details: InvoiceDetails,
   totals: Totals,
@@ -73,7 +73,7 @@ function getSlotPreviewValue(
   return details.customFields?.[slot.label] ?? ''
 }
 
-function getColumnPreviewValue(
+export function getColumnPreviewValue(
   col: TableColumnMapping,
   item: LineItem,
   rIdx: number,
@@ -103,7 +103,7 @@ function getColumnPreviewValue(
   return item.customColumns?.[col.key] || item.customColumns?.[col.id] || ''
 }
 
-function isNumericCol(col: TableColumnMapping): boolean {
+export function isNumericCol(col: TableColumnMapping): boolean {
   const k = col.key.toLowerCase()
   const l = col.label.toLowerCase()
   return ['qty', 'quantity', 'price', 'unit_price', 'total', 'amount', 'rate'].some(

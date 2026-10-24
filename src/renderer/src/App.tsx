@@ -410,6 +410,20 @@ export default function App() {
     }
   }, [matchingTemplate?.id])
 
+  const historyTemplate = useMemo(() => {
+    if (!historyPreview) return null
+    if (historyPreview.templateId) {
+      return templates.find((t) => t.id === historyPreview.templateId) || null
+    }
+    return templates.find((t) => t.kind === historyPreview.kind) || null
+  }, [historyPreview, templates])
+
+  useEffect(() => {
+    if (historyTemplate && !templateContents[historyTemplate.id]) {
+      void getTemplateContent(historyTemplate.id)
+    }
+  }, [historyTemplate?.id])
+
   const handleUploadTemplate = async (input: {
     kind: TemplateKind
     name: string
@@ -514,6 +528,7 @@ export default function App() {
       : (selectedHistoryGroup?.documents ?? [])
 
   const openSavedDocument = (document: SavedInvoice) => {
+    setActiveView('invoices')
     setHistoryPreview(null)
     setDocumentKind(document.kind)
     setDetails(document.details)
@@ -1494,6 +1509,9 @@ export default function App() {
             historyActionError={historyActionError}
             companyLogo={businessSettings.companyLogo}
             companyLogoScale={businessSettings.companyLogoScale}
+            matchingTemplate={historyTemplate}
+            templateContent={historyTemplate ? templateContents[historyTemplate.id] || null : null}
+            templateLoading={templateLoading}
             onClose={() => setHistoryPreview(null)}
             onExportPdf={exportPdf}
             onRevealPdf={revealPdf}

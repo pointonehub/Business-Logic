@@ -300,6 +300,7 @@ button:disabled { cursor: not-allowed; }
 .history-preview-close { width: 34px; height: 34px; border: 0; border-radius: 6px; background: transparent; color: var(--brand-ink); font-size: calc(25px * var(--app-font-scale)); cursor: pointer; }
 .history-preview-close:hover { background: var(--brand-text); }
 .history-preview-paper { min-height: 660px; background: #fff; border: 1px solid var(--brand-text); border-radius: 4px; padding: 45px 50px; color: var(--brand-ink); }
+.history-template-paper { min-height: auto !important; background: transparent !important; border: 0 !important; padding: 0 !important; }
 .history-paper-head { display: flex; justify-content: space-between; gap: 25px; border-bottom: 1px solid var(--brand-text); padding-bottom: 22px; }
 .history-paper-head h2 { margin: 4px 0; font-size: calc(18px * var(--app-font-scale)); }
 .history-paper-head p { margin: 3px 0; color: #647080; font-size: calc(11px * var(--app-font-scale)); }
