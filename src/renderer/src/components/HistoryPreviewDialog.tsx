@@ -227,25 +227,16 @@ export default function HistoryPreviewDialog({
                 {matchingTemplate.layoutPlan?.tableLayout && (() => {
                   const table = matchingTemplate.layoutPlan!.tableLayout!
                   const headerTop = table.headerY ?? table.y ?? 0
+                  const fixedHeaderPct = 3.3
                   let effectiveStartY = table.startY
 
-                  // Self-healing: if an existing template was saved with the legacy oversized headerHeight (> 3.0%),
-                  // automatically calibrate startY to the bottom of the OCR header text blocks so row 1 is never skipped!
-                  if (matchingTemplate.ocrData?.blocks && (table.headerHeight > 3.0 || table.startY - headerTop > 3.2)) {
-                    const tableLeft = (table.x ?? 8) - 1.5
-                    const tableRight = (table.x ?? 8) + (table.width ?? 84) + 1.5
-                    const headerBlocks = matchingTemplate.ocrData.blocks.filter((b) => {
-                      const text = (b.text || '').trim()
-                      if (!text || text.length === 0 || /^[|\-=_~.]+$/.test(text)) return false
-                      const cy = b.box.y + b.box.height / 2
-                      const cx = b.box.x + b.box.width / 2
-                      return cy >= headerTop - 0.5 && cy <= headerTop + 4.0 && cx >= tableLeft && cx <= tableRight
-                    })
-                    if (headerBlocks.length > 0) {
-                      const maxBottom = Math.max(...headerBlocks.map((b) => b.box.y + b.box.height))
-                      effectiveStartY = Number((maxBottom + 0.35).toFixed(2))
-                    }
+                  // Dynamic Model: Fixed 37px (3.3%) Header & Row 1 flush anchor
+                  // If legacy template had oversized header or startY > 3.4%, snap directly to headerTop + 3.3%
+                  if (!effectiveStartY || table.headerHeight > 3.0 || (table.startY - headerTop > 3.4)) {
+                    effectiveStartY = Number((headerTop + fixedHeaderPct).toFixed(2))
                   }
+
+                  const maxAvailableHeightPct = Math.max(10, (table.endY ?? 70) - effectiveStartY)
 
                   return (
                     <div
@@ -255,7 +246,7 @@ export default function HistoryPreviewDialog({
                         left: `${table.x ?? 8}%`,
                         top: `${effectiveStartY}%`,
                         width: `${table.width ?? 84}%`,
-                        maxHeight: `${table.endY - effectiveStartY}%`,
+                        maxHeight: `${maxAvailableHeightPct}%`,
                         display: 'flex',
                         flexDirection: 'column',
                         overflow: 'hidden',

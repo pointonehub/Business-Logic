@@ -808,22 +808,21 @@ export default function TemplatesView({
     }
 
     const tableBox = { x: tblX, y: tblHeaderY, width: tblW, height: tblH }
-    const tblHeaderHeight = detectHeaderHeight(tableBox, activeOcrData?.blocks)
+    const tblHeaderHeight = 3.3 // Fixed 37px header height
     const tblStartY = tblHeaderY + tblHeaderHeight
     const tblEndY = tblHeaderY + tblH
     const detectedColumns = detectColumnsFromHeaderStrip(tableBox, activeOcrData?.blocks, tblHeaderHeight)
 
-    const rowHeight = Math.max(3.3, Math.min(4.5, (tblEndY - tblStartY) / 5))
     const newTableLayout: TemplateTableLayout = {
       x: Number(tblX.toFixed(2)),
       y: Number(tblHeaderY.toFixed(2)),
       width: Number(tblW.toFixed(2)),
       height: Number(tblH.toFixed(2)),
       headerY: Number(tblHeaderY.toFixed(2)),
-      headerHeight: Number(tblHeaderHeight.toFixed(2)),
+      headerHeight: 3.3,
       startY: Number(tblStartY.toFixed(2)),
       endY: Number(tblEndY.toFixed(2)),
-      rowHeight: Number(rowHeight.toFixed(2)),
+      rowHeight: 3.3,
       minRowHeightPx: 37,
       columns: detectedColumns,
     }
@@ -1022,7 +1021,7 @@ export default function TemplatesView({
 
       // If active drawing tool is Table, create/position the table layout
       if (activeDrawingTool === 'table') {
-        const headerHeight = detectHeaderHeight(finalBox, activeOcrData?.blocks)
+        const headerHeight = 3.3 // Fixed 37px header height
         const detectedColumns = detectColumnsFromHeaderStrip(finalBox, activeOcrData?.blocks, headerHeight)
         const newTableLayout: TemplateTableLayout = {
           x: Number(finalBox.x.toFixed(2)),
@@ -1030,10 +1029,10 @@ export default function TemplatesView({
           width: Number(finalBox.width.toFixed(2)),
           height: Number(finalBox.height.toFixed(2)),
           headerY: Number(finalBox.y.toFixed(2)),
-          headerHeight: Number(headerHeight.toFixed(2)),
+          headerHeight: 3.3,
           startY: Number((finalBox.y + headerHeight).toFixed(2)),
           endY: Number((finalBox.y + finalBox.height).toFixed(2)),
-          rowHeight: 3.5,
+          rowHeight: 3.3,
           minRowHeightPx: 37,
           columns: detectedColumns,
         }
@@ -1323,7 +1322,7 @@ export default function TemplatesView({
       const tblH = boundary ? boundary.height : 26
       const tblEndY = tblHeaderY + tblH
       const tableBox = { x: tblX, y: tblHeaderY, width: tblW, height: tblH }
-      const tblHeaderHeight = detectHeaderHeight(tableBox, activeOcrData?.blocks)
+      const tblHeaderHeight = 3.3 // Fixed 37px header height
       const tblStartY = tblHeaderY + tblHeaderHeight
       const detectedColumns = detectColumnsFromHeaderStrip(tableBox, activeOcrData?.blocks, tblHeaderHeight)
 
@@ -1333,10 +1332,10 @@ export default function TemplatesView({
         width: Number(tblW.toFixed(2)),
         height: Number(tblH.toFixed(2)),
         headerY: Number(tblHeaderY.toFixed(2)),
-        headerHeight: Number(tblHeaderHeight.toFixed(2)),
+        headerHeight: 3.3,
         startY: Number(tblStartY.toFixed(2)),
         endY: Number(tblEndY.toFixed(2)),
-        rowHeight: 3.5,
+        rowHeight: 3.3,
         minRowHeightPx: 37,
         columns: detectedColumns,
       }

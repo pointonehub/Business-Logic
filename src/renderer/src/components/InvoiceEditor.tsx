@@ -174,6 +174,38 @@ export default function InvoiceEditor({
     )
   }
 
+  // Dynamic table capacity guard based on drawn boundary & 37px minimum row height
+  const tableCapacityInfo = (() => {
+    if (!isTemplatedMode || !matchingTemplate?.layoutPlan?.tableLayout) {
+      return { isAtCapacity: false, maxRowsEstimate: 99, currentRows: items.length, remainingSpacePct: 100 }
+    }
+    const table = matchingTemplate.layoutPlan.tableLayout
+    const headerTop = table.headerY ?? table.y ?? 0
+    const startY = table.startY && (table.startY - headerTop <= 3.4)
+      ? table.startY
+      : Number((headerTop + 3.3).toFixed(2))
+    const totalTableHeightPct = Math.max(10, (table.endY ?? 70) - startY)
+    const minRowPct = table.rowHeight || 3.3
+
+    const totalUsedPct = items.reduce((sum, item) => {
+      const descLen = (item.description || '').length
+      const lines = Math.max(1, Math.ceil(descLen / 36))
+      return sum + (minRowPct * (lines > 1 ? lines * 0.9 : 1))
+    }, 0)
+
+    const remainingSpacePct = Math.max(0, totalTableHeightPct - totalUsedPct)
+    const isAtCapacity = remainingSpacePct < (minRowPct * 0.75)
+    const maxRowsEstimate = Math.max(1, Math.floor(totalTableHeightPct / minRowPct))
+
+    return {
+      isAtCapacity,
+      maxRowsEstimate,
+      currentRows: items.length,
+      remainingSpacePct: Number(remainingSpacePct.toFixed(1)),
+      totalTableHeightPct: Number(totalTableHeightPct.toFixed(1)),
+    }
+  })()
+
   const getSlotValue = (slot: TemplateSlotMapping): string => {
     // 1. Direct 1:1 individual slot value stored strictly by unique slot.id
     if (details.customFields?.[slot.id] !== undefined) {
@@ -841,25 +873,38 @@ export default function InvoiceEditor({
                       </>
                     )}
 
-                    <button
-                      className="add-item-button"
-                      type="button"
-                      onClick={() => {
-                        setItems((current) => [
-                          ...current,
-                          {
-                            id: `${Date.now()}-${Math.random()}`,
-                            description: '',
-                            quantity: '1',
-                            unitPrice: '',
-                            customColumns: {},
-                          },
-                        ])
-                        setIsDirty(true)
-                      }}
-                    >
-                      ＋ Add line item
-                    </button>
+                    <div style={{ gridColumn: '1 / -1', display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+                      <button
+                        className="add-item-button"
+                        type="button"
+                        disabled={tableCapacityInfo.isAtCapacity}
+                        title={
+                          tableCapacityInfo.isAtCapacity
+                            ? `Table height limit reached for this template (approx. ${tableCapacityInfo.maxRowsEstimate} rows max)`
+                            : 'Add another row'
+                        }
+                        onClick={() => {
+                          setItems((current) => [
+                            ...current,
+                            {
+                              id: `${Date.now()}-${Math.random()}`,
+                              description: '',
+                              quantity: '1',
+                              unitPrice: '',
+                              customColumns: {},
+                            },
+                          ])
+                          setIsDirty(true)
+                        }}
+                      >
+                        ＋ Add line item
+                      </button>
+                      {tableCapacityInfo.isAtCapacity && (
+                        <span className="table-capacity-warning">
+                          ⚠️ Table boundary full ({tableCapacityInfo.currentRows} items fill the drawn table area)
+                        </span>
+                      )}
+                    </div>
 
                     <div className="pricing-options">
                       <label className="field">
@@ -1581,6 +1626,12 @@ export default function InvoiceEditor({
                         <button
                           type="button"
                           className="enlarged-add-btn"
+                          disabled={tableCapacityInfo.isAtCapacity}
+                          title={
+                            tableCapacityInfo.isAtCapacity
+                              ? `Table height limit reached for this template (approx. ${tableCapacityInfo.maxRowsEstimate} rows max)`
+                              : 'Add another row'
+                          }
                           onClick={() => {
                             setItems((current) => [
                               ...current,
@@ -1597,6 +1648,11 @@ export default function InvoiceEditor({
                         >
                           ＋ Add Line Item
                         </button>
+                        {tableCapacityInfo.isAtCapacity && (
+                          <span className="table-capacity-warning">
+                            ⚠️ Table boundary full ({tableCapacityInfo.currentRows} items fill the drawn table area)
+                          </span>
+                        )}
                       </div>
 
                       <div className="enlarged-table-summary">

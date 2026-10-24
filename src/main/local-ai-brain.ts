@@ -183,7 +183,7 @@ Example:
       headerHeight: Number(Math.max(2.5, headerBottom - headerY).toFixed(2)),
       startY: Number(startY.toFixed(2)),
       endY: Number(endY.toFixed(2)),
-      rowHeight: 3.5,
+      rowHeight: 3.3,
       minRowHeightPx: 37,
       columns,
     }

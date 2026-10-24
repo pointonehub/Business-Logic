@@ -244,7 +244,7 @@ function detectTableLayout(blocks: OcrDetectedBlock[]): {
       headerHeight: Number(headerHeight.toFixed(2)),
       startY: Number(startY.toFixed(2)),
       endY: Number(endY.toFixed(2)),
-      rowHeight: 3.5,
+      rowHeight: 3.3,
       minRowHeightPx: 37,
       columns,
     },
