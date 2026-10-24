@@ -255,27 +255,18 @@ export default function HistoryPreviewDialog({
                       }}
                     >
                       {historyPreview.items.map((item, rIdx) => {
-                        const baselineRowPct =
-                          table.rowHeight && table.rowHeight >= 4.0
-                            ? table.rowHeight
-                            : table.maxRows
-                            ? maxAvailableHeightPct / table.maxRows
-                            : Math.max(3.3, maxAvailableHeightPct / 7)
-                        const minHeightPx =
-                          table.minRowHeightPx && table.minRowHeightPx >= 40
-                            ? table.minRowHeightPx
-                            : Math.max(37, Math.round((baselineRowPct / 100) * 1120))
                         return (
                           <div
                             key={item.id || rIdx}
                             className="template-live-table-row"
                             style={{
                               width: '100%',
-                              minHeight: `${minHeightPx}px`,
+                              minHeight: '37px',
                               display: 'flex',
-                              alignItems: 'center',
+                              alignItems: 'flex-start',
                               boxSizing: 'border-box',
-                              padding: '2px 0',
+                              padding: '0',
+                              margin: '0',
                             }}
                           >
                             {table.columns.map((col) => {
@@ -292,11 +283,11 @@ export default function HistoryPreviewDialog({
                                     fontSize: 'calc(10.5px * var(--app-font-scale, 1))',
                                     fontWeight: 500,
                                     color: '#0f172a',
-                                    padding: '2px 4px',
+                                    padding: '8px 4px',
                                     textAlign: isNumericCol(col) ? 'right' : 'left',
                                     boxSizing: 'border-box',
                                   }}
-                                >
+>
                                   {val}
                                 </div>
                               )

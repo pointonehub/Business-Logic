@@ -194,20 +194,10 @@ export default function InvoiceEditor({
       (table.y !== undefined && table.height !== undefined ? table.y + table.height : 70)
     const totalTableHeightPct = Math.max(10, endY - startY)
 
-    // Baseline row count:
-    // 1. Explicit maxRows if calibrated, OR
-    // 2. If rowHeight is > 4.0, compute from rowHeight, OR
-    // 3. Fallback to 7 rows (standard stationery table layout for typical ~32-35% boundary)
+    // Each row has a minimum base height of exactly 37px (3.3%)
+    const baseRowPct = 3.3
     const maxRowsLimit =
-      table.maxRows ||
-      (table.rowHeight && table.rowHeight >= 4.0
-        ? Math.max(1, Math.round(totalTableHeightPct / table.rowHeight))
-        : Math.max(4, Math.round(totalTableHeightPct / 4.8)) || 7)
-
-    const baseRowPct =
-      table.rowHeight && table.rowHeight >= 4.0
-        ? table.rowHeight
-        : Number((totalTableHeightPct / maxRowsLimit).toFixed(2))
+      table.maxRows || Math.max(1, Math.floor(totalTableHeightPct / baseRowPct))
 
     // Estimate description column width to accurately model text wraps
     const descCol = table.columns?.find(
