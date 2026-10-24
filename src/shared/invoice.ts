@@ -136,18 +136,19 @@ export function inferTableColumnRole(label: string, key?: string): TableColumnRo
     return 'description'
   }
 
-  // Item number / Serial number
+  // Item number / Serial number / Row index
   if (
-    text.includes('item_no') ||
-    text.includes('part_no') ||
-    text.includes('s/n') ||
-    text.includes('serial') ||
-    text.includes('item #') ||
-    text.includes('part #') ||
-    text === '#' ||
-    text === 'no.' ||
-    text === 'no' ||
-    text === 's/no'
+    !text.includes('part') &&
+    !text.includes('p.o') &&
+    !text.includes('po ') &&
+    (text.includes('item_no') ||
+      text.includes('s/n') ||
+      text.includes('serial') ||
+      text.includes('item #') ||
+      text === '#' ||
+      text === 'no.' ||
+      text === 'no' ||
+      text === 's/no')
   ) {
     return 'item_no'
   }

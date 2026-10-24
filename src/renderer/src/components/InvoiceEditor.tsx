@@ -138,7 +138,15 @@ export default function InvoiceEditor({
   const templateColumns = matchingTemplate?.layoutPlan?.tableLayout?.columns || []
 
   const getColsGridTemplate = (cols: TableColumnMapping[]) => {
-    return cols.map((c) => `${Math.max(1, Math.round(c.widthPercent))}fr`).join(' ') + ' 32px'
+    return (
+      cols
+        .map((c) => {
+          const role = c.role || inferTableColumnRole(c.label, c.key)
+          const minW = role === 'quantity' ? '65px' : role === 'description' ? '180px' : '95px'
+          return `minmax(${minW}, ${Math.max(1, Math.round(c.widthPercent))}fr)`
+        })
+        .join(' ') + ' 32px'
+    )
   }
 
   const getSlotValue = (slot: TemplateSlotMapping): string => {
@@ -154,13 +162,34 @@ export default function InvoiceEditor({
     if (role === 'invoice_number' || label.includes('invoice #') || label.includes('invoice no')) {
       return details.invoiceNumber || 'Assigned when issued'
     }
-    if (role === 'subtotal') {
+    if (
+      role === 'subtotal' ||
+      label.includes('subtotal') ||
+      label.includes('sub total') ||
+      label.includes('excluding vat') ||
+      label.includes('net total')
+    ) {
       return currencyFormat.format(totals.subtotal)
     }
-    if (role === 'tax') {
+    if (
+      role === 'tax' ||
+      label.includes('sales tax') ||
+      label.includes('total vat') ||
+      label.includes('tax') ||
+      label.includes('vat')
+    ) {
       return currencyFormat.format(totals.tax)
     }
-    if (role === 'total') {
+    if (
+      role === 'total' ||
+      label.includes('total due') ||
+      label.includes('grand total') ||
+      label.includes('gross total') ||
+      label.includes('balance due') ||
+      label.includes('amount payable') ||
+      label.includes('amount due') ||
+      (label.includes('total') && !label.includes('sub') && !label.includes('item'))
+    ) {
       return currencyFormat.format(totals.total)
     }
 
@@ -381,16 +410,40 @@ export default function InvoiceEditor({
                           )
                         }
 
-                        if (role === 'total' || role === 'subtotal' || role === 'tax') {
+                        const isTotalRole =
+                          role === 'total' ||
+                          label.includes('total due') ||
+                          label.includes('grand total') ||
+                          label.includes('gross total') ||
+                          label.includes('balance due') ||
+                          label.includes('amount payable') ||
+                          label.includes('amount due') ||
+                          (label.includes('total') && !label.includes('sub') && !label.includes('item'))
+
+                        const isSubtotalRole =
+                          role === 'subtotal' ||
+                          label.includes('subtotal') ||
+                          label.includes('sub total') ||
+                          label.includes('excluding vat') ||
+                          label.includes('net total')
+
+                        const isTaxRole =
+                          role === 'tax' ||
+                          label.includes('sales tax') ||
+                          label.includes('total vat') ||
+                          label.includes('tax') ||
+                          label.includes('vat')
+
+                        if (isTotalRole || isSubtotalRole || isTaxRole) {
                           return (
                             <label className="field" key={slot.id}>
                               {slot.label} (Auto-calculated)
                               <input
                                 readOnly
                                 value={
-                                  role === 'subtotal'
+                                  isSubtotalRole
                                     ? currencyFormat.format(totals.subtotal)
-                                    : role === 'tax'
+                                    : isTaxRole
                                       ? currencyFormat.format(totals.tax)
                                       : currencyFormat.format(totals.total)
                                 }
@@ -485,9 +538,17 @@ export default function InvoiceEditor({
                     </div>
 
                     {templateColumns.length > 0 ? (
-                      <>
-                        <div
-                          className="templated-items-header"
+                      <div
+                        className="templated-table-scroll-container"
+                        style={{
+                          overflowX: 'auto',
+                          width: '100%',
+                          paddingBottom: '8px',
+                        }}
+                      >
+                        <div style={{ minWidth: `${Math.max(560, templateColumns.length * 115)}px` }}>
+                          <div
+                            className="templated-items-header"
                           style={{
                             display: 'grid',
                             gridTemplateColumns: getColsGridTemplate(templateColumns),
@@ -622,7 +683,8 @@ export default function InvoiceEditor({
                             </div>
                           ))}
                         </div>
-                      </>
+                        </div>
+                      </div>
                     ) : (
                       <>
                         <div className="items-label-row">

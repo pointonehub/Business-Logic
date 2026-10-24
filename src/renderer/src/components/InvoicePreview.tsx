@@ -40,17 +40,33 @@ export function getSlotPreviewValue(
   ) {
     return details.invoiceNumber || 'INV-DRAFT'
   }
-  if (role === 'subtotal' || label.includes('subtotal') || label.includes('sub total')) {
+  if (
+    role === 'subtotal' ||
+    label.includes('subtotal') ||
+    label.includes('sub total') ||
+    label.includes('excluding vat') ||
+    label.includes('net total')
+  ) {
     return currencyFormat.format(totals.subtotal)
   }
-  if (role === 'tax' || label.includes('tax') || label.includes('vat')) {
+  if (
+    role === 'tax' ||
+    label.includes('sales tax') ||
+    label.includes('total vat') ||
+    label.includes('tax') ||
+    label.includes('vat')
+  ) {
     return currencyFormat.format(totals.tax)
   }
   if (
     role === 'total' ||
-    label.includes('total') ||
+    label.includes('total due') ||
+    label.includes('grand total') ||
+    label.includes('gross total') ||
+    label.includes('balance due') ||
+    label.includes('amount payable') ||
     label.includes('amount due') ||
-    label.includes('grand total')
+    (label.includes('total') && !label.includes('sub') && !label.includes('item'))
   ) {
     return currencyFormat.format(totals.total)
   }
@@ -83,7 +99,14 @@ export function getColumnPreviewValue(
   const role = col.role || inferTableColumnRole(col.label, col.key)
 
   if (role === 'item_no') {
-    return item.customColumns?.[col.key] || item.customColumns?.[col.id] || String(rIdx + 1)
+    const customVal = item.customColumns?.[col.key] || item.customColumns?.[col.id]
+    if (customVal) return customVal
+    const k = (col.key || '').toLowerCase()
+    const l = (col.label || '').toLowerCase()
+    if (!k.includes('part') && !l.includes('part') && !k.includes('po') && !l.includes('po')) {
+      return String(rIdx + 1)
+    }
+    return ''
   }
   if (role === 'description') {
     return item.description

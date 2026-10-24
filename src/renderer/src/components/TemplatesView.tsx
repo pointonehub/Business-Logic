@@ -84,7 +84,13 @@ function slugifyVariableKey(label: string, isCheckbox = false): string {
   ) {
     return 'subtotal'
   }
-  if (clean === 'tax' || clean.includes('vat') || clean.includes('sales tax')) {
+  if (
+    clean === 'tax' ||
+    clean.includes('vat') ||
+    clean.includes('sales tax') ||
+    clean.includes('tax (%)') ||
+    clean.includes('vat (%)')
+  ) {
     return 'tax'
   }
   if (
@@ -93,7 +99,11 @@ function slugifyVariableKey(label: string, isCheckbox = false): string {
     clean.includes('balance due') ||
     clean.includes('gross total') ||
     clean.includes('amount payable') ||
-    clean.includes('amount due')
+    clean.includes('amount due') ||
+    clean.includes('total due') ||
+    clean.includes('total amount') ||
+    clean.includes('invoice total') ||
+    (clean.includes('total') && !clean.includes('sub') && !clean.includes('item') && !clean.includes('qty'))
   ) {
     return 'total'
   }
@@ -1513,10 +1523,28 @@ export default function TemplatesView({
     if (selectedContent) selectedContent.layoutPlan = updatedPlan
   }
 
+  const handleSetRowHeight = async (newHeight: number) => {
+    if (!activeTemplate || !activeLayoutPlan?.tableLayout || !onSaveLayout) return
+    const currentTable = activeLayoutPlan.tableLayout
+    const safeHeight = Number(Math.max(1.0, Math.min(15.0, newHeight)).toFixed(2))
+    const updatedTable: TemplateTableLayout = {
+      ...currentTable,
+      rowHeight: safeHeight,
+    }
+    const updatedPlan: TemplateLayoutPlan = {
+      ...activeLayoutPlan,
+      tableLayout: updatedTable,
+      isCalibrated: true,
+      updatedAt: new Date().toISOString(),
+    }
+    await onSaveLayout(activeTemplate.id, updatedPlan)
+    if (selectedContent) selectedContent.layoutPlan = updatedPlan
+  }
+
   const handleAdjustRowHeight = async (delta: number) => {
     if (!activeTemplate || !activeLayoutPlan?.tableLayout || !onSaveLayout) return
     const currentTable = activeLayoutPlan.tableLayout
-    const newRowHeight = Number(Math.max(1.5, Math.min(8.0, currentTable.rowHeight + delta)).toFixed(2))
+    const newRowHeight = Number(Math.max(1.0, Math.min(15.0, currentTable.rowHeight + delta)).toFixed(2))
     const updatedTable: TemplateTableLayout = {
       ...currentTable,
       rowHeight: newRowHeight,
@@ -3190,20 +3218,39 @@ export default function TemplatesView({
                       type="button"
                       className="secondary-button"
                       style={{ padding: '2px 8px', fontSize: '11px' }}
-                      onClick={() => handleAdjustRowHeight(-0.3)}
-                      title="Smaller rows"
+                      onClick={() => handleAdjustRowHeight(-0.1)}
+                      title="Smaller rows (-0.1%)"
                     >
                       －
                     </button>
-                    <strong style={{ fontSize: '11px', minWidth: '40px', textAlign: 'center' }}>
-                      {activeLayoutPlan.tableLayout.rowHeight.toFixed(1)}%
-                    </strong>
+                    <input
+                      type="number"
+                      step="0.1"
+                      min="1.0"
+                      max="15.0"
+                      value={Number(activeLayoutPlan.tableLayout.rowHeight.toFixed(1))}
+                      onChange={(e) => {
+                        const val = parseFloat(e.target.value)
+                        if (!isNaN(val) && val >= 1.0 && val <= 15.0) {
+                          handleSetRowHeight(val)
+                        }
+                      }}
+                      style={{
+                        width: '52px',
+                        padding: '3px 4px',
+                        fontSize: '11px',
+                        fontWeight: 700,
+                        textAlign: 'center',
+                        borderRadius: '4px',
+                        border: '1px solid #cbd5e1',
+                      }}
+                    />
                     <button
                       type="button"
                       className="secondary-button"
                       style={{ padding: '2px 8px', fontSize: '11px' }}
-                      onClick={() => handleAdjustRowHeight(0.3)}
-                      title="Taller rows"
+                      onClick={() => handleAdjustRowHeight(0.1)}
+                      title="Taller rows (+0.1%)"
                     >
                       ＋
                     </button>
