@@ -112,6 +112,7 @@ export default function App() {
 
   // Template State
   const [templates, setTemplates] = useState<DocumentTemplate[]>([])
+  const [selectedTemplateId, setSelectedTemplateId] = useState<string | null>(null)
   const [isTemplatesLoading, setIsTemplatesLoading] = useState(false)
   const [templatesError, setTemplatesError] = useState('')
   const [previewMode, setPreviewMode] = useState<'generated' | 'template'>('generated')
@@ -332,8 +333,17 @@ export default function App() {
     }
   }, [details?.currency])
 
-  const openDocument = (kind: DocumentKind, preferredMode?: 'template' | 'generated') => {
+  const openDocument = (
+    kind: DocumentKind,
+    preferredMode?: 'template' | 'generated',
+    templateId?: string,
+  ) => {
     setDocumentKind(kind)
+    if (templateId) {
+      setSelectedTemplateId(templateId)
+    } else {
+      setSelectedTemplateId(null)
+    }
     const initial = makeInitialDetails(businessSettings, documentDefaults, kind)
     setDetails(initial)
     setItems([createLineItem()])
@@ -345,7 +355,7 @@ export default function App() {
     setStorageError('')
     if (preferredMode) {
       setPreviewMode(preferredMode)
-    } else if (templates.length > 0) {
+    } else if (templates.some((t) => t.kind === kind)) {
       setPreviewMode('template')
     } else {
       setPreviewMode('generated')
@@ -372,13 +382,12 @@ export default function App() {
   // Matching template for the current documentKind
   const matchingTemplate = useMemo(() => {
     if (!documentKind || templates.length === 0) return null
-    return (
-      templates.find((t) => t.kind === documentKind) ||
-      templates.find((t) => t.layoutPlan?.slots && t.layoutPlan.slots.length > 0) ||
-      templates[0] ||
-      null
-    )
-  }, [documentKind, templates])
+    if (selectedTemplateId) {
+      const found = templates.find((t) => t.id === selectedTemplateId)
+      if (found) return found
+    }
+    return templates.find((t) => t.kind === documentKind) || null
+  }, [documentKind, templates, selectedTemplateId])
 
   const getTemplateContent = async (id: string): Promise<DocumentTemplateContent | null> => {
     if (templateContents[id]) return templateContents[id]
@@ -519,9 +528,14 @@ export default function App() {
         : `${document.status === 'void' ? 'Voided' : 'Issued'} as ${document.details.invoiceNumber}`,
     )
     setStorageError('')
-    if (document.templateId || templates.length > 0) {
+    if (document.templateId) {
+      setSelectedTemplateId(document.templateId)
+      setPreviewMode('template')
+    } else if (templates.some((t) => t.kind === document.kind)) {
+      setSelectedTemplateId(null)
       setPreviewMode('template')
     } else {
+      setSelectedTemplateId(null)
       setPreviewMode('generated')
     }
   }
