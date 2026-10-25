@@ -236,8 +236,11 @@ export default function InvoiceEditor({
       return Math.max(1, totalLines)
     }
 
-    // Row length in pixels: base 37px (fits 1-2 lines), expanding naturally with extra lines (~15px per line)
-    const getRowLengthPx = (item: LineItem): number => {
+    // Step 1: Calculate and know the current number of rows
+    const currentRowCount = items.length
+
+    // Step 2: Calculate their individual heights (min 37px, expanding naturally with text)
+    const individualRowHeights = items.map((item) => {
       let linesInRow = getLineUnits(item.description || '')
       if (item.customColumns) {
         for (const val of Object.values(item.customColumns)) {
@@ -246,35 +249,36 @@ export default function InvoiceEditor({
           }
         }
       }
-      return linesInRow <= 2 ? 37 : 37 + (linesInRow - 2) * 15
-    }
+      return Math.max(37, 12 + linesInRow * 15)
+    })
 
-    // 1. Total table height (in px) of the drawn table boundary
-    const totalTableHeight = table.maxRows
+    // Step 3: Add them together
+    const totalRowsHeight = individualRowHeights.reduce((sum, h) => sum + h, 0)
+
+    // Total table height of the drawn table boundary
+    const tableHeight = table.maxRows
       ? Math.min(availHeightPx, table.maxRows * 37)
       : availHeightPx
 
-    // 2. Currently existing summation of row lengths
-    const sumExistingRowLengths = items.reduce((sum, item) => sum + getRowLengthPx(item), 0)
+    // Step 4: Subtract their total from the table height
+    const remainder = tableHeight - totalRowsHeight
 
-    // 3. Remaining table height = total table height - existing summation of row lengths
-    const remainingTableHeight = totalTableHeight - sumExistingRowLengths
-
-    // 4. Number of rows allowed to be inputted (each requiring minimum 37px)
-    const allowedAdditionalRows = Math.max(0, Math.floor(remainingTableHeight / 37))
-
-    // 5. Strictly limited: if remaining space < 37px (0 allowed additional rows), reject adding another row
-    const isAtCapacity = allowedAdditionalRows === 0
+    // Step 5: If the remainder is < 37px, the app does not allow the user add another row
+    const isAtCapacity = remainder < 37
 
     return {
       isAtCapacity,
-      maxRowsEstimate: Math.max(1, Math.floor(totalTableHeight / 37)),
+      currentRowCount,
+      individualRowHeights,
+      totalRowsHeight: Math.round(totalRowsHeight),
+      tableHeight: Math.round(tableHeight),
+      remainder: Math.round(remainder),
+      maxRowsEstimate: Math.max(1, Math.floor(tableHeight / 37)),
       currentRows: items.length,
-      usedPx: Math.round(sumExistingRowLengths),
-      availPx: Math.round(totalTableHeight),
-      allowedAdditionalRows,
-      remainingUnits: allowedAdditionalRows,
-      remainingSpacePct: Number(((Math.max(0, remainingTableHeight) / 1120) * 100).toFixed(1)),
+      usedPx: Math.round(totalRowsHeight),
+      availPx: Math.round(tableHeight),
+      remainingUnits: Math.max(0, Math.floor(remainder / 37)),
+      remainingSpacePct: Number(((Math.max(0, remainder) / 1120) * 100).toFixed(1)),
       totalTableHeightPct: Number(totalTableHeightPct.toFixed(1)),
     }
   })()
