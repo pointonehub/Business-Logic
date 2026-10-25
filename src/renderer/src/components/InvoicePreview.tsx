@@ -428,15 +428,13 @@ export default function InvoicePreview({
                           }}
                         >
                           {items.map((item, rIdx) => {
-                            const naturalHeight = getRowHeightPx(item)
-                            const rowHeightPx = Math.max(20, Math.round(naturalHeight * scaleFactor))
                             return (
                               <div
                                 key={item.id || rIdx}
                                 className="template-live-table-row"
                                 style={{
                                   width: '100%',
-                                  minHeight: `${rowHeightPx}px`,
+                                  minHeight: '37px',
                                   display: 'flex',
                                   alignItems: 'flex-start',
                                   boxSizing: 'border-box',

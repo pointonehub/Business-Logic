@@ -236,8 +236,8 @@ export default function InvoiceEditor({
       return Math.max(1, totalLines)
     }
 
-    // Natural content height: minimum 37px per row (1-2 lines), expanding with 18px line height
-    const getRowHeightPx = (item: LineItem): number => {
+    // Row length in pixels: base 37px (fits 1-2 lines), expanding naturally with extra lines (~15px per line)
+    const getRowLengthPx = (item: LineItem): number => {
       let linesInRow = getLineUnits(item.description || '')
       if (item.customColumns) {
         for (const val of Object.values(item.customColumns)) {
@@ -246,7 +246,7 @@ export default function InvoiceEditor({
           }
         }
       }
-      return Math.max(37, 12 + linesInRow * 18)
+      return linesInRow <= 2 ? 37 : 37 + (linesInRow - 2) * 15
     }
 
     // 1. Total table height (in px) of the drawn table boundary
@@ -255,7 +255,7 @@ export default function InvoiceEditor({
       : availHeightPx
 
     // 2. Currently existing summation of row lengths
-    const sumExistingRowLengths = items.reduce((sum, item) => sum + getRowHeightPx(item), 0)
+    const sumExistingRowLengths = items.reduce((sum, item) => sum + getRowLengthPx(item), 0)
 
     // 3. Remaining table height = total table height - existing summation of row lengths
     const remainingTableHeight = totalTableHeight - sumExistingRowLengths
