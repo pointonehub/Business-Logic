@@ -256,9 +256,7 @@ export default function InvoiceEditor({
     const totalRowsHeight = individualRowHeights.reduce((sum, h) => sum + h, 0)
 
     // Total table height of the drawn table boundary
-    const tableHeight = table.maxRows
-      ? Math.min(availHeightPx, table.maxRows * 37)
-      : availHeightPx
+    const tableHeight = availHeightPx
 
     // Step 4: Subtract their total from the table height
     const remainder = tableHeight - totalRowsHeight

@@ -338,10 +338,8 @@ export default function InvoicePreview({
                     const dynamicFontScale = 1.0
                     const dynamicPaddingY = 6
 
-                    const totalTableHeight = table.maxRows
-                      ? Math.min(availHeightPx, table.maxRows * 37)
-                      : availHeightPx
-                    const effectiveTableHeightPct = Number(((totalTableHeight / 1120) * 100).toFixed(2))
+                    const totalTableHeight = availHeightPx
+                    const effectiveTableHeightPct = maxAvailableHeightPct
 
                     const fullTableEndY =
                       table.endY ??
@@ -417,7 +415,7 @@ export default function InvoicePreview({
                             left: `${table.x ?? 8}%`,
                             top: `${effectiveStartY}%`,
                             width: `${table.width ?? 84}%`,
-                            maxHeight: `${effectiveTableHeightPct}%`,
+                            maxHeight: `${maxAvailableHeightPct}%`,
                             display: 'flex',
                             flexDirection: 'column',
                             overflow: 'hidden',
