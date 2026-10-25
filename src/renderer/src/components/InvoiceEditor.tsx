@@ -249,20 +249,32 @@ export default function InvoiceEditor({
       return Math.max(37, 12 + linesInRow * 18)
     }
 
-    const totalUsedPx = items.reduce((sum, item) => sum + getRowHeightPx(item), 0)
-    const remainingPx = availHeightPx - totalUsedPx
+    // 1. Total table height (in px) of the drawn table boundary
+    const totalTableHeight = table.maxRows
+      ? Math.min(availHeightPx, table.maxRows * 37)
+      : availHeightPx
 
-    // Strictly reject adding another row when remaining height cannot fit another 37px row
-    const isAtCapacity = remainingPx < 37
+    // 2. Currently existing summation of row lengths
+    const sumExistingRowLengths = items.reduce((sum, item) => sum + getRowHeightPx(item), 0)
+
+    // 3. Remaining table height = total table height - existing summation of row lengths
+    const remainingTableHeight = totalTableHeight - sumExistingRowLengths
+
+    // 4. Number of rows allowed to be inputted (each requiring minimum 37px)
+    const allowedAdditionalRows = Math.max(0, Math.floor(remainingTableHeight / 37))
+
+    // 5. Strictly limited: if remaining space < 37px (0 allowed additional rows), reject adding another row
+    const isAtCapacity = allowedAdditionalRows === 0
 
     return {
       isAtCapacity,
-      maxRowsEstimate: Math.max(1, Math.floor(availHeightPx / 37)),
+      maxRowsEstimate: Math.max(1, Math.floor(totalTableHeight / 37)),
       currentRows: items.length,
-      usedPx: Math.round(totalUsedPx),
-      availPx: Math.round(availHeightPx),
-      remainingUnits: Math.max(0, Math.floor(remainingPx / 37)),
-      remainingSpacePct: Number(((Math.max(0, remainingPx) / 1120) * 100).toFixed(1)),
+      usedPx: Math.round(sumExistingRowLengths),
+      availPx: Math.round(totalTableHeight),
+      allowedAdditionalRows,
+      remainingUnits: allowedAdditionalRows,
+      remainingSpacePct: Number(((Math.max(0, remainingTableHeight) / 1120) * 100).toFixed(1)),
       totalTableHeightPct: Number(totalTableHeightPct.toFixed(1)),
     }
   })()
