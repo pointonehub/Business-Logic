@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef, useState } from 'react'
 import {
   type DocumentKind,
   type DocumentStatus,
@@ -5,13 +6,32 @@ import {
   type DocumentTemplateContent,
   type InvoiceDetails,
   type LineItem,
+  type TaxBreakdownEntry,
   type TableColumnMapping,
   type TemplateSlotMapping,
   inferTableColumnRole,
 } from '../../../shared/invoice'
-import { roundMoney } from '../utils'
+import { calculateLineAmount, calculateLineTaxAmount, getLineTaxRateLabel, getCurrencyFractionDigits } from '../../../shared/money'
 
-export type Totals = { subtotal: number; tax: number; total: number }
+export type Totals = { subtotal: number; tax: number; total: number; taxBreakdown?: TaxBreakdownEntry[] }
+
+function taxRateSummary(totals: Totals, invoiceRate: string): string {
+  const entries = totals.taxBreakdown || []
+  const distinct = new Set(entries.map((entry) => `${entry.category}:${entry.rate}`))
+  if (distinct.size > 1) return 'Mixed'
+  return entries[0] ? `${entries[0].rate}%` : `${invoiceRate || '0'}%`
+}
+
+export type TableHeightMeasurement = {
+  mode: 'template' | 'standard'
+  tableBodyHeight: number
+  rowHeights: number[]
+  itemsSignature: string
+}
+
+export function getTableItemsSignature(items: LineItem[]): string {
+  return JSON.stringify(items)
+}
 
 export function getSlotPreviewValue(
   slot: TemplateSlotMapping,
@@ -19,6 +39,54 @@ export function getSlotPreviewValue(
   totals: Totals,
   currencyFormat: Intl.NumberFormat,
 ): string {
+  const role = slot.role?.toLowerCase() || ''
+  const label = slot.label?.toLowerCase() || ''
+
+  if (role === 'manual_value') {
+    return details.customFields?.[slot.id] ?? details.customFields?.[slot.label] ?? ''
+  }
+  if (role === 'subtotal') return currencyFormat.format(totals.subtotal)
+  if (role === 'tax') return currencyFormat.format(totals.tax)
+  if (role === 'tax_rate') return taxRateSummary(totals, details.taxRate)
+  if (role === 'total') return currencyFormat.format(totals.total)
+  const appFilledValues: Record<string, string> = {
+    invoice_number: details.invoiceNumber || 'INV-DRAFT',
+    issue_date: details.issueDate,
+    due_date: details.dueDate,
+    supply_date: details.supplyDate,
+    valid_until_date: details.validUntilDate,
+    company_name: details.companyName,
+    company_address: details.companyAddress,
+    company_email: details.companyEmail,
+    company_phone: details.companyPhone,
+    company_tax_id: details.companyTaxId,
+    company_registration_number: details.companyRegistrationNumber,
+    customer_name: details.customerName,
+    customer_address: details.customerAddress,
+    customer_email: details.customerEmail,
+    customer_phone: details.customerPhone,
+    customer_tax_id: details.customerTaxId,
+    po_number: details.purchaseOrderNumber,
+    shipping_name: details.shippingName || '',
+    shipping_address: details.shippingAddress,
+    shipping_phone: details.shippingPhone || '',
+    shipping_email: details.shippingEmail || '',
+    payment_terms: details.paymentTerms,
+    payment_instructions: details.paymentInstructions,
+    delivery_terms: details.deliveryTerms,
+    notes: details.notes,
+  }
+  if (appFilledValues[role] !== undefined) return appFilledValues[role]
+
+  if (
+    label.includes('tax rate') ||
+    label.includes('vat rate') ||
+    label.includes('tax (%)') ||
+    label.includes('vat (%)')
+  ) {
+    return taxRateSummary(totals, details.taxRate)
+  }
+
   // 1. Direct 1:1 individual slot value stored strictly by unique slot.id
   if (details.customFields?.[slot.id] !== undefined) {
     const val = details.customFields[slot.id]
@@ -28,9 +96,6 @@ export function getSlotPreviewValue(
     return val
   }
 
-  const role = slot.role?.toLowerCase() || ''
-  const label = slot.label?.toLowerCase() || ''
-
   // 2. System auto-calculated slots
   if (
     role === 'invoice_number' ||
@@ -39,6 +104,54 @@ export function getSlotPreviewValue(
     label.includes('doc #')
   ) {
     return details.invoiceNumber || 'INV-DRAFT'
+  }
+  const isBuyerField = /customer|buyer|client|recipient/.test(`${role} ${label}`)
+  const isSellerField = /supplier|seller|business|company|issuer/.test(`${role} ${label}`)
+  if (label.includes('tax id') || label.includes('tin') || role.includes('tax_id')) {
+    return isBuyerField && !isSellerField
+      ? details.customerTaxId
+      : details.companyTaxId || details.customerTaxId
+  }
+  if (label.includes('registration') || role.includes('registration')) {
+    return details.companyRegistrationNumber || ''
+  }
+  if (label.includes('phone') || role.includes('phone')) {
+    return isBuyerField && !isSellerField
+      ? details.customerPhone
+      : details.companyPhone || details.customerPhone
+  }
+  if (label.includes('customer name') || label.includes('buyer name') || role === 'customer_name') {
+    return details.customerName || ''
+  }
+  if (label.includes('supplier name') || label.includes('business name') || role === 'supplier_name') {
+    return details.companyName || ''
+  }
+  if (label.includes('customer email') || label.includes('buyer email')) {
+    return details.customerEmail || ''
+  }
+  if (label.includes('business email') || label.includes('supplier email')) {
+    return details.companyEmail || ''
+  }
+  if ((label.includes('address') || role.includes('address')) && /ship|delivery/.test(`${role} ${label}`)) {
+    return details.shippingAddress || ''
+  }
+  if ((label.includes('address') || role.includes('address')) && isBuyerField) {
+    return details.customerAddress || ''
+  }
+  if ((label.includes('address') || role.includes('address')) && isSellerField) {
+    return details.companyAddress || ''
+  }
+  if (label.includes('purchase order') || label.includes('buyer reference') || role.includes('buyer_reference')) {
+    return details.purchaseOrderNumber || ''
+  }
+  if (label.includes('payment term') || role.includes('payment_term')) {
+    return details.paymentTerms || ''
+  }
+  if (label.includes('delivery term') || role.includes('delivery_term')) {
+    return details.deliveryTerms || ''
+  }
+  if (label.includes('payment instruction') || role.includes('payment_instruction')) {
+    return details.paymentInstructions || ''
   }
   if (
     role === 'subtotal' ||
@@ -99,6 +212,9 @@ export function getSlotPreviewValue(
   if (!isShipTo && (role === 'due_date' || label.includes('due date'))) {
     return details.dueDate || ''
   }
+  if (!isShipTo && (role === 'supply_date' || label.includes('supply date') || label.includes('delivery date'))) {
+    return details.supplyDate || ''
+  }
 
   // 4. Fallback for legacy documents
   return details.customFields?.[slot.label] ?? ''
@@ -109,6 +225,7 @@ export function getColumnPreviewValue(
   item: LineItem,
   rIdx: number,
   _currency: string,
+  invoiceRate = '0',
 ): string {
   const role = col.role || inferTableColumnRole(col.label, col.key)
 
@@ -130,19 +247,24 @@ export function getColumnPreviewValue(
   }
   if (role === 'unit_price') {
     const p = Number(item.unitPrice)
-    return Number.isFinite(p) ? p.toFixed(2) : item.unitPrice
+    try { return Number.isFinite(p) ? p.toFixed(getCurrencyFractionDigits(_currency)) : item.unitPrice }
+    catch { return item.unitPrice }
   }
   if (role === 'total') {
-    const q = Number(item.quantity) || 0
-    const p = Number(item.unitPrice) || 0
-    return (q * p).toFixed(2)
+    try { return calculateLineAmount(item, _currency).toFixed(getCurrencyFractionDigits(_currency)) }
+    catch { return '0' }
+  }
+  if (role === 'tax_rate') return getLineTaxRateLabel(item, invoiceRate)
+  if (role === 'tax_amount') {
+    try { return calculateLineTaxAmount(item, invoiceRate, _currency).toFixed(getCurrencyFractionDigits(_currency)) }
+    catch { return '0' }
   }
   return item.customColumns?.[col.key] || item.customColumns?.[col.id] || ''
 }
 
 export function isNumericCol(col: TableColumnMapping): boolean {
   const role = col.role || inferTableColumnRole(col.label, col.key)
-  return role === 'quantity' || role === 'unit_price' || role === 'total' || role === 'item_no'
+  return role === 'quantity' || role === 'unit_price' || role === 'total' || role === 'tax_amount' || role === 'item_no'
 }
 
 type Props = {
@@ -163,6 +285,8 @@ type Props = {
   onNavigateTemplates: () => void
   companyLogo?: string
   companyLogoScale?: number
+  onTableMeasurementsChange?: (measurement: TableHeightMeasurement | null) => void
+  interactive?: boolean
 }
 
 export default function InvoicePreview({
@@ -182,13 +306,185 @@ export default function InvoicePreview({
   onNavigateTemplates,
   companyLogo,
   companyLogoScale,
+  onTableMeasurementsChange,
+  interactive = true,
 }: Props) {
   const activeLogo = details.companyLogo || companyLogo
   const activeScale = details.companyLogoScale ?? companyLogoScale ?? 100
+  const tableOverlayRef = useRef<HTMLDivElement | null>(null)
+  const standardPaperRef = useRef<HTMLElement | null>(null)
+  const standardTopRef = useRef<HTMLDivElement | null>(null)
+  const standardTableAreaRef = useRef<HTMLDivElement | null>(null)
+  const standardTableRef = useRef<HTMLTableElement | null>(null)
+  const standardBottomRef = useRef<HTMLDivElement | null>(null)
+  const templateImageRef = useRef<HTMLImageElement | null>(null)
+  const standardPreviewBaseWidthRef = useRef(0)
+  const [expandedTemplateSize, setExpandedTemplateSize] = useState<{ width: number; height: number } | null>(null)
+  const [templatePreviewBaseWidth, setTemplatePreviewBaseWidth] = useState(0)
+  const templatePreviewScale =
+    isPreviewExpanded && expandedTemplateSize && templatePreviewBaseWidth > 0
+      ? expandedTemplateSize.width / templatePreviewBaseWidth
+      : 1
+
+  const measureExpandedTemplate = (image: HTMLImageElement) => {
+    if (!image.naturalWidth || !image.naturalHeight) return
+    const content = image.parentElement?.parentElement
+    const maxWidth = Math.max(0, content?.clientWidth || window.innerWidth * 0.96)
+    const scale = maxWidth / image.naturalWidth
+    if (!Number.isFinite(scale) || scale <= 0) return
+    const width = Math.round(image.naturalWidth * scale)
+    const height = Math.round(image.naturalHeight * scale)
+    setExpandedTemplateSize((previous) =>
+      previous?.width === width && previous.height === height ? previous : { width, height },
+    )
+  }
+
+  useLayoutEffect(() => {
+    const paper = standardPaperRef.current
+    if (!paper || previewMode !== 'generated') {
+      paper?.style.removeProperty('--app-font-scale')
+      return
+    }
+    const measure = () => {
+      const width = paper.getBoundingClientRect().width
+      if (width <= 0) return
+      if (!isPreviewExpanded) {
+        standardPreviewBaseWidthRef.current = width
+        paper.style.removeProperty('--app-font-scale')
+        return
+      }
+      if (standardPreviewBaseWidthRef.current <= 0) return
+      const appScale = Number.parseFloat(
+        getComputedStyle(document.documentElement).getPropertyValue('--app-font-scale'),
+      ) || 1
+      const previewScale = width / standardPreviewBaseWidthRef.current
+      paper.style.setProperty('--app-font-scale', String(appScale * previewScale))
+    }
+    measure()
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure)
+    observer?.observe(paper)
+    window.addEventListener('resize', measure)
+    return () => {
+      observer?.disconnect()
+      window.removeEventListener('resize', measure)
+      paper.style.removeProperty('--app-font-scale')
+    }
+  }, [isPreviewExpanded, previewMode])
+
+  useLayoutEffect(() => {
+    if (previewMode !== 'template' || isPreviewExpanded) return
+    const image = templateImageRef.current
+    const content = image?.parentElement?.parentElement
+    if (!image || !content) return
+    const measure = () => {
+      const width = image.getBoundingClientRect().width
+      if (width > 0) setTemplatePreviewBaseWidth((previous) => (previous === width ? previous : width))
+    }
+    measure()
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure)
+    observer?.observe(content)
+    window.addEventListener('resize', measure)
+    return () => {
+      observer?.disconnect()
+      window.removeEventListener('resize', measure)
+    }
+  }, [isPreviewExpanded, matchingTemplate?.id, previewMode, templateContent?.id])
+
+  useLayoutEffect(() => {
+    if (previewMode !== 'template' || !isPreviewExpanded) {
+      setExpandedTemplateSize(null)
+      return
+    }
+    const image = templateImageRef.current
+    const content = image?.parentElement?.parentElement
+    if (!image || !content) return
+    const resize = () => measureExpandedTemplate(image)
+    resize()
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(resize)
+    observer?.observe(content)
+    window.addEventListener('resize', resize)
+    return () => {
+      observer?.disconnect()
+      window.removeEventListener('resize', resize)
+    }
+  }, [isPreviewExpanded, matchingTemplate?.id, previewMode, templateContent?.id])
+
+  useLayoutEffect(() => {
+    const publish = (
+      mode: TableHeightMeasurement['mode'],
+      tableBodyHeight: number,
+      rowElements: HTMLElement[],
+    ) => {
+      onTableMeasurementsChange?.({
+        mode,
+        tableBodyHeight,
+        rowHeights: rowElements.map((row) => row.getBoundingClientRect().height),
+        itemsSignature: getTableItemsSignature(items),
+      })
+    }
+
+    const observedElements: Element[] = []
+    let measure: (() => void) | null = null
+
+    if (previewMode === 'template' && matchingTemplate?.layoutPlan?.tableLayout) {
+      const overlay = tableOverlayRef.current
+      if (overlay) {
+        const rows = Array.from(
+          overlay.querySelectorAll<HTMLElement>('.template-live-table-row'),
+        )
+        measure = () => publish('template', overlay.clientHeight, rows)
+        observedElements.push(overlay, ...rows)
+      }
+    } else if (previewMode === 'generated') {
+      const paper = standardPaperRef.current
+      const top = standardTopRef.current
+      const area = standardTableAreaRef.current
+      const table = standardTableRef.current
+      const bottom = standardBottomRef.current
+      if (paper && top && area && table && bottom) {
+        const rows = Array.from(table.querySelectorAll<HTMLElement>('tbody tr'))
+        const head = table.tHead
+        const marginTop = Number.parseFloat(window.getComputedStyle(table).marginTop) || 0
+        measure = () => {
+          const headHeight = head?.getBoundingClientRect().height || 0
+          publish('standard', Math.max(0, area.clientHeight - headHeight - marginTop), rows)
+        }
+        observedElements.push(paper, top, area, table, bottom, ...rows)
+      }
+    }
+
+    if (!measure) {
+      onTableMeasurementsChange?.(null)
+      return
+    }
+
+    measure()
+    const observer =
+      typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => measure?.())
+    observedElements.forEach((element) => observer?.observe(element))
+    window.addEventListener('resize', measure)
+
+    return () => {
+      observer?.disconnect()
+      window.removeEventListener('resize', measure!)
+    }
+  }, [
+    details,
+    documentKind,
+    documentStatus,
+    isPreviewExpanded,
+    items,
+    matchingTemplate?.id,
+    matchingTemplate?.layoutPlan,
+    onTableMeasurementsChange,
+    previewMode,
+    totals,
+    voidReason,
+  ])
   // If user selected "template" mode, render the uploaded document preview
   if (previewMode === 'template') {
     const templateView = (
-      <div className={`template-view-paper${isPreviewExpanded ? ' invoice-paper-expanded' : ''}`}>
+      <div className={`template-view-paper${isPreviewExpanded ? ' template-preview-expanded' : ''}`}>
         <div className="template-view-header">
           <div>
             <strong>
@@ -196,7 +492,6 @@ export default function InvoicePreview({
             </strong>{' '}
             {matchingTemplate && <span>· {matchingTemplate.fileName}</span>}
           </div>
-          <span className="card-tag">AI MAPPING PREVIEW</span>
         </div>
 
         <div className="template-view-content">
@@ -210,11 +505,30 @@ export default function InvoicePreview({
 
               if (!previewImgSrc && templateContent.mimeType === 'application/pdf') {
                 return (
-                  <iframe
-                    src={templateContent.dataUrl}
-                    title={templateContent.name}
-                    className="template-pdf-frame"
-                  />
+                  <div
+                    className={`template-pdf-preview-canvas${isPreviewExpanded ? ' is-expanded' : ''}`}
+                    onClick={() => {
+                      if (interactive && !isPreviewExpanded) onSetExpanded(true)
+                    }}
+                    style={{ cursor: interactive && !isPreviewExpanded ? 'zoom-in' : 'default' }}
+                  >
+                    <iframe
+                      src={templateContent.dataUrl}
+                      title={templateContent.name}
+                      className="template-pdf-frame"
+                    />
+                    {interactive && !isPreviewExpanded && (
+                      <button
+                        type="button"
+                        className="ocr-click-to-enlarge-hint"
+                        onClick={() => onSetExpanded(true)}
+                        title="Click to enlarge for detailed review"
+                      >
+                        <span>⛶</span>
+                        <span>Click to Enlarge</span>
+                      </button>
+                    )}
+                  </div>
                 )
               }
 
@@ -223,16 +537,44 @@ export default function InvoicePreview({
                   className="template-printable-canvas"
                   style={{
                     position: 'relative',
-                    width: '100%',
+                    width: isPreviewExpanded && expandedTemplateSize
+                      ? `${expandedTemplateSize.width}px`
+                      : '100%',
+                    height: isPreviewExpanded && expandedTemplateSize
+                      ? `${expandedTemplateSize.height}px`
+                      : 'auto',
+                    maxWidth: '100%',
                     background: '#ffffff',
                     boxShadow: '0 4px 18px rgba(0, 0, 0, 0.1)',
+                    cursor: isPreviewExpanded ? 'default' : 'zoom-in',
                   }}
+                  onClick={() => {
+                    if (interactive && !isPreviewExpanded) onSetExpanded(true)
+                  }}
+                  onKeyDown={(event) => {
+                    if (interactive && !isPreviewExpanded && (event.key === 'Enter' || event.key === ' ')) {
+                      event.preventDefault()
+                      onSetExpanded(true)
+                    }
+                  }}
+                  role={interactive && !isPreviewExpanded ? 'button' : undefined}
+                  tabIndex={interactive && !isPreviewExpanded ? 0 : undefined}
+                  aria-label={interactive && !isPreviewExpanded ? 'Click to enlarge template preview' : undefined}
                 >
                   <img
+                    ref={templateImageRef}
                     src={previewImgSrc || templateContent.dataUrl}
                     alt={templateContent.name}
                     className="template-img-view"
-                    style={{ width: '100%', height: 'auto', display: 'block', userSelect: 'none' }}
+                    onLoad={(event) => {
+                      if (isPreviewExpanded) measureExpandedTemplate(event.currentTarget)
+                    }}
+                    style={{
+                      width: '100%',
+                      height: isPreviewExpanded && expandedTemplateSize ? '100%' : 'auto',
+                      display: 'block',
+                      userSelect: 'none',
+                    }}
                   />
 
                   {/* Live Overlaid Mapped Fields */}
@@ -255,7 +597,7 @@ export default function InvoicePreview({
                           textOverflow: 'ellipsis',
                           whiteSpace: 'nowrap',
                           fontFamily: 'var(--app-font-family, sans-serif)',
-                          fontSize: 'calc(11px * var(--app-font-scale, 1))',
+                          fontSize: `${11 * templatePreviewScale}px`,
                           fontWeight: 600,
                           color: '#0f172a',
                           pointerEvents: 'none',
@@ -320,24 +662,8 @@ export default function InvoicePreview({
                       return Math.max(1, totalLines)
                     }
 
-                    // Natural content height: minimum 37px per row (1-2 lines), expanding with 18px line height
-                    const getRowHeightPx = (item: LineItem): number => {
-                      let linesInRow = getLineUnits(item.description || '')
-                      if (item.customColumns) {
-                        for (const val of Object.values(item.customColumns)) {
-                          if (typeof val === 'string' && val.length > 0) {
-                            linesInRow = Math.max(linesInRow, getLineUnits(val))
-                          }
-                        }
-                      }
-                      return Math.max(37, 12 + linesInRow * 18)
-                    }
-
                     // No auto-shrinking to accommodate overflow: rows maintain true physical size
                     const scaleFactor = 1.0
-                    const dynamicFontScale = 1.0
-                    const dynamicPaddingY = 6
-
                     const totalTableHeight = availHeightPx
                     const effectiveTableHeightPct = maxAvailableHeightPct
 
@@ -409,16 +735,17 @@ export default function InvoicePreview({
 
                         {/* Live Overlaid Line Items Table with Blue Outlines */}
                         <div
+                          ref={tableOverlayRef}
                           className="template-live-table-overlay"
                           style={{
                             position: 'absolute',
                             left: `${table.x ?? 8}%`,
                             top: `${effectiveStartY}%`,
                             width: `${table.width ?? 84}%`,
-                            maxHeight: `${maxAvailableHeightPct}%`,
+                            height: `${maxAvailableHeightPct}%`,
                             display: 'flex',
                             flexDirection: 'column',
-                            overflow: 'hidden',
+                            overflow: 'visible',
                             pointerEvents: 'none',
                             zIndex: 15,
                             border: '2px solid #2563eb',
@@ -432,7 +759,8 @@ export default function InvoicePreview({
                                 className="template-live-table-row"
                                 style={{
                                   width: '100%',
-                                  minHeight: '37px',
+                                  minHeight: `${37 * templatePreviewScale}px`,
+                                  flex: '0 0 auto',
                                   display: 'flex',
                                   alignItems: 'flex-start',
                                   boxSizing: 'border-box',
@@ -446,7 +774,7 @@ export default function InvoicePreview({
                                 }}
                               >
                                 {table.columns.map((col, cIdx) => {
-                                  const val = getColumnPreviewValue(col, item, rIdx, details.currency)
+                                  const val = getColumnPreviewValue(col, item, rIdx, details.currency, details.taxRate)
                                   return (
                                     <div
                                       key={col.id}
@@ -456,10 +784,10 @@ export default function InvoicePreview({
                                         wordBreak: 'break-word',
                                         whiteSpace: 'pre-wrap',
                                         lineHeight: 1.3,
-                                        fontSize: `calc(10.5px * ${dynamicFontScale} * var(--app-font-scale, 1))`,
+                                        fontSize: `${10.5 * templatePreviewScale}px`,
                                         fontWeight: 500,
                                         color: '#0f172a',
-                                        padding: `${dynamicPaddingY}px 4px`,
+                                        padding: `${6 * templatePreviewScale}px ${4 * templatePreviewScale}px`,
                                         textAlign: isNumericCol(col) ? 'right' : 'left',
                                         boxSizing: 'border-box',
                                         borderRight:
@@ -479,6 +807,20 @@ export default function InvoicePreview({
                       </>
                     )
                   })()}
+                  {interactive && !isPreviewExpanded && (
+                    <button
+                      type="button"
+                      className="ocr-click-to-enlarge-hint"
+                      onClick={(event) => {
+                        event.stopPropagation()
+                        onSetExpanded(true)
+                      }}
+                      title="Click to enlarge for detailed review"
+                    >
+                      <span>⛶</span>
+                      <span>Click to Enlarge</span>
+                    </button>
+                  )}
                 </div>
               )
             })()
@@ -531,20 +873,22 @@ export default function InvoicePreview({
   // Default: generated paper layout
   const paperContent = (
     <article
-      className={`invoice-paper${isPreviewExpanded ? ' invoice-paper-expanded' : ' invoice-paper-interactive'}`}
-      aria-label="Invoice preview"
-      role={isPreviewExpanded ? undefined : 'button'}
-      tabIndex={isPreviewExpanded ? undefined : 0}
+      ref={standardPaperRef}
+      className={`invoice-paper${isPreviewExpanded ? ' invoice-paper-expanded' : interactive ? ' invoice-paper-interactive' : ''}`}
+      aria-label={documentKind === 'proforma' ? 'Pro forma invoice preview' : 'Invoice preview'}
+      role={interactive && !isPreviewExpanded ? 'button' : undefined}
+      tabIndex={interactive && !isPreviewExpanded ? 0 : undefined}
       onClick={() => {
-        if (!isPreviewExpanded) onSetExpanded(true)
+        if (interactive && !isPreviewExpanded) onSetExpanded(true)
       }}
       onKeyDown={(event) => {
-        if (!isPreviewExpanded && (event.key === 'Enter' || event.key === ' ')) {
+        if (interactive && !isPreviewExpanded && (event.key === 'Enter' || event.key === ' ')) {
           event.preventDefault()
           onSetExpanded(true)
         }
       }}
     >
+      <div className="invoice-paper-fixed-top" ref={standardTopRef}>
       <div className="invoice-paper-header">
         <div>
           {activeLogo ? (
@@ -577,10 +921,13 @@ export default function InvoicePreview({
           <h2>{details.companyName || 'Your business'}</h2>
           {details.companyAddress && <p>{details.companyAddress}</p>}
           {details.companyEmail && <p>{details.companyEmail}</p>}
+          {details.companyPhone && <p>{details.companyPhone}</p>}
+          {details.companyTaxId && <p>{details.taxLabel || 'Tax'} ID: {details.companyTaxId}</p>}
+          {details.companyRegistrationNumber && <p>Registration no.: {details.companyRegistrationNumber}</p>}
         </div>
         <div className="invoice-heading">
-          <span>{documentKind === 'proforma' ? 'PROFORMA' : 'INVOICE'}</span>
-          <strong>{documentKind === 'proforma' ? 'Proforma invoice' : 'Invoice'}</strong>
+          <span>{documentKind === 'proforma' ? 'PRO FORMA' : 'INVOICE'}</span>
+          <strong>{documentKind === 'proforma' ? 'Pro forma invoice' : 'Invoice'}</strong>
           {documentStatus === 'draft' && (
             <em className="printed-draft">DRAFT · NOT ISSUED · NO OFFICIAL NUMBER</em>
           )}
@@ -591,17 +938,23 @@ export default function InvoicePreview({
       </div>
       <div className="invoice-reference">
         <div>
-          <span>{documentStatus === 'draft' ? 'OFFICIAL NUMBER' : 'DOCUMENT NUMBER'}</span>
+          <span>{documentKind === 'proforma' ? 'PRO FORMA NUMBER' : 'INVOICE NUMBER'}</span>
           <strong>{details.invoiceNumber || 'Assigned when issued'}</strong>
         </div>
         <div>
-          <span>{documentStatus === 'draft' ? 'ISSUE DATE' : 'ISSUED'}</span>
+          <span>ISSUE DATE</span>
           <strong>
             {details.issueDate
               ? new Date(`${details.issueDate}T00:00:00`).toLocaleDateString()
               : '—'}
           </strong>
         </div>
+        {details.supplyDate && (
+          <div>
+            <span>{documentKind === 'proforma' ? 'EXPECTED SUPPLY' : 'DATE OF SUPPLY'}</span>
+            <strong>{new Date(`${details.supplyDate}T00:00:00`).toLocaleDateString()}</strong>
+          </div>
+        )}
         {details.dueDate && (
           <div>
             <span>DUE DATE</span>
@@ -618,19 +971,36 @@ export default function InvoicePreview({
             </strong>
           </div>
         )}
+        {details.purchaseOrderNumber && (
+          <div>
+            <span>PO / REFERENCE</span>
+            <strong>{details.purchaseOrderNumber}</strong>
+          </div>
+        )}
       </div>
       <div className="bill-to">
         <span>BILL TO</span>
         <strong>{details.customerName || 'Customer name'}</strong>
         {details.customerAddress && <p>{details.customerAddress}</p>}
         {details.customerEmail && <p>{details.customerEmail}</p>}
+        {details.customerPhone && <p>{details.customerPhone}</p>}
+        {details.customerTaxId && <p>Tax ID: {details.customerTaxId}</p>}
+        {details.shippingAddress && (
+          <div className="invoice-ship-to">
+            <span>SHIP TO</span>
+            <p>{details.shippingAddress}</p>
+          </div>
+        )}
       </div>
-      <table className="preview-items">
+      </div>
+      <div className="invoice-paper-table-area" ref={standardTableAreaRef}>
+      <table className="preview-items" ref={standardTableRef}>
         <thead>
           <tr>
             <th>DESCRIPTION</th>
             <th>QTY</th>
             <th>UNIT PRICE</th>
+            <th>TAX</th>
             <th>AMOUNT</th>
           </tr>
         </thead>
@@ -640,29 +1010,46 @@ export default function InvoicePreview({
               <td>{item.description || 'Item description'}</td>
               <td>{item.quantity || '0'}</td>
               <td>{currencyFormat.format(Number(item.unitPrice) || 0)}</td>
+              <td>{getLineTaxRateLabel(item, details.taxRate)}</td>
               <td>
-                {currencyFormat.format(
-                  roundMoney((Number(item.quantity) || 0) * (Number(item.unitPrice) || 0)),
-                )}
+                {currencyFormat.format(calculateLineAmount(item, details.currency))}
               </td>
             </tr>
           ))}
         </tbody>
       </table>
+      </div>
+      <div className="invoice-paper-fixed-bottom" ref={standardBottomRef}>
       <div className="preview-totals">
         <div>
           <span>Subtotal</span>
           <strong>{currencyFormat.format(totals.subtotal)}</strong>
         </div>
-        <div>
-          <span>Tax ({Number(details.taxRate) || 0}%)</span>
-          <strong>{currencyFormat.format(totals.tax)}</strong>
-        </div>
+        {(totals.taxBreakdown?.length ? totals.taxBreakdown : [{ category: 'taxable' as const, rate: details.taxRate || '0', base: totals.subtotal, tax: totals.tax }]).map((entry, index) => {
+          const label = entry.category === 'exempt'
+            ? `Exempt supplies · ${currencyFormat.format(entry.base)}`
+            : entry.category === 'zero_rated'
+              ? `Zero-rated supplies · ${currencyFormat.format(entry.base)}`
+              : `${details.taxLabel || 'Tax'} (${entry.rate}%) · base ${currencyFormat.format(entry.base)}`
+          return (
+            <div key={`${entry.category}-${entry.rate}-${index}`}>
+              <span>{documentKind === 'proforma' ? 'Estimated ' : ''}{label}</span>
+              <strong>{currencyFormat.format(entry.tax)}</strong>
+            </div>
+          )
+        })}
         <div className="grand-total">
           <span>Total due</span>
           <strong>{currencyFormat.format(totals.total)}</strong>
         </div>
       </div>
+      {(details.paymentTerms || details.paymentInstructions || details.deliveryTerms) && (
+        <div className="invoice-payment-details">
+          {details.paymentTerms && <p><strong>Payment terms:</strong> {details.paymentTerms}</p>}
+          {details.paymentInstructions && <p><strong>Payment instructions:</strong> {details.paymentInstructions}</p>}
+          {details.deliveryTerms && <p><strong>Delivery / fulfillment:</strong> {details.deliveryTerms}</p>}
+        </div>
+      )}
       {details.notes && (
         <div className="preview-notes">
           <span>NOTES</span>
@@ -675,7 +1062,21 @@ export default function InvoicePreview({
           <p>{voidReason}</p>
         </div>
       )}
-      <div className="invoice-paper-footer">Thank you for your business.</div>
+      </div>
+      {interactive && !isPreviewExpanded && (
+        <button
+          type="button"
+          className="ocr-click-to-enlarge-hint"
+          onClick={(event) => {
+            event.stopPropagation()
+            onSetExpanded(true)
+          }}
+          title="Click to enlarge for detailed review"
+        >
+          <span>⛶</span>
+          <span>Click to Enlarge</span>
+        </button>
+      )}
     </article>
   )
 

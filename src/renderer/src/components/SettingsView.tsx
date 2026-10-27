@@ -130,6 +130,18 @@ export default function SettingsView({
             autoComplete="email"
           />
         </label>
+        <label className="field">
+          Business phone
+          <input
+            type="tel"
+            value={settingsForm.companyPhone}
+            onChange={(event) =>
+              onChangeSettingsForm({ ...settingsForm, companyPhone: event.target.value })
+            }
+            placeholder="+234 800 000 0000"
+            autoComplete="tel"
+          />
+        </label>
         <label className="field full-field">
           Business address
           <input
@@ -139,6 +151,26 @@ export default function SettingsView({
             }
             placeholder="Street, city, country"
             autoComplete="street-address"
+          />
+        </label>
+        <label className="field">
+          Tax ID
+          <input
+            value={settingsForm.companyTaxId}
+            onChange={(event) =>
+              onChangeSettingsForm({ ...settingsForm, companyTaxId: event.target.value })
+            }
+            placeholder="Business tax identification number"
+          />
+        </label>
+        <label className="field">
+          Business registration number
+          <input
+            value={settingsForm.companyRegistrationNumber}
+            onChange={(event) =>
+              onChangeSettingsForm({ ...settingsForm, companyRegistrationNumber: event.target.value })
+            }
+            placeholder="CAC or local registration number"
           />
         </label>
 
@@ -368,6 +400,7 @@ export default function SettingsView({
           </span>
         </label>
         {documentDefaultsForm.applyDefaultTax && (
+          <>
           <label className="field">
             Default tax rate (%)
             <input
@@ -381,7 +414,18 @@ export default function SettingsView({
               }
             />
           </label>
+          </>
         )}
+        <label className="field">
+          Tax name
+          <input
+            value={settingsForm.taxLabel}
+            onChange={(event) =>
+              onChangeSettingsForm({ ...settingsForm, taxLabel: event.target.value })
+            }
+            placeholder="VAT, GST, sales tax"
+          />
+        </label>
         <label className="field full-field">
           Default notes or payment terms
           <textarea

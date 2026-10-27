@@ -9,7 +9,6 @@ type Props = {
   storageError: string
   onOpenDocument: (kind: 'proforma' | 'commercial', preferredMode?: 'template' | 'generated', templateId?: string) => void
   onOpenSavedDocument: (doc: SavedInvoice) => void
-  onDeleteDraft: (doc: SavedInvoice) => void
   onNavigateHistory: () => void
   onNavigateDrafts: () => void
   onNavigateTemplates: () => void
@@ -22,7 +21,6 @@ export default function InvoicesView({
   storageError,
   onOpenDocument,
   onOpenSavedDocument,
-  onDeleteDraft,
   onNavigateHistory,
   onNavigateDrafts,
   onNavigateTemplates,
@@ -200,14 +198,6 @@ export default function InvoicesView({
                       {formatCurrency(document.total, document.details.currency)}
                     </b>
                   </button>
-                  {document.status === 'draft' && (
-                    <button
-                      className="recent-delete-button"
-                      onClick={() => onDeleteDraft(document)}
-                    >
-                      Delete draft
-                    </button>
-                  )}
                 </div>
               ))}
             </div>

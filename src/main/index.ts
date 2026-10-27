@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, nativeImage, type NativeImage, powerMonitor, safeStorage, shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, nativeImage, type IpcMainInvokeEvent, type NativeImage, powerMonitor, safeStorage, shell } from 'electron'
 import { createServer, type Server } from 'node:http'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, rmdirSync } from 'node:fs'
@@ -16,6 +16,7 @@ import type { TemplateKind } from '../shared/invoice'
 const documents = createDocumentStore(() => app.getPath('userData'))
 let mainWindow: BrowserWindow | undefined
 let rendererServer: Server | undefined
+let trustedRendererOrigin: string | null = null
 let osLockEnabled = false
 let osLockUnlocked = true
 let pendingOsChallenge: { value: string; origin: string; expiresAt: number } | null = null
@@ -25,8 +26,35 @@ function requireUnlocked(): void {
   if (osLockEnabled && !osLockUnlocked) throw new Error('Unlock Point One with your device sign-in before continuing.')
 }
 
-function handleProtected(channel: string, handler: (...args: any[]) => unknown): void {
+function isTrustedRendererUrl(url: string): boolean {
+  if (!trustedRendererOrigin) return false
+  try {
+    return new URL(url).origin === trustedRendererOrigin
+  } catch {
+    return false
+  }
+}
+
+function assertTrustedIpcSender(event: IpcMainInvokeEvent): void {
+  if (
+    !mainWindow ||
+    event.sender !== mainWindow.webContents ||
+    event.senderFrame !== event.sender.mainFrame ||
+    !isTrustedRendererUrl(event.senderFrame.url)
+  ) {
+    throw new Error('This request did not come from the Point One application window.')
+  }
+}
+
+function handleIpc(channel: string, handler: (...args: any[]) => unknown): void {
   ipcMain.handle(channel, (event, ...args) => {
+    assertTrustedIpcSender(event)
+    return handler(event, ...args)
+  })
+}
+
+function handleProtected(channel: string, handler: (...args: any[]) => unknown): void {
+  handleIpc(channel, (event, ...args) => {
     requireUnlocked()
     return handler(event, ...args)
   })
@@ -115,6 +143,7 @@ function getAppIcon(): NativeImage {
 }
 
 function createWindow(url: string): void {
+  trustedRendererOrigin = new URL(url).origin
   const icon = getAppIcon()
   const window = new BrowserWindow({
     width: 1440,
@@ -137,6 +166,14 @@ function createWindow(url: string): void {
   mainWindow = window
   window.maximize()
   window.on('closed', () => { if (mainWindow === window) mainWindow = undefined })
+
+  window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  window.webContents.on('will-navigate', (event, targetUrl) => {
+    if (!isTrustedRendererUrl(targetUrl)) event.preventDefault()
+  })
+  window.webContents.on('will-redirect', (event, targetUrl) => {
+    if (!isTrustedRendererUrl(targetUrl)) event.preventDefault()
+  })
 
   // Keep PDF export behind the document lifecycle controls in the app UI.
   // This prevents Ctrl/Cmd+P from bypassing the issue-before-export rule.
@@ -204,21 +241,21 @@ app.whenReady().then(async () => {
   handleProtected('settings:save-business', (_event, settings: unknown) => documents.saveBusinessSettings(settings))
   handleProtected('settings:get-document-defaults', () => documents.getDocumentDefaults())
   handleProtected('settings:save-document-defaults', (_event, settings: unknown) => documents.saveDocumentDefaults(settings))
-  ipcMain.handle('security:get-state', () => ({ osLockEnabled, unlocked: !osLockEnabled || osLockUnlocked }))
-  ipcMain.handle('security:begin-enrollment', () => {
+  handleIpc('security:get-state', () => ({ osLockEnabled, unlocked: !osLockEnabled || osLockUnlocked }))
+  handleIpc('security:begin-enrollment', () => {
     requireUnlocked()
     const challenge = makeOsChallenge()
     pendingEnrollment = { credentialId: '', publicKey: '', algorithm: 0, challenge: challenge.challenge, origin: challenge.origin, expiresAt: challenge.expiresAt }
     return { challenge: challenge.challenge }
   })
-  ipcMain.handle('security:begin-enrollment-proof', (_event, candidate: { credentialId: string; publicKey: string; algorithm: number }) => {
+  handleIpc('security:begin-enrollment-proof', (_event, candidate: { credentialId: string; publicKey: string; algorithm: number }) => {
     requireUnlocked()
     if (!candidate || typeof candidate.credentialId !== 'string' || typeof candidate.publicKey !== 'string' || ![-7, -257].includes(candidate.algorithm)) throw new Error('Could not prepare the device sign-in.')
     const challenge = makeOsChallenge()
     pendingEnrollment = { ...candidate, challenge: challenge.challenge, origin: challenge.origin, expiresAt: challenge.expiresAt }
     return { challenge: challenge.challenge }
   })
-  ipcMain.handle('security:complete-enrollment', (_event, input: OsEnrollmentData | OsCredentialAssertion) => {
+  handleIpc('security:complete-enrollment', (_event, input: OsEnrollmentData | OsCredentialAssertion) => {
     requireUnlocked()
     const pending = pendingEnrollment
     pendingEnrollment = null
@@ -241,14 +278,14 @@ app.whenReady().then(async () => {
     osLockUnlocked = true
     return { osLockEnabled }
   })
-  ipcMain.handle('security:begin-unlock', () => {
+  handleIpc('security:begin-unlock', () => {
     if (!osLockEnabled) return null
     const credential = documents.getOsLockCredential()
     if (!credential) throw new Error('Device sign-in is not configured. Contact the person who set up this app.')
     const challenge = makeOsChallenge()
     return { challenge: challenge.challenge, credentialId: credential.credentialId }
   })
-  ipcMain.handle('security:complete-unlock', (_event, assertion: OsCredentialAssertion) => {
+  handleIpc('security:complete-unlock', (_event, assertion: OsCredentialAssertion) => {
     if (!osLockEnabled) { osLockUnlocked = true; return true }
     const pending = pendingOsChallenge
     pendingOsChallenge = null
@@ -260,8 +297,8 @@ app.whenReady().then(async () => {
     osLockUnlocked = true
     return true
   })
-  ipcMain.handle('security:lock', () => { requireUnlocked(); if (osLockEnabled) osLockUnlocked = false; return true })
-  ipcMain.handle('security:disable', () => { requireUnlocked(); documents.disableOsLock(); osLockEnabled = false; osLockUnlocked = true; pendingOsChallenge = null; pendingEnrollment = null; return { osLockEnabled } })
+  handleIpc('security:lock', () => { requireUnlocked(); if (osLockEnabled) osLockUnlocked = false; return true })
+  handleIpc('security:disable', () => { requireUnlocked(); documents.disableOsLock(); osLockEnabled = false; osLockUnlocked = true; pendingOsChallenge = null; pendingEnrollment = null; return { osLockEnabled } })
   handleProtected('data:create-backup', async (event, passphrase: unknown) => {
     validateBackupPassphrase(passphrase)
     const folder = join(app.getPath('documents'), 'Business Logic', 'Backups')
@@ -344,8 +381,6 @@ app.whenReady().then(async () => {
       }
     }
     documents.reset()
-    osLockEnabled = false
-    osLockUnlocked = true
     pendingOsChallenge = null
     pendingEnrollment = null
     let failedPdfCount = 0
@@ -400,6 +435,10 @@ app.whenReady().then(async () => {
   handleProtected('template:get-content', (_event, id: unknown) => {
     if (typeof id !== 'string') throw new Error('Invalid template id.')
     return documents.getTemplateContent(id)
+  })
+  handleProtected('template:get-version-content', (_event, versionId: unknown) => {
+    if (typeof versionId !== 'string') throw new Error('Invalid template version id.')
+    return documents.getTemplateVersionContent(versionId)
   })
   handleProtected('template:save', async (_event, input: unknown) => {
     if (!input || typeof input !== 'object') throw new Error('Invalid template input.')

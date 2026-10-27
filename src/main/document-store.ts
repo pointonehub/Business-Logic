@@ -2,11 +2,25 @@ import Database from 'better-sqlite3-multiple-ciphers'
 import { randomUUID } from 'node:crypto'
 import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readSync, realpathSync, renameSync, rmSync, statSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
-import { appearanceThemes, type AppearanceSettings, type BusinessSettings, type DocumentDefaults, type DocumentKind, type DocumentStatus, type DocumentTemplate, type DocumentTemplateContent, type InvoiceDetails, type InvoiceDraftInput, type LineItem, type SavedInvoice, type TemplateKind, type TemplateLayoutPlan, type TemplateOcrResult } from '../shared/invoice'
+import { appearanceThemes, inferTableColumnRole, resolveTemplateIssueIdentity, templateHasDescriptionColumn, type AppearanceSettings, type BusinessSettings, type DocumentDefaults, type DocumentKind, type DocumentStatus, type DocumentTemplate, type DocumentTemplateContent, type InvoiceDetails, type InvoiceDraftInput, type LineItem, type SavedInvoice, type TemplateKind, type TemplateLayoutPlan, type TemplateOcrResult } from '../shared/invoice'
 import { generateAdaptiveLayoutPlan } from '../shared/spatial-mapper'
 import { isValidCurrency } from '../shared/currencies'
+import {
+  calculateLineAmount,
+  calculateInvoiceTotals,
+  getAmountValidationError,
+  legacyAmountToUnits,
+  legacyQuantityToMicros,
+  MAX_AMOUNT_UNITS,
+  MAX_QUANTITY_MICROS,
+  moneyUnitsToString,
+  parseMoneyUnits,
+  parseQuantityMicros,
+  parseTaxRateUnits,
+  quantityMicrosToString,
+} from '../shared/money'
 
-const schemaVersion = 11
+const schemaVersion = 16
 const pointOneApplicationId = 0x50314c47
 
 type InvoiceRow = {
@@ -34,9 +48,12 @@ type InvoiceRow = {
   updated_at: string
   custom_fields?: string | null
   template_id?: string | null
+  template_version_id?: string | null
+  template_layout_plan?: string | null
+  invoice_metadata?: string | null
 }
 
-type ItemRow = { id: string; description: string; quantity: number; unit_price: number; custom_columns?: string | null }
+type ItemRow = { id: string; description: string; quantity_micros: number; unit_price_units: number; custom_columns?: string | null; tax_treatment?: string | null; tax_rate?: string | null }
 
 function text(value: unknown, field: string, maxLength: number, required = false): string {
   if (typeof value !== 'string') throw new Error(`Invalid ${field}.`)
@@ -46,37 +63,77 @@ function text(value: unknown, field: string, maxLength: number, required = false
   return trimmed
 }
 
-function normalizeInput(raw: unknown): InvoiceDraftInput {
+function normalizeInput(
+  raw: unknown,
+  allowPartialTemplateDraft = false,
+  requireLineItemDescription = true,
+): InvoiceDraftInput {
   if (!raw || typeof raw !== 'object') throw new Error('Invalid invoice draft.')
   const input = raw as Partial<InvoiceDraftInput>
   if (input.kind !== 'proforma' && input.kind !== 'commercial') throw new Error('Invalid invoice type.')
   const details = input.details as Partial<InvoiceDetails> | undefined
   if (!details || typeof details !== 'object') throw new Error('Invoice details are missing.')
+  if (
+    !allowPartialTemplateDraft &&
+    input.kind === 'commercial' &&
+    (typeof details.supplyDate !== 'string' || !details.supplyDate.trim())
+  ) {
+    throw new Error('Supply date is required for a commercial invoice.')
+  }
   if (!Array.isArray(input.items) || input.items.length < 1 || input.items.length > 100) throw new Error('Add between 1 and 100 line items.')
+  const isPartialTemplateDraft = allowPartialTemplateDraft && typeof input.templateId === 'string'
 
   const currency = text(details.currency, 'currency', 5, true).toUpperCase()
   if (!isValidCurrency(currency)) throw new Error(`Unsupported currency '${currency}'.`)
   const taxRate = Number(details.taxRate)
-  if (!Number.isFinite(taxRate) || taxRate < 0 || taxRate > 100) throw new Error('Tax rate must be between 0 and 100%.')
+  if (!isPartialTemplateDraft && (!Number.isFinite(taxRate) || taxRate < 0 || taxRate > 100)) throw new Error('Tax rate must be between 0 and 100%.')
+  const storedTaxRate = Number.isFinite(taxRate) && taxRate >= 0 && taxRate <= 100 ? taxRate : 0
   const items: LineItem[] = input.items.map((rawItem, index) => {
     if (!rawItem || typeof rawItem !== 'object') throw new Error(`Invalid line item ${index + 1}.`)
     const item = rawItem as Partial<LineItem>
-    const description = text(item.description, `Line item ${index + 1} description`, 200, true)
-    const quantity = Number(item.quantity)
-    const unitPrice = Number(item.unitPrice)
-    if (!Number.isFinite(quantity) || quantity <= 0) throw new Error(`Line item ${index + 1} needs a quantity greater than zero.`)
-    if (!Number.isFinite(unitPrice) || unitPrice < 0) throw new Error(`Line item ${index + 1} needs a valid unit price.`)
+    let description: string
+    if (isPartialTemplateDraft) {
+      if (typeof item.description !== 'string' || item.description.length > 5000) {
+        throw new Error(`Line item ${index + 1} description is too long.`)
+      }
+      description = item.description
+    } else if (!requireLineItemDescription) {
+      description = text(item.description ?? '', `Line item ${index + 1} description`, 200)
+    } else {
+      description = text(item.description, `Line item ${index + 1} description`, 200, true)
+    }
+    const quantityInput = typeof item.quantity === 'string' ? item.quantity.trim() : ''
+    const unitPriceInput = typeof item.unitPrice === 'string' ? item.unitPrice.trim() : ''
+    if (!isPartialTemplateDraft) {
+      try { parseQuantityMicros(quantityInput) }
+      catch (error) { throw new Error(`Line item ${index + 1}: ${error instanceof Error ? error.message : 'Invalid quantity.'}`) }
+      try { parseMoneyUnits(unitPriceInput, currency) }
+      catch (error) { throw new Error(`Line item ${index + 1}: ${error instanceof Error ? error.message : 'Invalid unit price.'}`) }
+    }
     const customColumns: Record<string, string> = {}
     if (item.customColumns && typeof item.customColumns === 'object') {
       for (const [k, v] of Object.entries(item.customColumns)) {
         if (typeof v === 'string') customColumns[k] = v
       }
     }
+    const taxTreatment = item.taxTreatment ?? 'invoice_rate'
+    if (!['invoice_rate', 'custom_rate', 'zero_rated', 'exempt'].includes(taxTreatment)) throw new Error(`Line item ${index + 1} has an invalid tax treatment.`)
+    let itemTaxRate: string | undefined
+    if (taxTreatment === 'custom_rate') {
+      if (!isPartialTemplateDraft) {
+        if (typeof item.taxRate !== 'string') throw new Error(`Line item ${index + 1} needs a custom tax rate.`)
+        try { parseTaxRateUnits(item.taxRate) }
+        catch (error) { throw new Error(`Line item ${index + 1}: ${error instanceof Error ? error.message : 'Invalid tax rate.'}`) }
+      }
+      itemTaxRate = typeof item.taxRate === 'string' ? item.taxRate.trim() : ''
+    }
     return {
       id: text(item.id, 'line item id', 100, true),
       description,
-      quantity: String(quantity),
-      unitPrice: String(unitPrice),
+      quantity: quantityInput,
+      unitPrice: unitPriceInput,
+      taxTreatment,
+      ...(itemTaxRate !== undefined ? { taxRate: itemTaxRate } : {}),
       customColumns,
     }
   })
@@ -88,28 +145,120 @@ function normalizeInput(raw: unknown): InvoiceDraftInput {
     }
   }
 
+  let templateLayoutPlanSnapshot: TemplateLayoutPlan | null | undefined
+  if (Object.prototype.hasOwnProperty.call(input, 'templateLayoutPlanSnapshot')) {
+    const rawSnapshot = input.templateLayoutPlanSnapshot
+    if (rawSnapshot !== null && (!rawSnapshot || typeof rawSnapshot !== 'object' || Array.isArray(rawSnapshot))) {
+      throw new Error('The saved template layout is invalid.')
+    }
+    const snapshotJson = JSON.stringify(rawSnapshot)
+    if (snapshotJson.length > 1_000_000) throw new Error('The saved template layout is too large.')
+    templateLayoutPlanSnapshot = rawSnapshot as TemplateLayoutPlan | null
+  }
+
   const normalizedDetails: InvoiceDetails = {
     companyName: text(details.companyName, 'Business name', 200, true),
     companyEmail: text(details.companyEmail, 'Business email', 254),
+    companyPhone: text(details.companyPhone ?? '', 'Business phone', 40),
     companyAddress: text(details.companyAddress, 'Business address', 500),
+    companyTaxId: text(details.companyTaxId ?? '', 'Business tax ID', 80),
+    companyRegistrationNumber: text(details.companyRegistrationNumber ?? '', 'Business registration number', 100),
     customerName: text(details.customerName, 'Customer name', 200, true),
     customerEmail: text(details.customerEmail, 'Customer email', 254),
+    customerPhone: text(details.customerPhone ?? '', 'Customer phone', 40),
     customerAddress: text(details.customerAddress, 'Customer address', 500),
+    customerTaxId: text(details.customerTaxId ?? '', 'Customer tax ID', 80),
+    shippingAddress: text(details.shippingAddress ?? '', 'Shipping address', 500),
+    purchaseOrderNumber: text(details.purchaseOrderNumber ?? '', 'Purchase order number', 100),
     invoiceNumber: text(details.invoiceNumber, 'Document number', 80),
     issueDate: text(details.issueDate, 'Issue date', 20),
+    supplyDate: text(details.supplyDate ?? details.issueDate, 'Supply date', 20),
     dueDate: text(details.dueDate, 'Due date', 20),
     validUntilDate: text(details.validUntilDate, 'Valid until date', 20),
+    paymentTerms: text(details.paymentTerms ?? '', 'Payment terms', 500),
+    paymentInstructions: text(details.paymentInstructions ?? '', 'Payment instructions', 1000),
+    deliveryTerms: text(details.deliveryTerms ?? '', 'Delivery terms', 500),
     currency,
-    taxRate: String(taxRate),
+    taxRate: isPartialTemplateDraft ? String(details.taxRate ?? '') : String(storedTaxRate),
+    taxLabel: text(details.taxLabel ?? 'VAT', 'Tax label', 40),
     notes: text(details.notes, 'Notes', 2000),
     customFields,
+  }
+  if (!isPartialTemplateDraft) {
+    const amountError = getAmountValidationError(items, normalizedDetails.taxRate, currency)
+    if (amountError) throw new Error(amountError)
   }
   return {
     id: typeof input.id === 'string' ? input.id : undefined,
     kind: input.kind,
     templateId: typeof input.templateId === 'string' ? input.templateId : null,
+    ...(templateLayoutPlanSnapshot !== undefined ? { templateLayoutPlanSnapshot } : {}),
     details: normalizedDetails,
     items,
+  }
+}
+
+/** Main-process safety check for fixed template table boundaries. The renderer also
+ * measures actual DOM row heights; this deterministic estimate protects IPC callers
+ * and stale/forged renderer measurements from issuing content beyond the saved grid. */
+function assertTemplateTableFits(items: LineItem[], layout: TemplateLayoutPlan | null): void {
+  const table = layout?.tableLayout
+  if (!table?.columns?.length || !Number.isFinite(table.endY) || !Number.isFinite(table.startY)) return
+
+  const headerTop = table.headerY ?? table.y ?? 0
+  const startY = !table.startY || table.headerHeight > 3 || table.startY - headerTop > 3.4
+    ? headerTop + 3.3
+    : table.startY
+  const availablePx = Math.max(0, (table.endY - startY) / 100 * 1120)
+  const tableWidthPx = 794 * ((table.width ?? 84) / 100)
+  const columnWidths = table.columns.map((column) => Math.max(1, tableWidthPx * (column.widthPercent / 100)))
+  const itemsWithColumns = items as (LineItem & { customColumns?: Record<string, string> })[]
+
+  const lineCount = (value: string, width: number): number => {
+    const charsPerLine = Math.max(1, Math.floor((width - 8) / 5.7))
+    return value.split(/\r?\n/).reduce((sum, paragraph) => {
+      if (!paragraph) return sum + 1
+      const words = paragraph.split(/\s+/)
+      let lines = 1
+      let used = 0
+      for (const word of words) {
+        const wordLines = Math.max(1, Math.ceil(word.length / charsPerLine))
+        if (wordLines > 1) {
+          if (used > 0) lines += 1
+          lines += wordLines - 1
+          used = word.length % charsPerLine
+        } else if (!used) {
+          used = word.length
+        } else if (used + 1 + word.length <= charsPerLine) {
+          used += 1 + word.length
+        } else {
+          lines += 1
+          used = word.length
+        }
+      }
+      return sum + lines
+    }, 0)
+  }
+
+  let usedPx = 0
+  for (const [rowIndex, item] of itemsWithColumns.entries()) {
+    let rowLines = 1
+    table.columns.forEach((column, columnIndex) => {
+      const role = column.role || inferTableColumnRole(column.label, column.key)
+      let value = ''
+      if (role === 'description') value = item.description || ''
+      else if (role === 'quantity') value = String(item.quantity ?? '')
+      else if (role === 'unit_price') value = String(item.unitPrice ?? '')
+      else if (role === 'total') value = calculateLineAmount(item, 'USD').toFixed(2)
+      else if (role === 'item_no') value = String(rowIndex + 1)
+      else value = item.customColumns?.[column.key] ?? item.customColumns?.[column.id] ?? ''
+      rowLines = Math.max(rowLines, lineCount(value, columnWidths[columnIndex]))
+    })
+    usedPx += Math.max(37, 12 + rowLines * 13.65)
+  }
+
+  if (usedPx > availablePx + 0.25) {
+    throw new Error('The line items exceed this template’s table boundary. Shorten an entry or remove a row before issuing.')
   }
 }
 
@@ -125,23 +274,56 @@ function toSavedInvoice(row: InvoiceRow, itemRows: ItemRow[]): SavedInvoice {
     }
   }
 
+  let templateLayoutPlanSnapshot: TemplateLayoutPlan | null | undefined
+  if (row.template_layout_plan != null) {
+    try {
+      templateLayoutPlanSnapshot = JSON.parse(row.template_layout_plan) as TemplateLayoutPlan | null
+    } catch {
+      templateLayoutPlanSnapshot = undefined
+    }
+  }
+
+  let invoiceMetadata: Partial<InvoiceDetails> & { draftItems?: unknown; draftTaxRate?: unknown } = {}
+  if (row.invoice_metadata) {
+    try {
+      const parsed = JSON.parse(row.invoice_metadata)
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) invoiceMetadata = parsed
+    } catch {
+      invoiceMetadata = {}
+    }
+  }
+
   const details: InvoiceDetails = {
     companyName: row.company_name,
     companyEmail: row.company_email,
+    companyPhone: invoiceMetadata.companyPhone || '',
     companyAddress: row.company_address,
+    companyTaxId: invoiceMetadata.companyTaxId || '',
+    companyRegistrationNumber: invoiceMetadata.companyRegistrationNumber || '',
     customerName: row.customer_name,
     customerEmail: row.customer_email,
+    customerPhone: invoiceMetadata.customerPhone || '',
     customerAddress: row.customer_address,
+    customerTaxId: invoiceMetadata.customerTaxId || '',
+    shippingAddress: invoiceMetadata.shippingAddress || '',
+    purchaseOrderNumber: invoiceMetadata.purchaseOrderNumber || '',
     invoiceNumber: row.invoice_number || '',
     issueDate: row.issue_date,
+    supplyDate: invoiceMetadata.supplyDate || row.issue_date,
     dueDate: row.due_date,
     validUntilDate: row.valid_until_date,
+    paymentTerms: invoiceMetadata.paymentTerms || '',
+    paymentInstructions: invoiceMetadata.paymentInstructions || '',
+    deliveryTerms: invoiceMetadata.deliveryTerms || '',
     currency: row.currency,
-    taxRate: String(row.tax_rate),
+    taxRate: row.status === 'draft' && row.template_id && typeof invoiceMetadata.draftTaxRate === 'string'
+      ? invoiceMetadata.draftTaxRate
+      : String(row.tax_rate),
+    taxLabel: invoiceMetadata.taxLabel || 'VAT',
     notes: row.notes,
     ...(customFields ? { customFields } : {}),
   }
-  const items = itemRows.map((item): LineItem => {
+  const storedItems = itemRows.map((item): LineItem => {
     let customColumns: Record<string, string> | undefined
     if (item.custom_columns) {
       try {
@@ -153,17 +335,25 @@ function toSavedInvoice(row: InvoiceRow, itemRows: ItemRow[]): SavedInvoice {
     return {
       id: item.id,
       description: item.description,
-      quantity: String(item.quantity),
-      unitPrice: String(item.unit_price),
+      quantity: quantityMicrosToString(item.quantity_micros),
+      unitPrice: moneyUnitsToString(item.unit_price_units, row.currency),
+      taxTreatment: (item.tax_treatment || 'invoice_rate') as LineItem['taxTreatment'],
+      ...(item.tax_rate !== null && item.tax_rate !== undefined ? { taxRate: item.tax_rate } : {}),
       ...(customColumns ? { customColumns } : {}),
     }
   })
-  const subtotal = roundMoney(items.reduce((sum, item) => sum + roundMoney(Number(item.quantity) * Number(item.unitPrice)), 0))
-  const tax = roundMoney(subtotal * (row.tax_rate / 100))
+  const items = row.status === 'draft' && row.template_id && Array.isArray(invoiceMetadata.draftItems)
+    ? invoiceMetadata.draftItems as LineItem[]
+    : storedItems
+  const totals = calculateInvoiceTotals(items, String(row.tax_rate), row.currency)
   return {
     id: row.id,
     kind: row.kind,
     templateId: row.template_id || null,
+    templateVersionId: row.template_version_id || null,
+    ...(row.template_layout_plan != null && templateLayoutPlanSnapshot !== undefined
+      ? { templateLayoutPlanSnapshot }
+      : {}),
     status: row.status,
     issuedAt: row.issued_at,
     voidedAt: row.voided_at,
@@ -171,9 +361,7 @@ function toSavedInvoice(row: InvoiceRow, itemRows: ItemRow[]): SavedInvoice {
     pdfPath: row.pdf_path,
     details,
     items,
-    subtotal,
-    tax,
-    total: roundMoney(subtotal + tax),
+    ...totals,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   }
@@ -207,6 +395,9 @@ function createCurrentTables(database: Database.Database): void {
       updated_at TEXT NOT NULL,
       custom_fields TEXT,
       template_id TEXT,
+      template_version_id TEXT,
+      template_layout_plan TEXT,
+      invoice_metadata TEXT,
       CHECK (
         (status = 'draft' AND invoice_number IS NULL AND issued_at IS NULL AND voided_at IS NULL)
         OR (status = 'issued' AND invoice_number IS NOT NULL AND issued_at IS NOT NULL AND voided_at IS NULL)
@@ -220,9 +411,11 @@ function createCurrentTables(database: Database.Database): void {
       invoice_id TEXT NOT NULL REFERENCES invoices(id) ON DELETE CASCADE,
       position INTEGER NOT NULL CHECK (position >= 0),
       description TEXT NOT NULL,
-      quantity REAL NOT NULL CHECK (quantity > 0),
-      unit_price REAL NOT NULL CHECK (unit_price >= 0),
+      quantity_micros INTEGER NOT NULL CHECK (typeof(quantity_micros) = 'integer' AND quantity_micros > 0 AND quantity_micros <= ${MAX_QUANTITY_MICROS}),
+      unit_price_units INTEGER NOT NULL CHECK (typeof(unit_price_units) = 'integer' AND unit_price_units >= 0 AND unit_price_units <= ${MAX_AMOUNT_UNITS}),
       custom_columns TEXT,
+      tax_treatment TEXT NOT NULL DEFAULT 'invoice_rate' CHECK (tax_treatment IN ('invoice_rate', 'custom_rate', 'zero_rated', 'exempt')),
+      tax_rate TEXT,
       PRIMARY KEY (invoice_id, id),
       UNIQUE(invoice_id, position)
     );
@@ -237,14 +430,18 @@ function createCurrentTables(database: Database.Database): void {
       id INTEGER PRIMARY KEY CHECK (id = 1),
       company_name TEXT NOT NULL DEFAULT '',
       company_email TEXT NOT NULL DEFAULT '',
+      company_phone TEXT NOT NULL DEFAULT '',
       company_address TEXT NOT NULL DEFAULT '',
+      company_tax_id TEXT NOT NULL DEFAULT '',
+      company_registration_number TEXT NOT NULL DEFAULT '',
       currency TEXT NOT NULL DEFAULT 'NGN' CHECK (length(currency) >= 2 AND length(currency) <= 5),
       tax_rate REAL NOT NULL DEFAULT 0 CHECK (tax_rate >= 0 AND tax_rate <= 100),
+      tax_label TEXT NOT NULL DEFAULT 'VAT',
       company_logo TEXT NOT NULL DEFAULT '',
       company_logo_scale INTEGER NOT NULL DEFAULT 100 CHECK (company_logo_scale BETWEEN 30 AND 300)
     );
     INSERT OR IGNORE INTO business_settings (id) VALUES (1);
-    CREATE TABLE IF NOT EXISTS document_defaults (id INTEGER PRIMARY KEY CHECK (id = 1), use_due_date INTEGER NOT NULL DEFAULT 0 CHECK (use_due_date IN (0, 1)), due_days INTEGER NOT NULL DEFAULT 30 CHECK (due_days BETWEEN 0 AND 365), use_valid_until INTEGER NOT NULL DEFAULT 0 CHECK (use_valid_until IN (0, 1)), valid_until_days INTEGER NOT NULL DEFAULT 30 CHECK (valid_until_days BETWEEN 0 AND 365), default_notes TEXT NOT NULL DEFAULT '', apply_default_tax INTEGER NOT NULL DEFAULT 1 CHECK (apply_default_tax IN (0, 1)));
+    CREATE TABLE IF NOT EXISTS document_defaults (id INTEGER PRIMARY KEY CHECK (id = 1), use_due_date INTEGER NOT NULL DEFAULT 1 CHECK (use_due_date IN (0, 1)), due_days INTEGER NOT NULL DEFAULT 30 CHECK (due_days BETWEEN 0 AND 365), use_valid_until INTEGER NOT NULL DEFAULT 1 CHECK (use_valid_until IN (0, 1)), valid_until_days INTEGER NOT NULL DEFAULT 30 CHECK (valid_until_days BETWEEN 0 AND 365), default_notes TEXT NOT NULL DEFAULT '', apply_default_tax INTEGER NOT NULL DEFAULT 1 CHECK (apply_default_tax IN (0, 1)));
     INSERT OR IGNORE INTO document_defaults (id) VALUES (1);
     CREATE TABLE IF NOT EXISTS security_settings (id INTEGER PRIMARY KEY CHECK (id = 1), os_lock_enabled INTEGER NOT NULL DEFAULT 0 CHECK (os_lock_enabled IN (0, 1)), credential_id TEXT, public_key TEXT, algorithm INTEGER, signature_count INTEGER NOT NULL DEFAULT 0 CHECK (signature_count >= 0), CHECK ((os_lock_enabled = 0) OR (credential_id IS NOT NULL AND public_key IS NOT NULL AND algorithm IS NOT NULL)));
     INSERT OR IGNORE INTO security_settings (id) VALUES (1);
@@ -270,10 +467,162 @@ function createCurrentTables(database: Database.Database): void {
       updated_at TEXT NOT NULL,
       ocr_data TEXT,
       layout_plan TEXT,
-      is_preset INTEGER NOT NULL DEFAULT 1
+      is_preset INTEGER NOT NULL DEFAULT 1,
+      current_version_id TEXT,
+      deleted_at TEXT
     );
     CREATE INDEX IF NOT EXISTS document_templates_kind_name_idx ON document_templates(kind, name COLLATE NOCASE);
+    CREATE TABLE IF NOT EXISTS document_template_versions (
+      id TEXT PRIMARY KEY,
+      template_id TEXT NOT NULL,
+      version_number INTEGER NOT NULL CHECK (version_number > 0),
+      kind TEXT NOT NULL CHECK (kind IN ('commercial', 'proforma', 'other')),
+      name TEXT NOT NULL,
+      file_name TEXT NOT NULL,
+      mime_type TEXT NOT NULL CHECK (mime_type IN ('application/pdf', 'image/jpeg', 'image/png')),
+      content BLOB NOT NULL CHECK (length(content) BETWEEN 1 AND 26214400),
+      updated_at TEXT NOT NULL,
+      ocr_data TEXT,
+      layout_plan TEXT,
+      is_preset INTEGER NOT NULL DEFAULT 1 CHECK (is_preset IN (0, 1)),
+      UNIQUE(template_id, version_number)
+    );
+    CREATE INDEX IF NOT EXISTS document_template_versions_template_idx ON document_template_versions(template_id, version_number DESC);
   `)
+  database.exec(`
+    CREATE TRIGGER IF NOT EXISTS invoices_require_real_issue_names_insert
+    BEFORE INSERT ON invoices
+    WHEN NEW.status = 'issued' AND (
+      lower(trim(NEW.company_name)) IN ('', 'business', 'customer', 'assigned when issued') OR
+      lower(trim(NEW.customer_name)) IN ('', 'business', 'customer', 'assigned when issued')
+    )
+    BEGIN
+      SELECT RAISE(ABORT, 'Issued documents need valid business and customer names.');
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS invoices_require_real_issue_names_update
+    BEFORE UPDATE OF status, company_name, customer_name ON invoices
+    WHEN NEW.status = 'issued' AND (
+      lower(trim(NEW.company_name)) IN ('', 'business', 'customer', 'assigned when issued') OR
+      lower(trim(NEW.customer_name)) IN ('', 'business', 'customer', 'assigned when issued')
+    )
+    BEGIN
+      SELECT RAISE(ABORT, 'Issued documents need valid business and customer names.');
+    END;
+  `)
+}
+
+function migrateInvoiceItemMoneyV15(database: Database.Database): void {
+  const columns = new Set((database.pragma('table_info(invoice_items)') as { name: string }[]).map((column) => column.name))
+  if (columns.has('quantity_micros') && columns.has('unit_price_units')) return
+
+  database.exec('BEGIN IMMEDIATE')
+  try {
+    database.exec(`
+      DROP INDEX IF EXISTS invoice_items_invoice_idx;
+      ALTER TABLE invoice_items RENAME TO invoice_items_legacy_money;
+      CREATE TABLE invoice_items (
+        id TEXT NOT NULL,
+        invoice_id TEXT NOT NULL REFERENCES invoices(id) ON DELETE CASCADE,
+        position INTEGER NOT NULL CHECK (position >= 0),
+        description TEXT NOT NULL,
+        quantity_micros INTEGER NOT NULL CHECK (typeof(quantity_micros) = 'integer' AND quantity_micros > 0 AND quantity_micros <= ${MAX_QUANTITY_MICROS}),
+        unit_price_units INTEGER NOT NULL CHECK (typeof(unit_price_units) = 'integer' AND unit_price_units >= 0 AND unit_price_units <= ${MAX_AMOUNT_UNITS}),
+        custom_columns TEXT,
+        tax_treatment TEXT NOT NULL DEFAULT 'invoice_rate' CHECK (tax_treatment IN ('invoice_rate', 'custom_rate', 'zero_rated', 'exempt')),
+        tax_rate TEXT,
+        PRIMARY KEY (invoice_id, id),
+        UNIQUE(invoice_id, position)
+      );
+    `)
+    const oldRows = database.prepare(`
+      SELECT item.id, item.invoice_id, item.position, item.description, item.quantity, item.unit_price, item.custom_columns, invoice.currency
+      FROM invoice_items_legacy_money AS item
+      JOIN invoices AS invoice ON invoice.id = item.invoice_id
+      ORDER BY item.invoice_id, item.position
+    `).all() as { id: string; invoice_id: string; position: number; description: string; quantity: number; unit_price: number; custom_columns: string | null; currency: string }[]
+    const insert = database.prepare(`
+      INSERT INTO invoice_items (id, invoice_id, position, description, quantity_micros, unit_price_units, custom_columns)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `)
+    for (const row of oldRows) {
+      insert.run(
+        row.id,
+        row.invoice_id,
+        row.position,
+        row.description,
+        legacyQuantityToMicros(row.quantity),
+        legacyAmountToUnits(row.unit_price, row.currency),
+        row.custom_columns,
+      )
+    }
+    database.exec(`
+      DROP TABLE invoice_items_legacy_money;
+      CREATE INDEX IF NOT EXISTS invoice_items_invoice_idx ON invoice_items(invoice_id, position);
+    `)
+    database.exec('COMMIT')
+  } catch (error) {
+    database.exec('ROLLBACK')
+    throw error
+  }
+}
+
+function createTemplateVersionSnapshot(database: Database.Database, templateId: string, now: string): string {
+  const template = database.prepare(`
+    SELECT kind, name, file_name, mime_type, content, ocr_data, layout_plan, is_preset
+    FROM document_templates WHERE id = ? AND deleted_at IS NULL
+  `).get(templateId) as {
+    kind: TemplateKind; name: string; file_name: string; mime_type: string; content: Buffer
+    ocr_data: string | null; layout_plan: string | null; is_preset: number
+  } | undefined
+  if (!template) throw new Error('This template is no longer available.')
+  const versionNumber = (database.prepare('SELECT COALESCE(MAX(version_number), 0) + 1 AS next FROM document_template_versions WHERE template_id = ?').get(templateId) as { next: number }).next
+  const versionId = randomUUID()
+  database.prepare(`
+    INSERT INTO document_template_versions
+      (id, template_id, version_number, kind, name, file_name, mime_type, content, updated_at, ocr_data, layout_plan, is_preset)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(versionId, templateId, versionNumber, template.kind, template.name, template.file_name, template.mime_type, template.content, now, template.ocr_data, template.layout_plan, template.is_preset)
+  database.prepare('UPDATE document_templates SET current_version_id = ? WHERE id = ?').run(versionId, templateId)
+  return versionId
+}
+
+function migrateTemplateVersions(database: Database.Database): void {
+  const invoiceColumns = database.pragma('table_info(invoices)') as { name: string }[]
+  if (!invoiceColumns.some((column) => column.name === 'template_version_id')) database.exec('ALTER TABLE invoices ADD COLUMN template_version_id TEXT')
+  const templateColumns = database.pragma('table_info(document_templates)') as { name: string }[]
+  if (!templateColumns.some((column) => column.name === 'current_version_id')) database.exec('ALTER TABLE document_templates ADD COLUMN current_version_id TEXT')
+  if (!templateColumns.some((column) => column.name === 'deleted_at')) database.exec('ALTER TABLE document_templates ADD COLUMN deleted_at TEXT')
+  database.exec(`
+    CREATE TABLE IF NOT EXISTS document_template_versions (
+      id TEXT PRIMARY KEY,
+      template_id TEXT NOT NULL,
+      version_number INTEGER NOT NULL CHECK (version_number > 0),
+      kind TEXT NOT NULL CHECK (kind IN ('commercial', 'proforma', 'other')),
+      name TEXT NOT NULL,
+      file_name TEXT NOT NULL,
+      mime_type TEXT NOT NULL CHECK (mime_type IN ('application/pdf', 'image/jpeg', 'image/png')),
+      content BLOB NOT NULL CHECK (length(content) BETWEEN 1 AND 26214400),
+      updated_at TEXT NOT NULL,
+      ocr_data TEXT,
+      layout_plan TEXT,
+      is_preset INTEGER NOT NULL DEFAULT 1 CHECK (is_preset IN (0, 1)),
+      UNIQUE(template_id, version_number)
+    );
+    CREATE INDEX IF NOT EXISTS document_template_versions_template_idx ON document_template_versions(template_id, version_number DESC);
+  `)
+  database.transaction(() => {
+    const unversionedTemplates = database.prepare('SELECT id FROM document_templates WHERE current_version_id IS NULL AND deleted_at IS NULL').all() as { id: string }[]
+    for (const template of unversionedTemplates) createTemplateVersionSnapshot(database, template.id, new Date().toISOString())
+    database.prepare(`
+      UPDATE invoices
+      SET template_version_id = (
+        SELECT current_version_id FROM document_templates WHERE document_templates.id = invoices.template_id
+      )
+      WHERE template_id IS NOT NULL AND template_version_id IS NULL
+    `).run()
+    database.pragma(`user_version = ${schemaVersion}`)
+  })()
 }
 
 function migrateV1ToV2(database: Database.Database): void {
@@ -298,8 +647,8 @@ function migrateV1ToV2(database: Database.Database): void {
       ) SELECT id, kind, 'draft', company_name, company_email, company_address, customer_name, customer_email,
         customer_address, NULL, issue_date, due_date, currency, tax_rate, notes,
         NULL, NULL, NULL, created_at, updated_at FROM invoices_v1;
-      INSERT INTO invoice_items (id, invoice_id, position, description, quantity, unit_price)
-        SELECT id, invoice_id, position, description, quantity, unit_price FROM invoice_items_v1;
+      INSERT INTO invoice_items (id, invoice_id, position, description, quantity_micros, unit_price_units)
+        SELECT id, invoice_id, position, description, round(quantity * 1000000), round(unit_price * 1000) FROM invoice_items_v1;
       DROP TABLE invoice_items_v1;
       DROP TABLE invoices_v1;
       UPDATE sequences SET current_value = 0;
@@ -329,6 +678,10 @@ function initialize(database: Database.Database): void {
     const businessColumns = database.pragma('table_info(business_settings)') as { name: string }[]
     if (!businessColumns.some((column) => column.name === 'company_logo')) database.exec("ALTER TABLE business_settings ADD COLUMN company_logo TEXT NOT NULL DEFAULT ''")
     if (!businessColumns.some((column) => column.name === 'company_logo_scale')) database.exec("ALTER TABLE business_settings ADD COLUMN company_logo_scale INTEGER NOT NULL DEFAULT 100")
+    if (!businessColumns.some((column) => column.name === 'company_phone')) database.exec("ALTER TABLE business_settings ADD COLUMN company_phone TEXT NOT NULL DEFAULT ''")
+    if (!businessColumns.some((column) => column.name === 'company_tax_id')) database.exec("ALTER TABLE business_settings ADD COLUMN company_tax_id TEXT NOT NULL DEFAULT ''")
+    if (!businessColumns.some((column) => column.name === 'company_registration_number')) database.exec("ALTER TABLE business_settings ADD COLUMN company_registration_number TEXT NOT NULL DEFAULT ''")
+    if (!businessColumns.some((column) => column.name === 'tax_label')) database.exec("ALTER TABLE business_settings ADD COLUMN tax_label TEXT NOT NULL DEFAULT 'VAT'")
     const templateColumns = database.pragma('table_info(document_templates)') as { name: string }[]
     if (!templateColumns.some((column) => column.name === 'ocr_data')) database.exec("ALTER TABLE document_templates ADD COLUMN ocr_data TEXT")
     if (!templateColumns.some((column) => column.name === 'layout_plan')) database.exec("ALTER TABLE document_templates ADD COLUMN layout_plan TEXT")
@@ -336,16 +689,32 @@ function initialize(database: Database.Database): void {
     const invoiceColumns = database.pragma('table_info(invoices)') as { name: string }[]
     if (!invoiceColumns.some((column) => column.name === 'custom_fields')) database.exec("ALTER TABLE invoices ADD COLUMN custom_fields TEXT")
     if (!invoiceColumns.some((column) => column.name === 'template_id')) database.exec("ALTER TABLE invoices ADD COLUMN template_id TEXT")
+    if (!invoiceColumns.some((column) => column.name === 'template_layout_plan')) database.exec("ALTER TABLE invoices ADD COLUMN template_layout_plan TEXT")
+    if (!invoiceColumns.some((column) => column.name === 'invoice_metadata')) database.exec("ALTER TABLE invoices ADD COLUMN invoice_metadata TEXT")
+    database.exec(`
+      UPDATE invoices
+      SET template_layout_plan = COALESCE(
+        (SELECT layout_plan FROM document_templates WHERE document_templates.id = invoices.template_id),
+        'null'
+      )
+      WHERE template_id IS NOT NULL AND template_layout_plan IS NULL
+    `)
     const itemColumns = database.pragma('table_info(invoice_items)') as { name: string }[]
     if (!itemColumns.some((column) => column.name === 'custom_columns')) database.exec("ALTER TABLE invoice_items ADD COLUMN custom_columns TEXT")
+    if (!itemColumns.some((column) => column.name === 'tax_treatment')) database.exec("ALTER TABLE invoice_items ADD COLUMN tax_treatment TEXT NOT NULL DEFAULT 'invoice_rate'")
+    if (!itemColumns.some((column) => column.name === 'tax_rate')) database.exec('ALTER TABLE invoice_items ADD COLUMN tax_rate TEXT')
     if (hasInvoices && currentVersion < 3) database.exec('ALTER TABLE invoices ADD COLUMN pdf_path TEXT')
     if (hasInvoices && currentVersion < 8) {
       if (!invoiceColumns.some((column) => column.name === 'valid_until_date')) database.exec("ALTER TABLE invoices ADD COLUMN valid_until_date TEXT NOT NULL DEFAULT ''")
       const defaultsColumns = database.pragma('table_info(document_defaults)') as { name: string }[]
-      if (!defaultsColumns.some((column) => column.name === 'use_due_date')) database.exec('ALTER TABLE document_defaults ADD COLUMN use_due_date INTEGER NOT NULL DEFAULT 0 CHECK (use_due_date IN (0, 1))')
-      if (!defaultsColumns.some((column) => column.name === 'use_valid_until')) database.exec('ALTER TABLE document_defaults ADD COLUMN use_valid_until INTEGER NOT NULL DEFAULT 0 CHECK (use_valid_until IN (0, 1))')
+      if (!defaultsColumns.some((column) => column.name === 'use_due_date')) database.exec('ALTER TABLE document_defaults ADD COLUMN use_due_date INTEGER NOT NULL DEFAULT 1 CHECK (use_due_date IN (0, 1))')
+      if (!defaultsColumns.some((column) => column.name === 'use_valid_until')) database.exec('ALTER TABLE document_defaults ADD COLUMN use_valid_until INTEGER NOT NULL DEFAULT 1 CHECK (use_valid_until IN (0, 1))')
       if (!defaultsColumns.some((column) => column.name === 'valid_until_days')) database.exec('ALTER TABLE document_defaults ADD COLUMN valid_until_days INTEGER NOT NULL DEFAULT 30 CHECK (valid_until_days BETWEEN 0 AND 365)')
     }
+
+    if (!invoiceColumns.some((column) => column.name === 'template_version_id')) database.exec('ALTER TABLE invoices ADD COLUMN template_version_id TEXT')
+    if (!templateColumns.some((column) => column.name === 'current_version_id')) database.exec('ALTER TABLE document_templates ADD COLUMN current_version_id TEXT')
+    if (!templateColumns.some((column) => column.name === 'deleted_at')) database.exec('ALTER TABLE document_templates ADD COLUMN deleted_at TEXT')
 
     // Migration to version 11: relax currency CHECK constraints to allow all global ISO currencies
     const bSettingsSql = (database.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='business_settings'").get() as { sql: string } | undefined)?.sql || ''
@@ -355,14 +724,18 @@ function initialize(database: Database.Database): void {
           id INTEGER PRIMARY KEY CHECK (id = 1),
           company_name TEXT NOT NULL DEFAULT '',
           company_email TEXT NOT NULL DEFAULT '',
+          company_phone TEXT NOT NULL DEFAULT '',
           company_address TEXT NOT NULL DEFAULT '',
+          company_tax_id TEXT NOT NULL DEFAULT '',
+          company_registration_number TEXT NOT NULL DEFAULT '',
           currency TEXT NOT NULL DEFAULT 'NGN' CHECK (length(currency) >= 2 AND length(currency) <= 5),
           tax_rate REAL NOT NULL DEFAULT 0 CHECK (tax_rate >= 0 AND tax_rate <= 100),
+          tax_label TEXT NOT NULL DEFAULT 'VAT',
           company_logo TEXT NOT NULL DEFAULT '',
           company_logo_scale INTEGER NOT NULL DEFAULT 100 CHECK (company_logo_scale BETWEEN 30 AND 300)
         );
-        INSERT INTO business_settings_new (id, company_name, company_email, company_address, currency, tax_rate, company_logo, company_logo_scale)
-          SELECT id, company_name, company_email, company_address, currency, tax_rate, company_logo, company_logo_scale FROM business_settings;
+        INSERT INTO business_settings_new (id, company_name, company_email, company_phone, company_address, company_tax_id, company_registration_number, currency, tax_rate, tax_label, company_logo, company_logo_scale)
+          SELECT id, company_name, company_email, company_phone, company_address, company_tax_id, company_registration_number, currency, tax_rate, tax_label, company_logo, company_logo_scale FROM business_settings;
         DROP TABLE business_settings;
         ALTER TABLE business_settings_new RENAME TO business_settings;
       `)
@@ -397,14 +770,16 @@ function initialize(database: Database.Database): void {
           updated_at TEXT NOT NULL,
           custom_fields TEXT,
           template_id TEXT,
+          template_layout_plan TEXT,
+          invoice_metadata TEXT,
           CHECK (
             (status = 'draft' AND invoice_number IS NULL AND issued_at IS NULL AND voided_at IS NULL)
             OR (status = 'issued' AND invoice_number IS NOT NULL AND issued_at IS NOT NULL AND voided_at IS NULL)
             OR (status = 'void' AND invoice_number IS NOT NULL AND issued_at IS NOT NULL AND voided_at IS NOT NULL AND void_reason IS NOT NULL)
           )
         );
-        INSERT INTO invoices_new (id, kind, status, company_name, company_email, company_address, customer_name, customer_email, customer_address, invoice_number, issue_date, due_date, valid_until_date, currency, tax_rate, notes, issued_at, voided_at, void_reason, pdf_path, created_at, updated_at, custom_fields, template_id)
-          SELECT id, kind, status, company_name, company_email, company_address, customer_name, customer_email, customer_address, invoice_number, issue_date, due_date, COALESCE(valid_until_date, ''), currency, tax_rate, notes, issued_at, voided_at, void_reason, pdf_path, created_at, updated_at, custom_fields, template_id FROM invoices;
+        INSERT INTO invoices_new (id, kind, status, company_name, company_email, company_address, customer_name, customer_email, customer_address, invoice_number, issue_date, due_date, valid_until_date, currency, tax_rate, notes, issued_at, voided_at, void_reason, pdf_path, created_at, updated_at, custom_fields, template_id, template_layout_plan, invoice_metadata)
+          SELECT id, kind, status, company_name, company_email, company_address, customer_name, customer_email, customer_address, invoice_number, issue_date, due_date, COALESCE(valid_until_date, ''), currency, tax_rate, notes, issued_at, voided_at, void_reason, pdf_path, created_at, updated_at, custom_fields, template_id, template_layout_plan, invoice_metadata FROM invoices;
         DROP TABLE invoices;
         ALTER TABLE invoices_new RENAME TO invoices;
       `)
@@ -413,6 +788,8 @@ function initialize(database: Database.Database): void {
 
     database.pragma(`user_version = ${schemaVersion}`)
   }
+  migrateTemplateVersions(database)
+  migrateInvoiceItemMoneyV15(database)
   const violations = database.pragma('foreign_key_check') as unknown[]
   if (violations.length) throw new Error('The local invoice database contains invalid linked records.')
 }
@@ -530,7 +907,7 @@ export function createDocumentStore(getUserDataPath: () => string) {
   }
 
   const getItems = (db: Database.Database, invoiceId: string): ItemRow[] => db.prepare(
-    'SELECT id, description, quantity, unit_price, custom_columns FROM invoice_items WHERE invoice_id = ? ORDER BY position',
+    'SELECT item.id, item.description, item.quantity_micros, item.unit_price_units, item.custom_columns, item.tax_treatment, item.tax_rate FROM invoice_items AS item WHERE item.invoice_id = ? ORDER BY item.position',
   ).all(invoiceId) as ItemRow[]
 
   const readInvoice = (db: Database.Database, id: string): SavedInvoice => {
@@ -539,47 +916,91 @@ export function createDocumentStore(getUserDataPath: () => string) {
     return toSavedInvoice(row, getItems(db, id))
   }
 
-  const replaceItems = (db: Database.Database, invoiceId: string, items: LineItem[]): void => {
+  const replaceItems = (db: Database.Database, invoiceId: string, items: LineItem[], currency: string): void => {
     db.prepare('DELETE FROM invoice_items WHERE invoice_id = ?').run(invoiceId)
-    const insertItem = db.prepare('INSERT INTO invoice_items (id, invoice_id, position, description, quantity, unit_price, custom_columns) VALUES (?, ?, ?, ?, ?, ?, ?)')
-    items.forEach((item, position) => insertItem.run(
-      item.id,
-      invoiceId,
-      position,
-      item.description,
-      Number(item.quantity),
-      Number(item.unitPrice),
-      item.customColumns ? JSON.stringify(item.customColumns) : null,
-    ))
+    const insertItem = db.prepare('INSERT INTO invoice_items (id, invoice_id, position, description, quantity_micros, unit_price_units, custom_columns, tax_treatment, tax_rate) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    items.forEach((item, position) => {
+      let quantityMicros = 1_000_000n
+      let unitPriceUnits = 0n
+      try { quantityMicros = parseQuantityMicros(item.quantity) } catch { /* preserve partial draft in metadata */ }
+      try { unitPriceUnits = parseMoneyUnits(item.unitPrice, currency) } catch { /* preserve partial draft in metadata */ }
+      insertItem.run(
+        item.id,
+        invoiceId,
+        position,
+        item.description,
+        Number(quantityMicros),
+        Number(unitPriceUnits),
+        item.customColumns ? JSON.stringify(item.customColumns) : null,
+        item.taxTreatment || 'invoice_rate',
+        item.taxTreatment === 'custom_rate' ? item.taxRate || '0' : null,
+      )
+    })
   }
 
   const persistInvoice = (db: Database.Database, input: InvoiceDraftInput, status: 'draft' | 'issued', now: Date, invoiceNumber: string | null, issuedAt: string | null): SavedInvoice => {
     const existing = input.id ? db.prepare('SELECT * FROM invoices WHERE id = ?').get(input.id) as InvoiceRow | undefined : undefined
     if (existing && existing.kind !== input.kind) throw new Error('An invoice type cannot be changed after saving.')
     if (existing && existing.status !== 'draft') throw new Error('Issued documents cannot be edited.')
+    if (existing && (existing.template_id || null) !== (input.templateId || null)) {
+      throw new Error('A saved document must keep its original entry mode. Delete the draft and start a new document to use another mode.')
+    }
+    let templateVersionId = existing?.template_version_id || null
+    if (input.templateId && !templateVersionId) {
+      const template = db.prepare('SELECT current_version_id, deleted_at FROM document_templates WHERE id = ?').get(input.templateId) as { current_version_id: string | null; deleted_at: string | null } | undefined
+      if (!template || (!existing && template.deleted_at)) throw new Error('This template is no longer available. Choose an active template and start a new document.')
+      templateVersionId = template.current_version_id
+      if (!templateVersionId) templateVersionId = createTemplateVersionSnapshot(db, input.templateId, now.toISOString())
+    }
     const id = existing?.id || randomUUID()
     const createdAt = existing?.created_at || now.toISOString()
     const details = input.details
     db.prepare(`INSERT INTO invoices (
       id, kind, status, company_name, company_email, company_address, customer_name, customer_email,
       customer_address, invoice_number, issue_date, due_date, valid_until_date, currency, tax_rate, notes, issued_at,
-      voided_at, void_reason, created_at, updated_at, custom_fields, template_id
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?)
+      voided_at, void_reason, created_at, updated_at, custom_fields, template_id, template_version_id, template_layout_plan, invoice_metadata
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET status=excluded.status, company_name=excluded.company_name,
       company_email=excluded.company_email, company_address=excluded.company_address,
       customer_name=excluded.customer_name, customer_email=excluded.customer_email,
       customer_address=excluded.customer_address, invoice_number=excluded.invoice_number,
       issue_date=excluded.issue_date, due_date=excluded.due_date, valid_until_date=excluded.valid_until_date, currency=excluded.currency,
       tax_rate=excluded.tax_rate, notes=excluded.notes, issued_at=excluded.issued_at,
-      updated_at=excluded.updated_at, custom_fields=excluded.custom_fields, template_id=excluded.template_id`).run(
+      updated_at=excluded.updated_at, custom_fields=excluded.custom_fields, template_id=excluded.template_id, template_version_id=excluded.template_version_id,
+      template_layout_plan=excluded.template_layout_plan, invoice_metadata=excluded.invoice_metadata`).run(
       id, input.kind, status, details.companyName, details.companyEmail, details.companyAddress,
       details.customerName, details.customerEmail, details.customerAddress, invoiceNumber,
-      details.issueDate, details.dueDate, details.validUntilDate, details.currency, Number(details.taxRate), details.notes,
+      details.issueDate, details.dueDate, details.validUntilDate, details.currency,
+      Number.isFinite(Number(details.taxRate)) && Number(details.taxRate) >= 0 && Number(details.taxRate) <= 100
+        ? Number(details.taxRate)
+        : 0,
+      details.notes,
       issuedAt, createdAt, now.toISOString(),
       details.customFields ? JSON.stringify(details.customFields) : null,
       input.templateId || null,
+      templateVersionId,
+      input.templateLayoutPlanSnapshot !== undefined
+        ? JSON.stringify(input.templateLayoutPlanSnapshot)
+        : existing?.template_layout_plan || null,
+      JSON.stringify({
+        companyPhone: details.companyPhone,
+        companyTaxId: details.companyTaxId,
+        companyRegistrationNumber: details.companyRegistrationNumber,
+        customerPhone: details.customerPhone,
+        customerTaxId: details.customerTaxId,
+        shippingAddress: details.shippingAddress,
+        purchaseOrderNumber: details.purchaseOrderNumber,
+        supplyDate: details.supplyDate,
+        paymentTerms: details.paymentTerms,
+        paymentInstructions: details.paymentInstructions,
+        deliveryTerms: details.deliveryTerms,
+        taxLabel: details.taxLabel,
+        ...(status === 'draft' && input.templateId
+          ? { draftItems: input.items, draftTaxRate: details.taxRate }
+          : {}),
+      }),
     )
-    replaceItems(db, id, input.items)
+    replaceItems(db, id, input.items, details.currency)
     return readInvoice(db, id)
   }
 
@@ -592,16 +1013,24 @@ export function createDocumentStore(getUserDataPath: () => string) {
     initialize(): void { getDatabase() },
 
     reset(): void {
-      const path = getDatabasePath()
-      if (database?.open) {
-        try { database.pragma('wal_checkpoint(TRUNCATE)') } catch {}
-        try { database.close() } catch {}
-      }
-      database = undefined
-      rmSync(`${path}-wal`, { force: true })
-      rmSync(`${path}-shm`, { force: true })
-      rmSync(path, { force: true })
-      getDatabase()
+      const db = getDatabase()
+      db.pragma('secure_delete = ON')
+      db.transaction(() => {
+        db.prepare('DELETE FROM invoice_items').run()
+        db.prepare('DELETE FROM invoices').run()
+        db.prepare('DELETE FROM sequences').run()
+        db.prepare('DELETE FROM document_template_versions').run()
+        db.prepare('DELETE FROM document_templates').run()
+        db.prepare(`UPDATE business_settings SET
+          company_name = '', company_email = '', company_phone = '', company_address = '',
+          company_tax_id = '', company_registration_number = '', currency = 'NGN',
+          tax_rate = 0, tax_label = 'VAT', company_logo = '', company_logo_scale = 100
+          WHERE id = 1`).run()
+        db.prepare(`UPDATE document_defaults SET
+          use_due_date = 1, due_days = 30, use_valid_until = 1, valid_until_days = 30,
+          default_notes = '', apply_default_tax = 1 WHERE id = 1`).run()
+      })()
+      db.pragma('wal_checkpoint(TRUNCATE)')
     },
 
     getAppearanceSettings(): AppearanceSettings {
@@ -660,15 +1089,19 @@ export function createDocumentStore(getUserDataPath: () => string) {
       return { useDueDate: input.useDueDate, dueDays, useValidUntil: input.useValidUntil, validUntilDays, defaultNotes, applyDefaultTax: input.applyDefaultTax }
     },
     getBusinessSettings(): BusinessSettings {
-      const row = getDatabase().prepare('SELECT company_name, company_email, company_address, currency, tax_rate, company_logo, company_logo_scale FROM business_settings WHERE id = 1').get() as {
-        company_name: string; company_email: string; company_address: string; currency: string; tax_rate: number; company_logo?: string; company_logo_scale?: number
+      const row = getDatabase().prepare('SELECT company_name, company_email, company_phone, company_address, company_tax_id, company_registration_number, currency, tax_rate, tax_label, company_logo, company_logo_scale FROM business_settings WHERE id = 1').get() as {
+        company_name: string; company_email: string; company_phone: string; company_address: string; company_tax_id: string; company_registration_number: string; currency: string; tax_rate: number; tax_label: string; company_logo?: string; company_logo_scale?: number
       }
       return {
         companyName: row.company_name,
         companyEmail: row.company_email,
+        companyPhone: row.company_phone,
         companyAddress: row.company_address,
+        companyTaxId: row.company_tax_id,
+        companyRegistrationNumber: row.company_registration_number,
         currency: row.currency,
         taxRate: String(row.tax_rate),
+        taxLabel: row.tax_label || 'VAT',
         companyLogo: row.company_logo || '',
         companyLogoScale: row.company_logo_scale ?? 100,
       }
@@ -679,11 +1112,15 @@ export function createDocumentStore(getUserDataPath: () => string) {
       const input = raw as Partial<BusinessSettings>
       const companyName = text(input.companyName, 'Business name', 200)
       const companyEmail = text(input.companyEmail, 'Business email', 254)
+      const companyPhone = text(input.companyPhone ?? '', 'Business phone', 40)
       const companyAddress = text(input.companyAddress, 'Business address', 500)
+      const companyTaxId = text(input.companyTaxId ?? '', 'Business tax ID', 80)
+      const companyRegistrationNumber = text(input.companyRegistrationNumber ?? '', 'Business registration number', 100)
       const currency = text(input.currency, 'Currency', 5, true).toUpperCase()
       if (!isValidCurrency(currency)) throw new Error(`Unsupported currency '${currency}'.`)
       const taxRate = Number(input.taxRate)
       if (!Number.isFinite(taxRate) || taxRate < 0 || taxRate > 100) throw new Error('Tax rate must be between 0 and 100%.')
+      const taxLabel = text(input.taxLabel ?? 'VAT', 'Tax label', 40)
       let companyLogo = ''
       if (typeof input.companyLogo === 'string') {
         if (input.companyLogo.length > 7000000) throw new Error('Company logo file is too large (max 5 MB).')
@@ -693,8 +1130,8 @@ export function createDocumentStore(getUserDataPath: () => string) {
       if (typeof input.companyLogoScale === 'number' && Number.isFinite(input.companyLogoScale)) {
         companyLogoScale = Math.max(30, Math.min(300, Math.round(input.companyLogoScale)))
       }
-      getDatabase().prepare('UPDATE business_settings SET company_name = ?, company_email = ?, company_address = ?, currency = ?, tax_rate = ?, company_logo = ?, company_logo_scale = ? WHERE id = 1').run(companyName, companyEmail, companyAddress, currency, taxRate, companyLogo, companyLogoScale)
-      return { companyName, companyEmail, companyAddress, currency, taxRate: String(taxRate), companyLogo, companyLogoScale }
+      getDatabase().prepare('UPDATE business_settings SET company_name = ?, company_email = ?, company_phone = ?, company_address = ?, company_tax_id = ?, company_registration_number = ?, currency = ?, tax_rate = ?, tax_label = ?, company_logo = ?, company_logo_scale = ? WHERE id = 1').run(companyName, companyEmail, companyPhone, companyAddress, companyTaxId, companyRegistrationNumber, currency, taxRate, taxLabel, companyLogo, companyLogoScale)
+      return { companyName, companyEmail, companyPhone, companyAddress, companyTaxId, companyRegistrationNumber, currency, taxRate: String(taxRate), taxLabel, companyLogo, companyLogoScale }
     },
 
     async backupTo(destination: string): Promise<void> {
@@ -734,9 +1171,11 @@ export function createDocumentStore(getUserDataPath: () => string) {
           if (appId !== 0 && appId !== pointOneApplicationId) throw new Error('This database backup belongs to another application.')
           const columns = (table: string) => new Set((db.pragma(`table_info(${table})`) as { name: string }[]).map(column => column.name))
           const requiredColumns: Record<string, string[]> = version === schemaVersion ? {
-            invoices: ['id', 'kind', 'status', 'company_name', 'customer_name', 'invoice_number', 'issue_date', 'due_date', 'currency', 'tax_rate', 'notes', 'created_at', 'updated_at', 'issued_at', 'voided_at', 'void_reason'],
-            invoice_items: ['id', 'invoice_id', 'position', 'description', 'quantity', 'unit_price'],
+            invoices: ['id', 'kind', 'status', 'company_name', 'customer_name', 'invoice_number', 'issue_date', 'due_date', 'currency', 'tax_rate', 'notes', 'created_at', 'updated_at', 'issued_at', 'voided_at', 'void_reason', 'template_id', 'template_version_id'],
+            invoice_items: ['id', 'invoice_id', 'position', 'description', 'quantity_micros', 'unit_price_units', 'tax_treatment', 'tax_rate'],
             sequences: ['kind', 'year', 'current_value'],
+            document_template_versions: ['id', 'template_id', 'version_number', 'kind', 'name', 'file_name', 'mime_type', 'content', 'updated_at'],
+            document_templates: ['id', 'current_version_id', 'deleted_at'],
           } : {
             invoices: ['id', 'kind', 'status'],
             invoice_items: ['invoice_id'],
@@ -751,7 +1190,19 @@ export function createDocumentStore(getUserDataPath: () => string) {
           if (version !== schemaVersion) return
           const invalidRows = db.prepare(`SELECT
             (SELECT COUNT(*) FROM invoices WHERE kind NOT IN ('proforma','commercial') OR status NOT IN ('draft','issued','void') OR (status='draft' AND (invoice_number IS NOT NULL OR issued_at IS NOT NULL OR voided_at IS NOT NULL)) OR (status='issued' AND (invoice_number IS NULL OR issued_at IS NULL OR voided_at IS NOT NULL)) OR (status='void' AND (invoice_number IS NULL OR issued_at IS NULL OR voided_at IS NULL OR length(trim(void_reason))=0))) +
-            (SELECT COUNT(*) FROM invoice_items WHERE quantity<=0 OR unit_price<0 OR length(trim(description))=0) +
+            (SELECT COUNT(*) FROM invoice_items AS item
+              JOIN invoices AS document ON document.id = item.invoice_id
+              WHERE item.quantity_micros<=0 OR item.quantity_micros>${MAX_QUANTITY_MICROS} OR item.unit_price_units<0 OR item.unit_price_units>${MAX_AMOUNT_UNITS} OR
+                item.tax_treatment NOT IN ('invoice_rate','custom_rate','zero_rated','exempt') OR
+                (item.tax_treatment='custom_rate' AND (item.tax_rate IS NULL OR trim(item.tax_rate)='' OR CAST(item.tax_rate AS REAL)<0 OR CAST(item.tax_rate AS REAL)>100)) OR
+                (length(trim(item.description))=0 AND NOT (document.status='draft' AND document.template_id IS NOT NULL))) +
+            (SELECT COUNT(*) FROM invoices AS document WHERE
+              (document.template_id IS NULL AND document.template_version_id IS NOT NULL) OR
+              (document.template_version_id IS NOT NULL AND NOT EXISTS
+                (SELECT 1 FROM document_template_versions AS version WHERE version.id = document.template_version_id AND version.template_id = document.template_id))) +
+            (SELECT COUNT(*) FROM document_templates AS template WHERE template.deleted_at IS NULL AND
+              (template.current_version_id IS NULL OR NOT EXISTS
+                (SELECT 1 FROM document_template_versions AS version WHERE version.id = template.current_version_id AND version.template_id = template.id))) +
             (SELECT COUNT(*) FROM sequences WHERE kind NOT IN ('proforma','commercial') OR current_value<0) AS total`).get() as { total: number }
           if (invalidRows.total !== 0) throw new Error('This backup contains invalid invoice or numbering records and cannot be restored.')
         } finally { db.close() }
@@ -846,7 +1297,7 @@ export function createDocumentStore(getUserDataPath: () => string) {
     },
 
     save(raw: unknown): SavedInvoice {
-      const input = normalizeInput(raw)
+      const input = normalizeInput(raw, true)
       const db = getDatabase()
       return db.transaction(() => {
         const existing = input.id ? db.prepare('SELECT * FROM invoices WHERE id = ?').get(input.id) as InvoiceRow | undefined : undefined
@@ -856,25 +1307,98 @@ export function createDocumentStore(getUserDataPath: () => string) {
     },
 
     issue(raw: unknown): SavedInvoice {
-      const input = normalizeInput(raw)
       const db = getDatabase()
       const now = new Date()
-      const issueDate = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
-      const previousIssueDate = input.details.issueDate
-      const shiftFromDraftIssueDate = (date: string): string => {
-        if (!date || !previousIssueDate) return date
-        const days = Math.round((Date.parse(`${date}T00:00:00Z`) - Date.parse(`${previousIssueDate}T00:00:00Z`)) / 86400000)
-        if (!Number.isFinite(days)) return date
-        const shifted = new Date(Date.parse(`${issueDate}T00:00:00Z`) + days * 86400000)
-        return `${shifted.getUTCFullYear()}-${String(shifted.getUTCMonth() + 1).padStart(2, '0')}-${String(shifted.getUTCDate()).padStart(2, '0')}`
-      }
-      input.details.dueDate = shiftFromDraftIssueDate(input.details.dueDate)
-      input.details.validUntilDate = shiftFromDraftIssueDate(input.details.validUntilDate)
-      input.details.issueDate = issueDate
       return db.transaction(() => {
-        const existing = input.id ? db.prepare('SELECT * FROM invoices WHERE id = ?').get(input.id) as InvoiceRow | undefined : undefined
+        if (!raw || typeof raw !== 'object') throw new Error('Invalid invoice draft.')
+        const rawInput = raw as Partial<InvoiceDraftInput>
+        const rawId = typeof rawInput.id === 'string' ? rawInput.id : undefined
+        const existing = rawId ? db.prepare('SELECT * FROM invoices WHERE id = ?').get(rawId) as InvoiceRow | undefined : undefined
         if (existing?.status === 'issued') return readInvoice(db, existing.id)
         if (existing?.status === 'void') throw new Error('A voided document cannot be issued again. Create a replacement draft.')
+
+        let templateLayoutPlan: TemplateLayoutPlan | null = null
+        const parseLayoutPlan = (json: string | null | undefined): TemplateLayoutPlan | null => {
+          if (!json) return null
+          try {
+            const parsed: unknown = JSON.parse(json)
+            return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+              ? parsed as TemplateLayoutPlan
+              : null
+          } catch {
+            return null
+          }
+        }
+        if (typeof rawInput.templateId === 'string') {
+          if (existing?.template_layout_plan != null) {
+            templateLayoutPlan = parseLayoutPlan(existing.template_layout_plan)
+          } else if (Object.prototype.hasOwnProperty.call(rawInput, 'templateLayoutPlanSnapshot')) {
+            templateLayoutPlan = rawInput.templateLayoutPlanSnapshot || null
+          } else if (existing?.template_version_id) {
+            const version = db.prepare('SELECT layout_plan FROM document_template_versions WHERE id = ? AND template_id = ?')
+              .get(existing.template_version_id, existing.template_id) as { layout_plan: string | null } | undefined
+            templateLayoutPlan = parseLayoutPlan(version?.layout_plan)
+          } else {
+            const template = db.prepare(`
+              SELECT version.layout_plan
+              FROM document_templates AS template
+              LEFT JOIN document_template_versions AS version ON version.id = template.current_version_id
+              WHERE template.id = ?
+            `).get(rawInput.templateId) as { layout_plan: string | null } | undefined
+            templateLayoutPlan = parseLayoutPlan(template?.layout_plan)
+          }
+
+          const rawDetails = rawInput.details as Partial<InvoiceDetails> | undefined
+          const rawCustomFields = rawDetails?.customFields && typeof rawDetails.customFields === 'object'
+            ? Object.fromEntries(Object.entries(rawDetails.customFields).filter((entry): entry is [string, string] => typeof entry[1] === 'string'))
+            : undefined
+          const identity = resolveTemplateIssueIdentity({
+            companyName: typeof rawDetails?.companyName === 'string' ? rawDetails.companyName : '',
+            customerName: typeof rawDetails?.customerName === 'string' ? rawDetails.customerName : '',
+            customFields: rawCustomFields,
+          }, templateLayoutPlan)
+          const missingMappings = [
+            identity.hasCompanyNameSlot ? '' : 'business name',
+            identity.hasCustomerNameSlot ? '' : 'customer name',
+          ].filter(Boolean)
+          if (missingMappings.length) {
+            throw new Error(`Complete the ${missingMappings.join(' and ')} mapping${missingMappings.length > 1 ? 's' : ''} in Templates before issuing this document.`)
+          }
+          const missingNames = [
+            identity.missingCompanyName ? 'business name' : '',
+            identity.missingCustomerName ? 'customer name' : '',
+          ].filter(Boolean)
+          if (missingNames.length) {
+            throw new Error(`Enter a valid ${missingNames.join(' and ')} in the templated document before issuing.`)
+          }
+          raw = {
+            ...rawInput,
+            details: {
+              ...rawDetails,
+              companyName: identity.companyName,
+              customerName: identity.customerName,
+            },
+          }
+        }
+
+        const input = normalizeInput(
+          raw,
+          false,
+          typeof rawInput.templateId !== 'string' || templateHasDescriptionColumn(templateLayoutPlan),
+        )
+        if (input.templateId) assertTemplateTableFits(input.items, templateLayoutPlan)
+        const issueDate = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+        const previousIssueDate = input.details.issueDate
+        const shiftFromDraftIssueDate = (date: string): string => {
+          if (!date || !previousIssueDate) return date
+          const days = Math.round((Date.parse(`${date}T00:00:00Z`) - Date.parse(`${previousIssueDate}T00:00:00Z`)) / 86400000)
+          if (!Number.isFinite(days)) return date
+          const shifted = new Date(Date.parse(`${issueDate}T00:00:00Z`) + days * 86400000)
+          return `${shifted.getUTCFullYear()}-${String(shifted.getUTCMonth() + 1).padStart(2, '0')}-${String(shifted.getUTCDate()).padStart(2, '0')}`
+        }
+        input.details.dueDate = shiftFromDraftIssueDate(input.details.dueDate)
+        input.details.validUntilDate = shiftFromDraftIssueDate(input.details.validUntilDate)
+        input.details.issueDate = issueDate
 
         const year = now.getFullYear()
         db.prepare('INSERT INTO sequences (kind, year, current_value) VALUES (?, ?, 0) ON CONFLICT(kind, year) DO NOTHING').run(input.kind, year)
@@ -912,7 +1436,7 @@ export function createDocumentStore(getUserDataPath: () => string) {
 
     listTemplates(): DocumentTemplate[] {
       const db = getDatabase()
-      const rows = db.prepare('SELECT id, kind, name, file_name, mime_type, length(content) as size_bytes, updated_at, ocr_data, layout_plan, is_preset FROM document_templates ORDER BY updated_at DESC').all() as { id: string; kind: TemplateKind; name: string; file_name: string; mime_type: 'application/pdf' | 'image/jpeg' | 'image/png'; size_bytes: number; updated_at: string; ocr_data: string | null; layout_plan: string | null; is_preset?: number }[]
+      const rows = db.prepare('SELECT id, kind, name, file_name, mime_type, length(content) as size_bytes, updated_at, ocr_data, layout_plan, is_preset FROM document_templates WHERE deleted_at IS NULL ORDER BY updated_at DESC').all() as { id: string; kind: TemplateKind; name: string; file_name: string; mime_type: 'application/pdf' | 'image/jpeg' | 'image/png'; size_bytes: number; updated_at: string; ocr_data: string | null; layout_plan: string | null; is_preset?: number }[]
       return rows.map((r) => {
         const ocrData = r.ocr_data ? (JSON.parse(r.ocr_data) as TemplateOcrResult) : null
         const layoutPlan = r.layout_plan ? (JSON.parse(r.layout_plan) as TemplateLayoutPlan) : null
@@ -933,7 +1457,7 @@ export function createDocumentStore(getUserDataPath: () => string) {
 
     getTemplateContent(id: string): DocumentTemplateContent | null {
       const db = getDatabase()
-      const row = db.prepare('SELECT id, kind, name, file_name, mime_type, content, length(content) as size_bytes, updated_at, ocr_data, layout_plan, is_preset FROM document_templates WHERE id = ?').get(id) as { id: string; kind: TemplateKind; name: string; file_name: string; mime_type: 'application/pdf' | 'image/jpeg' | 'image/png'; content: Buffer; size_bytes: number; updated_at: string; ocr_data: string | null; layout_plan: string | null; is_preset?: number } | undefined
+      const row = db.prepare('SELECT id, kind, name, file_name, mime_type, content, length(content) as size_bytes, updated_at, ocr_data, layout_plan, is_preset FROM document_templates WHERE id = ? AND deleted_at IS NULL').get(id) as { id: string; kind: TemplateKind; name: string; file_name: string; mime_type: 'application/pdf' | 'image/jpeg' | 'image/png'; content: Buffer; size_bytes: number; updated_at: string; ocr_data: string | null; layout_plan: string | null; is_preset?: number } | undefined
       if (!row) return null
       const base64 = row.content.toString('base64')
       const dataUrl = `data:${row.mime_type};base64,${base64}`
@@ -954,23 +1478,51 @@ export function createDocumentStore(getUserDataPath: () => string) {
       }
     },
 
+    getTemplateVersionContent(versionId: string): DocumentTemplateContent | null {
+      const db = getDatabase()
+      const row = db.prepare(`
+        SELECT id, template_id, kind, name, file_name, mime_type, content, length(content) AS size_bytes,
+          updated_at, ocr_data, layout_plan, is_preset
+        FROM document_template_versions WHERE id = ?
+      `).get(versionId) as {
+        id: string; template_id: string; kind: TemplateKind; name: string; file_name: string
+        mime_type: 'application/pdf' | 'image/jpeg' | 'image/png'; content: Buffer; size_bytes: number
+        updated_at: string; ocr_data: string | null; layout_plan: string | null; is_preset: number
+      } | undefined
+      if (!row) return null
+      return {
+        id: row.template_id,
+        kind: row.kind,
+        name: row.name,
+        fileName: row.file_name,
+        mimeType: row.mime_type,
+        sizeBytes: row.size_bytes,
+        updatedAt: row.updated_at,
+        isPreset: Boolean(row.is_preset),
+        ocrData: row.ocr_data ? JSON.parse(row.ocr_data) as TemplateOcrResult : null,
+        layoutPlan: row.layout_plan ? JSON.parse(row.layout_plan) as TemplateLayoutPlan : null,
+        dataUrl: `data:${row.mime_type};base64,${row.content.toString('base64')}`,
+      }
+    },
+
     saveTemplateOcr(id: string, ocrData: TemplateOcrResult): void {
       const db = getDatabase()
-      // Spatial mapper distance calculation and layout generation paused per user instruction
-      db.prepare('UPDATE document_templates SET ocr_data = ?, is_preset = 1, updated_at = ? WHERE id = ?').run(
-        JSON.stringify(ocrData),
-        new Date().toISOString(),
-        id,
-      )
+      db.transaction(() => {
+        const now = new Date().toISOString()
+        const result = db.prepare('UPDATE document_templates SET ocr_data = ?, is_preset = 1, updated_at = ? WHERE id = ? AND deleted_at IS NULL').run(JSON.stringify(ocrData), now, id)
+        if (!result.changes) throw new Error('This template is no longer available.')
+        createTemplateVersionSnapshot(db, id, now)
+      })()
     },
 
     saveTemplateLayout(id: string, layoutPlan: TemplateLayoutPlan): void {
       const db = getDatabase()
-      db.prepare('UPDATE document_templates SET layout_plan = ?, is_preset = 1, updated_at = ? WHERE id = ?').run(
-        JSON.stringify(layoutPlan),
-        new Date().toISOString(),
-        id,
-      )
+      db.transaction(() => {
+        const now = new Date().toISOString()
+        const result = db.prepare('UPDATE document_templates SET layout_plan = ?, is_preset = 1, updated_at = ? WHERE id = ? AND deleted_at IS NULL').run(JSON.stringify(layoutPlan), now, id)
+        if (!result.changes) throw new Error('This template is no longer available.')
+        createTemplateVersionSnapshot(db, id, now)
+      })()
     },
 
     getTemplateRaw(id: string): { id: string; mimeType: string; buffer: Buffer } | null {
@@ -1003,38 +1555,47 @@ export function createDocumentStore(getUserDataPath: () => string) {
       const layoutJson = input.layoutPlan ? JSON.stringify(input.layoutPlan) : null
       const isPreset = input.isPreset === false ? 0 : 1
 
-      db.prepare(`
-        INSERT INTO document_templates (id, kind, name, file_name, mime_type, content, updated_at, ocr_data, layout_plan, is_preset)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(id) DO UPDATE SET
-          kind = excluded.kind,
-          name = excluded.name,
-          file_name = excluded.file_name,
-          mime_type = excluded.mime_type,
-          content = excluded.content,
-          updated_at = excluded.updated_at,
-          ocr_data = COALESCE(excluded.ocr_data, document_templates.ocr_data),
-          layout_plan = COALESCE(excluded.layout_plan, document_templates.layout_plan),
-          is_preset = excluded.is_preset
-      `).run(id, input.kind, name, fileName, input.mimeType, input.buffer, now, ocrJson, layoutJson, isPreset)
+      db.transaction(() => {
+        db.prepare(`
+          INSERT INTO document_templates (id, kind, name, file_name, mime_type, content, updated_at, ocr_data, layout_plan, is_preset, deleted_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+          ON CONFLICT(id) DO UPDATE SET
+            kind = excluded.kind,
+            name = excluded.name,
+            file_name = excluded.file_name,
+            mime_type = excluded.mime_type,
+            content = excluded.content,
+            updated_at = excluded.updated_at,
+            ocr_data = COALESCE(excluded.ocr_data, document_templates.ocr_data),
+            layout_plan = COALESCE(excluded.layout_plan, document_templates.layout_plan),
+            is_preset = excluded.is_preset,
+            deleted_at = NULL
+        `).run(id, input.kind, name, fileName, input.mimeType, input.buffer, now, ocrJson, layoutJson, isPreset)
+        createTemplateVersionSnapshot(db, id, now)
+      })()
+
+      const persisted = db.prepare('SELECT kind, name, file_name, mime_type, length(content) AS size_bytes, updated_at, ocr_data, layout_plan, is_preset FROM document_templates WHERE id = ?').get(id) as {
+        kind: TemplateKind; name: string; file_name: string; mime_type: 'application/pdf' | 'image/jpeg' | 'image/png'
+        size_bytes: number; updated_at: string; ocr_data: string | null; layout_plan: string | null; is_preset: number
+      }
 
       return {
         id,
-        kind: input.kind,
-        name,
-        fileName,
-        mimeType: input.mimeType as 'application/pdf' | 'image/jpeg' | 'image/png',
-        sizeBytes: input.buffer.length,
-        updatedAt: now,
-        isPreset: Boolean(isPreset),
-        ocrData: input.ocrData || null,
-        layoutPlan: input.layoutPlan || null,
+        kind: persisted.kind,
+        name: persisted.name,
+        fileName: persisted.file_name,
+        mimeType: persisted.mime_type,
+        sizeBytes: persisted.size_bytes,
+        updatedAt: persisted.updated_at,
+        isPreset: Boolean(persisted.is_preset),
+        ocrData: persisted.ocr_data ? JSON.parse(persisted.ocr_data) as TemplateOcrResult : null,
+        layoutPlan: persisted.layout_plan ? JSON.parse(persisted.layout_plan) as TemplateLayoutPlan : null,
       }
     },
 
     deleteTemplate(id: string): void {
       const db = getDatabase()
-      db.prepare('DELETE FROM document_templates WHERE id = ?').run(id)
+      db.prepare('UPDATE document_templates SET deleted_at = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL').run(new Date().toISOString(), new Date().toISOString(), id)
     },
 
     close(): void {

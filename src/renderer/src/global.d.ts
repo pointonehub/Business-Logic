@@ -43,6 +43,7 @@ declare global {
       revealPdf(id: string): Promise<void>
       listTemplates(): Promise<DocumentTemplate[]>
       getTemplateContent(id: string): Promise<DocumentTemplateContent | null>
+      getTemplateVersionContent(versionId: string): Promise<DocumentTemplateContent | null>
       saveTemplate(input: { id?: string; kind: TemplateKind; name: string; fileName: string; mimeType: string; dataUrl: string }): Promise<DocumentTemplate>
       deleteTemplate(id: string): Promise<boolean>
       selectTemplateFile(): Promise<{ fileName: string; mimeType: string; dataUrl: string; sizeBytes: number } | null>

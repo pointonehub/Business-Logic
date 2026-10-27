@@ -45,13 +45,11 @@ export function formatCurrency(amount: number, currency: string): string {
     return new Intl.NumberFormat(undefined, {
       style: 'currency',
       currency: (currency || 'USD').toUpperCase().trim(),
-      maximumFractionDigits: 2,
     }).format(amount)
   } catch {
     return new Intl.NumberFormat(undefined, {
       style: 'currency',
       currency: 'USD',
-      maximumFractionDigits: 2,
     }).format(amount)
   }
 }
@@ -69,18 +67,30 @@ export function makeInitialDetails(
   return {
     companyName: settings.companyName,
     companyEmail: settings.companyEmail,
+    companyPhone: settings.companyPhone,
     companyAddress: settings.companyAddress,
+    companyTaxId: settings.companyTaxId,
+    companyRegistrationNumber: settings.companyRegistrationNumber,
     companyLogo: settings.companyLogo || '',
     companyLogoScale: settings.companyLogoScale ?? 100,
     customerName: '',
     customerEmail: '',
+    customerPhone: '',
     customerAddress: '',
+    customerTaxId: '',
+    shippingAddress: '',
+    purchaseOrderNumber: '',
     invoiceNumber: '',
     issueDate: localDate(today),
+    supplyDate: localDate(today),
     dueDate: kind === 'commercial' && defaults.useDueDate ? localDate(due) : '',
     validUntilDate: kind === 'proforma' && defaults.useValidUntil ? localDate(validUntil) : '',
+    paymentTerms: '',
+    paymentInstructions: '',
+    deliveryTerms: '',
     currency: settings.currency,
     taxRate: defaults.applyDefaultTax ? settings.taxRate : '0',
+    taxLabel: settings.taxLabel || 'VAT',
     notes: defaults.defaultNotes,
     customFields: {},
   }

@@ -252,15 +252,16 @@ export default function AppearanceView({
         </small>
       </section>
 
-      {/* Section 05 — Reset application */}
+      {/* Section 05 — Clear business data */}
       <section className="settings-card reset-card">
         <div className="form-section-heading">
           <span className="step-number">05</span>
           <div>
-            <h2>Reset application</h2>
+            <h2>Clear business data</h2>
             <p>
-              Start again with an empty workspace. This removes all saved documents and resets
-              business, document, appearance, and device sign-in settings on this computer.
+              Start again with an empty business workspace. This clears saved documents, templates,
+              numbering, business details, and document defaults. Your database file, appearance
+              preferences, and device sign-in settings stay in place.
             </p>
           </div>
         </div>
@@ -288,7 +289,7 @@ export default function AppearanceView({
             onClick={onResetApplication}
             disabled={dataBusy}
           >
-            {dataBusy ? 'Resetting…' : 'Reset application'}
+            {dataBusy ? 'Clearing…' : 'Clear business data'}
           </button>
         </div>
         {dataError && (

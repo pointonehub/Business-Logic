@@ -46,6 +46,7 @@ contextBridge.exposeInMainWorld('pointOne', {
   revealPdf: (id: string): Promise<void> => ipcRenderer.invoke('invoice:reveal-pdf', id),
   listTemplates: (): Promise<DocumentTemplate[]> => ipcRenderer.invoke('template:list'),
   getTemplateContent: (id: string): Promise<DocumentTemplateContent | null> => ipcRenderer.invoke('template:get-content', id),
+  getTemplateVersionContent: (versionId: string): Promise<DocumentTemplateContent | null> => ipcRenderer.invoke('template:get-version-content', versionId),
   saveTemplate: (input: { id?: string; kind: TemplateKind; name: string; fileName: string; mimeType: string; dataUrl: string }): Promise<DocumentTemplate> => ipcRenderer.invoke('template:save', input),
   deleteTemplate: (id: string): Promise<boolean> => ipcRenderer.invoke('template:delete', id),
   selectTemplateFile: (): Promise<{ fileName: string; mimeType: string; dataUrl: string; sizeBytes: number } | null> => ipcRenderer.invoke('template:select-file'),

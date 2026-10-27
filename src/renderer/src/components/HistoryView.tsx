@@ -28,6 +28,7 @@ type Props = {
   onSetCategory: (key: 'drafts' | 'invoices' | 'proforma') => void
   onSetDraftKind: (key: 'commercial' | 'proforma' | null) => void
   onSetPreview: (doc: SavedInvoice) => void
+  onOpenSavedDocument: (doc: SavedInvoice) => void
   onDeleteDraft: (doc: SavedInvoice) => void
 }
 
@@ -44,6 +45,7 @@ export default function HistoryView({
   onSetCategory,
   onSetDraftKind,
   onSetPreview,
+  onOpenSavedDocument,
   onDeleteDraft,
 }: Props) {
   return (
@@ -141,8 +143,16 @@ export default function HistoryView({
                         {new Date(document.updatedAt).toLocaleDateString()}
                       </small>
                     </span>
-                    <span className={`history-status history-status-${document.status}`}>
-                      {document.status}
+                    <span className="history-document-badges">
+                      <span className={`history-status history-status-${document.status}`}>
+                        {document.status}
+                      </span>
+                      <span
+                        className={`history-entry-mode ${document.templateId ? 'history-entry-mode-templated' : 'history-entry-mode-standard'}`}
+                        title={document.templateId ? 'Created using a saved template' : 'Created using the standard layout'}
+                      >
+                        {document.templateId ? 'Templated' : 'Standard'}
+                      </span>
                     </span>
                     <b>
                       {formatCurrency(document.total, document.details.currency)}
@@ -150,12 +160,20 @@ export default function HistoryView({
                     <span className="history-open-chevron" aria-hidden="true">›</span>
                   </button>
                   {document.status === 'draft' && (
-                    <button
-                      className="recent-delete-button"
-                      onClick={() => onDeleteDraft(document)}
-                    >
-                      Delete draft
-                    </button>
+                    <>
+                      <button
+                        className="secondary-button history-continue-edit-button"
+                        onClick={() => onOpenSavedDocument(document)}
+                      >
+                        Continue editing draft
+                      </button>
+                      <button
+                        className="recent-delete-button"
+                        onClick={() => onDeleteDraft(document)}
+                      >
+                        Delete draft
+                      </button>
+                    </>
                   )}
                 </div>
               ))}

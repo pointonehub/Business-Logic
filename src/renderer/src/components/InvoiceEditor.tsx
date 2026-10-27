@@ -1,4 +1,4 @@
-import { useState, useEffect, type ChangeEvent } from 'react'
+import { useState, useEffect, useLayoutEffect, useRef, type ChangeEvent } from 'react'
 import {
   type DocumentDefaults,
   type DocumentKind,
@@ -7,19 +7,32 @@ import {
   type DocumentTemplateContent,
   type InvoiceDetails,
   type LineItem,
+  type TaxBreakdownEntry,
   type SavedInvoice,
   type TableColumnMapping,
   type TemplateSlotMapping,
   inferTableColumnRole,
+  resolveTemplateIssueIdentity,
+  templateHasDescriptionColumn,
 } from '../../../shared/invoice'
+import { calculateLineAmount, calculateLineTaxAmount, getLineTaxRateLabel, getCurrencyFractionDigits, MAX_AMOUNT, MAX_QUANTITY_MICROS } from '../../../shared/money'
 import type { DocumentTypeEntry } from '../utils'
 import { localDate } from '../utils'
 import { POPULAR_CURRENCIES, WORLD_CURRENCIES } from '../../../shared/currencies'
 import Sidebar, { type ActiveView } from './Sidebar'
-import InvoicePreview from './InvoicePreview'
+import InvoicePreview, { getTableItemsSignature, type TableHeightMeasurement } from './InvoicePreview'
 import VoidDialog from './VoidDialog'
 
-type Totals = { subtotal: number; tax: number; total: number }
+type Totals = { subtotal: number; tax: number; total: number; taxBreakdown?: TaxBreakdownEntry[] }
+
+const APP_FILLED_SLOT_ROLES = new Set([
+  'invoice_number', 'issue_date', 'due_date', 'supply_date', 'valid_until_date',
+  'company_name', 'company_address', 'company_email', 'company_phone', 'company_tax_id',
+  'company_registration_number', 'customer_name', 'customer_address', 'customer_email',
+  'customer_phone', 'customer_tax_id', 'po_number', 'shipping_name', 'shipping_address',
+  'shipping_phone', 'shipping_email', 'payment_terms',
+  'payment_instructions', 'delivery_terms', 'notes',
+])
 
 type Props = {
   // Document state
@@ -37,6 +50,7 @@ type Props = {
   saveMessage: string
   storageError: string
   canExport: boolean
+  amountValidationError: string | null
   canSave: boolean
   isLocked: boolean
   isPreviewExpanded: boolean
@@ -94,6 +108,7 @@ export default function InvoiceEditor({
   saveMessage,
   storageError,
   canExport,
+  amountValidationError,
   canSave,
   isLocked,
   isPreviewExpanded,
@@ -132,6 +147,13 @@ export default function InvoiceEditor({
   onOpenAppearance,
 }: Props) {
   const [isTableEnlarged, setIsTableEnlarged] = useState(false)
+  const [tableMeasurement, setTableMeasurement] = useState<TableHeightMeasurement | null>(null)
+  const [tableCapacityMessage, setTableCapacityMessage] = useState('')
+  const pendingTableEditRef = useRef<{
+    signature: string
+    rollbackItems: LineItem[]
+    rollbackRemainder: number | null
+  } | null>(null)
 
   useEffect(() => {
     if (!isTableEnlarged) return
@@ -152,7 +174,18 @@ export default function InvoiceEditor({
           matchingTemplate.layoutPlan.tableLayout),
     )
 
+  const templateIssueIdentity = resolveTemplateIssueIdentity(
+    details,
+    matchingTemplate?.layoutPlan,
+  )
+  const requiresLineItemDescription =
+    previewMode !== 'template' || templateHasDescriptionColumn(matchingTemplate?.layoutPlan)
   const templateColumns = matchingTemplate?.layoutPlan?.tableLayout?.columns || []
+  const currencyDigits = (() => {
+    try { return getCurrencyFractionDigits(details.currency) } catch { return 2 }
+  })()
+  const priceStep = 10 ** -currencyDigits
+  const quantityMax = Number(MAX_QUANTITY_MICROS) / 1_000_000
 
   const getColsGridTemplate = (cols: TableColumnMapping[]) => {
     return (
@@ -178,117 +211,260 @@ export default function InvoiceEditor({
     )
   }
 
-  // Dynamic table capacity guard based on drawn boundary & 37px row units
-  const tableCapacityInfo = (() => {
-    if (!matchingTemplate?.layoutPlan?.tableLayout) {
-      return { isAtCapacity: false, maxRowsEstimate: 99, currentRows: items.length, remainingSpacePct: 100 }
+  // Use the rendered geometry shown in the template preview as the capacity source.
+  const activeTableMode: TableHeightMeasurement['mode'] | null =
+    previewMode === 'template' && matchingTemplate?.layoutPlan?.tableLayout
+      ? 'template'
+      : previewMode === 'generated'
+        ? 'standard'
+        : null
+  const hasActiveBoundedTable = activeTableMode !== null
+  const hasTableEntryContent = items.some(
+    (item) =>
+      item.description.trim() ||
+      item.unitPrice.trim() ||
+      Number(item.quantity) !== 1 ||
+      Boolean(item.customColumns && Object.values(item.customColumns).some((value) => value.trim())),
+  )
+
+  const commitTableItems = (nextItems: LineItem[]) => {
+    if (hasActiveBoundedTable) {
+      const existingPendingEdit = pendingTableEditRef.current
+      const itemsAreMeasured =
+        tableMeasurement?.itemsSignature === getTableItemsSignature(items)
+      const measuredTotalHeight = itemsAreMeasured && tableMeasurement
+        ? tableMeasurement.rowHeights.reduce((sum, height) => sum + height, 0)
+        : null
+      const measuredRemainder = itemsAreMeasured && tableMeasurement && measuredTotalHeight !== null
+        ? tableMeasurement.tableBodyHeight - measuredTotalHeight
+        : null
+      pendingTableEditRef.current = {
+        signature: getTableItemsSignature(nextItems),
+        rollbackItems: existingPendingEdit?.rollbackItems || items,
+        rollbackRemainder: existingPendingEdit?.rollbackRemainder ?? measuredRemainder,
+      }
+      setTableCapacityMessage('')
     }
-    const table = matchingTemplate.layoutPlan.tableLayout
-    const headerTop = table.headerY ?? table.y ?? 0
-    const startY =
-      table.startY && table.startY - headerTop <= 3.4
-        ? table.startY
-        : Number((headerTop + 3.3).toFixed(2))
-    const endY =
-      table.endY ??
-      (table.y !== undefined && table.height !== undefined ? table.y + table.height : 70)
-    const totalTableHeightPct = Math.max(10, endY - startY)
-    const availHeightPx = (totalTableHeightPct / 100) * 1120
+    setItems(nextItems)
+    setIsDirty(true)
+  }
 
-    // Total available row units of 37px that can fit into the table's vertical height
-    const maxTableCapacityUnits = Math.max(1, Math.floor(availHeightPx / 37))
+  const updateTemplateItem = (
+    id: string,
+    field: keyof Omit<LineItem, 'id'>,
+    value: string,
+  ) => {
+    if (!hasActiveBoundedTable) {
+      updateItem(id, field, value)
+      return
+    }
+    commitTableItems(items.map((item) => (item.id === id ? { ...item, [field]: value } : item)))
+  }
 
-    // Estimate description column width to accurately model text wraps
-    const descCol = table.columns?.find(
-      (c) => (c.role || inferTableColumnRole(c.label, c.key)) === 'description',
-    )
-    const descColWidthPct = descCol?.widthPercent || 35
-    const tableWidthPx = 794 * ((table.width ?? 84) / 100)
-    const colWidthPx = tableWidthPx * (descColWidthPct / 100)
-    // Strict text wrap model matching preview column (max ~28 characters per line)
-    const charsPerLine = Math.min(28, Math.max(15, Math.floor((colWidthPx - 16) / 8.5)))
-
-    // Function to calculate exact line units used by a string
-    const getLineUnits = (text: string): number => {
-      if (!text || text.trim().length === 0) return 1
-      const paragraphs = text.split(/\r?\n/)
-      let totalLines = 0
-      for (const para of paragraphs) {
-        if (para.length === 0) {
-          totalLines += 1
-        } else {
-          const words = para.split(/\s+/)
-          let currentLineLen = 0
-          let paraLines = 1
-          for (const word of words) {
-            if (currentLineLen === 0) {
-              currentLineLen = word.length
-            } else if (currentLineLen + 1 + word.length <= charsPerLine) {
-              currentLineLen += 1 + word.length
-            } else {
-              paraLines += 1
-              currentLineLen = word.length
+  const updateTemplateCustomColumn = (id: string, key: string, columnId: string, value: string) => {
+    commitTableItems(
+      items.map((item) =>
+        item.id === id
+          ? {
+              ...item,
+              customColumns: {
+                ...(item.customColumns || {}),
+                [key]: value,
+                [columnId]: value,
+              },
             }
-          }
-          totalLines += paraLines
-        }
-      }
-      return Math.max(1, totalLines)
+          : item,
+      ),
+    )
+  }
+
+  const updateLineTax = (id: string, patch: Pick<LineItem, 'taxTreatment' | 'taxRate'>) => {
+    commitTableItems(items.map((item) => item.id === id ? { ...item, ...patch } : item))
+  }
+
+  const renderLineTaxControls = (item: LineItem) => (
+    <div className="line-tax-controls" style={{ gridColumn: '1 / -1' }}>
+      <label>
+        Tax treatment
+        <select
+          aria-label={`Tax treatment for ${item.description || 'line item'}`}
+          value={item.taxTreatment || 'invoice_rate'}
+          onChange={(event) => {
+            const taxTreatment = event.target.value as NonNullable<LineItem['taxTreatment']>
+            updateLineTax(item.id, {
+              taxTreatment,
+              ...(taxTreatment === 'custom_rate' ? { taxRate: item.taxRate ?? details.taxRate ?? '0' } : {}),
+            })
+          }}
+        >
+          <option value="invoice_rate">Use invoice rate ({details.taxRate || '0'}%)</option>
+          <option value="custom_rate">Custom rate</option>
+          <option value="zero_rated">Zero-rated (0%)</option>
+          <option value="exempt">Exempt</option>
+        </select>
+      </label>
+      {item.taxTreatment === 'custom_rate' && (
+        <label>
+          Rate (%)
+          <input
+            aria-label={`Custom tax rate for ${item.description || 'line item'}`}
+            type="number"
+            min="0"
+            max="100"
+            step="0.0001"
+            value={item.taxRate ?? ''}
+            onChange={(event) => updateLineTax(item.id, { taxTreatment: 'custom_rate', taxRate: event.target.value })}
+          />
+        </label>
+      )}
+    </div>
+  )
+
+  const tableCapacityInfo = (() => {
+    if (!hasActiveBoundedTable) {
+      return { isAtCapacity: false, isMeasurementReady: true, currentRows: items.length, remainder: Infinity }
+    }
+    if (
+      !tableMeasurement ||
+      tableMeasurement.mode !== activeTableMode ||
+      tableMeasurement.itemsSignature !== getTableItemsSignature(items) ||
+      tableMeasurement.rowHeights.length !== items.length
+    ) {
+      return { isAtCapacity: true, isMeasurementReady: false, currentRows: items.length, remainder: 0 }
     }
 
-    // Step 1: Calculate and know the current number of rows
-    const currentRowCount = items.length
-
-    // Step 2: Calculate their individual heights (min 37px, expanding naturally with text)
-    const individualRowHeights = items.map((item) => {
-      let linesInRow = getLineUnits(item.description || '')
-      if (item.customColumns) {
-        for (const val of Object.values(item.customColumns)) {
-          if (typeof val === 'string' && val.length > 0) {
-            linesInRow = Math.max(linesInRow, getLineUnits(val))
-          }
-        }
-      }
-      return Math.max(37, 12 + linesInRow * 15)
-    })
-
-    // Step 3: Add them together
-    const totalRowsHeight = individualRowHeights.reduce((sum, h) => sum + h, 0)
-
-    // Total table height of the drawn table boundary
-    const tableHeight = availHeightPx
-
-    // Step 4: Subtract their total from the table height
-    const remainder = tableHeight - totalRowsHeight
-
-    // Step 5: If the remainder is < 37px, the app does not allow the user add another row
-    const isAtCapacity = remainder < 37
+    const totalRowsHeight = tableMeasurement.rowHeights.reduce((sum, height) => sum + height, 0)
+    const remainder = tableMeasurement.tableBodyHeight - totalRowsHeight
 
     return {
-      isAtCapacity,
-      currentRowCount,
-      individualRowHeights,
-      totalRowsHeight: Math.round(totalRowsHeight),
-      tableHeight: Math.round(tableHeight),
-      remainder: Math.round(remainder),
-      maxRowsEstimate: Math.max(1, Math.floor(tableHeight / 37)),
+      isAtCapacity: remainder < 37,
+      isMeasurementReady: true,
       currentRows: items.length,
-      usedPx: Math.round(totalRowsHeight),
-      availPx: Math.round(tableHeight),
-      remainingUnits: Math.max(0, Math.floor(remainder / 37)),
-      remainingSpacePct: Number(((Math.max(0, remainder) / 1120) * 100).toFixed(1)),
-      totalTableHeightPct: Number(totalTableHeightPct.toFixed(1)),
+      remainder,
     }
   })()
 
+  const tableFitsWithinPage =
+    !hasActiveBoundedTable ||
+    (tableCapacityInfo.isMeasurementReady && tableCapacityInfo.remainder >= -0.25)
+
+  useLayoutEffect(() => {
+    if (!hasActiveBoundedTable) {
+      pendingTableEditRef.current = null
+      setTableCapacityMessage('')
+      return
+    }
+    if (!hasTableEntryContent) {
+      pendingTableEditRef.current = null
+      setTableCapacityMessage('')
+      return
+    }
+    if (
+      !tableMeasurement ||
+      tableMeasurement.mode !== activeTableMode ||
+      tableMeasurement.itemsSignature !== getTableItemsSignature(items) ||
+      tableMeasurement.rowHeights.length !== items.length
+    ) {
+      return
+    }
+
+    const totalRowsHeight = tableMeasurement.rowHeights.reduce((sum, height) => sum + height, 0)
+    const fits = totalRowsHeight <= tableMeasurement.tableBodyHeight + 0.25
+    const currentRemainder = tableMeasurement.tableBodyHeight - totalRowsHeight
+    const pendingEdit = pendingTableEditRef.current
+
+    if (fits) {
+      if (pendingEdit?.signature === tableMeasurement.itemsSignature) {
+        pendingTableEditRef.current = null
+      }
+      setTableCapacityMessage('')
+      return
+    }
+
+    if (pendingEdit?.signature === tableMeasurement.itemsSignature) {
+      pendingTableEditRef.current = null
+      const improvesExistingTemplateOverflow =
+        activeTableMode === 'template' &&
+        pendingEdit.rollbackRemainder !== null &&
+        pendingEdit.rollbackRemainder < -0.25 &&
+        currentRemainder >= pendingEdit.rollbackRemainder - 0.25
+      if (improvesExistingTemplateOverflow) {
+        setTableCapacityMessage(
+          'This draft still exceeds the table boundary. Keep shortening entries or remove rows before issuing.',
+        )
+        return
+      }
+      setItems(pendingEdit.rollbackItems)
+      setIsDirty(true)
+      setTableCapacityMessage(
+        'That change would extend the entries past the table boundary. Shorten it or remove another row.',
+      )
+    } else {
+      setTableCapacityMessage(
+        'These entries exceed the table boundary. Shorten an entry or remove a row to make them fit.',
+      )
+    }
+  }, [activeTableMode, hasActiveBoundedTable, hasTableEntryContent, items, setIsDirty, setItems, tableMeasurement])
+
   const getSlotValue = (slot: TemplateSlotMapping): string => {
+    const role = slot.role?.toLowerCase() || ''
+    const label = slot.label?.toLowerCase() || ''
+    const canInferFromLabel =
+      !APP_FILLED_SLOT_ROLES.has(role) &&
+      !['manual_value', 'subtotal', 'tax', 'tax_rate', 'total'].includes(role)
+
+    if (role === 'manual_value') {
+      return details.customFields?.[slot.id] ?? details.customFields?.[slot.label] ?? ''
+    }
+    if (role === 'subtotal') return currencyFormat.format(totals.subtotal)
+    if (role === 'tax') return currencyFormat.format(totals.tax)
+    if (role === 'tax_rate') return `${details.taxRate || '0'}%`
+    if (role === 'total') return currencyFormat.format(totals.total)
+    if (
+      canInferFromLabel &&
+      (
+      label.includes('tax rate') ||
+      label.includes('vat rate') ||
+      label.includes('tax (%)') ||
+      label.includes('vat (%)')
+      )
+    ) {
+      return `${details.taxRate || '0'}%`
+    }
+
+    const appFilledValues: Record<string, string> = {
+      invoice_number: details.invoiceNumber || 'Assigned when issued',
+      issue_date: details.issueDate,
+      due_date: details.dueDate,
+      supply_date: details.supplyDate,
+      valid_until_date: details.validUntilDate,
+      company_name: details.companyName,
+      company_address: details.companyAddress,
+      company_email: details.companyEmail,
+      company_phone: details.companyPhone,
+      company_tax_id: details.companyTaxId,
+      company_registration_number: details.companyRegistrationNumber,
+      customer_name: details.customerName,
+      customer_address: details.customerAddress,
+      customer_email: details.customerEmail,
+      customer_phone: details.customerPhone,
+      customer_tax_id: details.customerTaxId,
+      po_number: details.purchaseOrderNumber,
+      shipping_name: details.shippingName || '',
+      shipping_address: details.shippingAddress,
+      shipping_phone: details.shippingPhone || '',
+      shipping_email: details.shippingEmail || '',
+      payment_terms: details.paymentTerms,
+      payment_instructions: details.paymentInstructions,
+      delivery_terms: details.deliveryTerms,
+      notes: details.notes,
+    }
+    if (appFilledValues[role] !== undefined) return appFilledValues[role]
+
     // 1. Direct 1:1 individual slot value stored strictly by unique slot.id
     if (details.customFields?.[slot.id] !== undefined) {
       return details.customFields[slot.id]
     }
-
-    const role = slot.role?.toLowerCase() || ''
-    const label = slot.label?.toLowerCase() || ''
 
     // 2. System auto-calculated fields
     if (role === 'invoice_number' || label.includes('invoice #') || label.includes('invoice no')) {
@@ -383,12 +559,46 @@ export default function InvoiceEditor({
         next.customerEmail = value
       } else if (!isShipTo && (role === 'customer_address' || label.includes('customer address'))) {
         next.customerAddress = value
+      } else if (!isShipTo && role === 'customer_phone') {
+        next.customerPhone = value
+      } else if (!isShipTo && role === 'customer_tax_id') {
+        next.customerTaxId = value
       } else if (role === 'company_name' || label.includes('company name')) {
         next.companyName = value
+      } else if (role === 'company_email') {
+        next.companyEmail = value
+      } else if (role === 'company_phone') {
+        next.companyPhone = value
+      } else if (role === 'company_address') {
+        next.companyAddress = value
+      } else if (role === 'company_tax_id') {
+        next.companyTaxId = value
+      } else if (role === 'company_registration_number') {
+        next.companyRegistrationNumber = value
+      } else if (role === 'po_number') {
+        next.purchaseOrderNumber = value
+      } else if (role === 'shipping_name') {
+        next.shippingName = value
+      } else if (role === 'shipping_address') {
+        next.shippingAddress = value
+      } else if (role === 'shipping_phone') {
+        next.shippingPhone = value
+      } else if (role === 'shipping_email') {
+        next.shippingEmail = value
       } else if (role === 'issue_date' || (label.includes('date') && !label.includes('due'))) {
         next.issueDate = value
       } else if (role === 'due_date' || label.includes('due date')) {
         next.dueDate = value
+      } else if (role === 'supply_date') {
+        next.supplyDate = value
+      } else if (role === 'valid_until_date') {
+        next.validUntilDate = value
+      } else if (role === 'payment_terms') {
+        next.paymentTerms = value
+      } else if (role === 'payment_instructions') {
+        next.paymentInstructions = value
+      } else if (role === 'delivery_terms') {
+        next.deliveryTerms = value
       } else if (role === 'notes' || label.includes('notes') || label.includes('terms')) {
         next.notes = value
       }
@@ -479,9 +689,13 @@ export default function InvoiceEditor({
                           : 'Standard Mode'}
                       </strong>
                       <small style={{ fontSize: '11px', color: '#64748b' }}>
-                        {previewMode === 'template'
-                          ? 'Inputs adapt to your mapped template text boxes & table.'
-                          : 'Using standard built-in layout.'}
+                        {currentId
+                          ? documentStatus === 'draft'
+                            ? 'This saved draft is locked to this mode. Delete it to start in the other mode.'
+                            : 'This issued document is locked to this mode.'
+                          : previewMode === 'template'
+                            ? 'Templated fields and items are independent. Only this mode is saved or issued.'
+                            : 'Standard fields and items are independent. Only this mode is saved or issued.'}
                       </small>
                     </div>
                   </div>
@@ -489,22 +703,34 @@ export default function InvoiceEditor({
                     <button
                       type="button"
                       className={previewMode === 'generated' ? 'active' : ''}
+                      disabled={Boolean(currentId)}
                       onClick={() => onChangePreviewMode('generated')}
-                      title="Switch to standard generated mode"
+                      title={currentId ? 'Mode is locked after saving this draft' : 'Switch to standard generated mode'}
                     >
                       ▦ Standard
                     </button>
                     <button
                       type="button"
                       className={previewMode === 'template' ? 'active' : ''}
+                      disabled={Boolean(currentId)}
                       onClick={() => onChangePreviewMode('template')}
-                      title="Switch to custom business template mode"
+                      title={currentId ? 'Mode is locked after saving this draft' : 'Switch to custom business template mode'}
                     >
                       ▧ Templated
                     </button>
                   </div>
                 </div>
               )}
+
+              {previewMode === 'template' &&
+                (!templateIssueIdentity.hasCompanyNameSlot || !templateIssueIdentity.hasCustomerNameSlot) && (
+                  <div className="table-capacity-warning template-mapping-warning" role="alert">
+                    <span>
+                      Template mapping is incomplete. Map a business name and a bill-to customer name before issuing.
+                    </span>
+                    <button type="button" onClick={onNavigateTemplates}>Go to Templates</button>
+                  </div>
+                )}
 
               {isTemplatedMode ? (
                 <>
@@ -556,22 +782,35 @@ export default function InvoiceEditor({
                           )
                         }
 
+                        const canInferFromLabel =
+                          !APP_FILLED_SLOT_ROLES.has(role) &&
+                          !['manual_value', 'subtotal', 'tax', 'tax_rate', 'total'].includes(role)
+                        const isTaxRateRole =
+                          role === 'tax_rate' ||
+                          (canInferFromLabel &&
+                            (label.includes('tax rate') ||
+                              label.includes('vat rate') ||
+                              label.includes('tax (%)') ||
+                              label.includes('vat (%)')))
+
                         const isTotalRole =
                           role === 'total' ||
-                          label.includes('total due') ||
-                          label.includes('grand total') ||
-                          label.includes('gross total') ||
-                          label.includes('balance due') ||
-                          label.includes('amount payable') ||
-                          label.includes('amount due') ||
-                          (label.includes('total') && !label.includes('sub') && !label.includes('item'))
+                          (canInferFromLabel &&
+                            (label.includes('total due') ||
+                              label.includes('grand total') ||
+                              label.includes('gross total') ||
+                              label.includes('balance due') ||
+                              label.includes('amount payable') ||
+                              label.includes('amount due') ||
+                              (label.includes('total') && !label.includes('sub') && !label.includes('item'))))
 
                         const isSubtotalRole =
                           role === 'subtotal' ||
-                          label.includes('subtotal') ||
-                          label.includes('sub total') ||
-                          label.includes('excluding vat') ||
-                          label.includes('net total')
+                          (canInferFromLabel &&
+                            (label.includes('subtotal') ||
+                              label.includes('sub total') ||
+                              label.includes('excluding vat') ||
+                              label.includes('net total')))
 
                         const isTaxIdentifier =
                           label.includes('id') ||
@@ -585,16 +824,18 @@ export default function InvoiceEditor({
 
                         const isTaxRole =
                           !isTaxIdentifier &&
+                          !isTaxRateRole &&
                           (role === 'tax' ||
-                            label.includes('sales tax') ||
-                            label.includes('total vat') ||
-                            label.includes('tax amount') ||
-                            label.includes('vat amount') ||
-                            label.includes('total tax') ||
-                            label === 'tax' ||
-                            label === 'vat')
+                            (canInferFromLabel &&
+                              (label.includes('sales tax') ||
+                                label.includes('total vat') ||
+                                label.includes('tax amount') ||
+                                label.includes('vat amount') ||
+                                label.includes('total tax') ||
+                                label === 'tax' ||
+                                label === 'vat')))
 
-                        if (isTotalRole || isSubtotalRole || isTaxRole) {
+                        if (isTotalRole || isSubtotalRole || isTaxRole || isTaxRateRole) {
                           return (
                             <label className="field" key={slot.id}>
                               {slot.label} (Auto-calculated)
@@ -603,6 +844,8 @@ export default function InvoiceEditor({
                                 value={
                                   isSubtotalRole
                                     ? currencyFormat.format(totals.subtotal)
+                                    : isTaxRateRole
+                                      ? `${details.taxRate || '0'}%`
                                     : isTaxRole
                                       ? currencyFormat.format(totals.tax)
                                       : currencyFormat.format(totals.total)
@@ -615,8 +858,8 @@ export default function InvoiceEditor({
 
                         if (
                           role === 'invoice_number' ||
-                          label.includes('invoice #') ||
-                          label.includes('invoice no')
+                          (canInferFromLabel &&
+                            (label.includes('invoice #') || label.includes('invoice no')))
                         ) {
                           return (
                             <label className="field" key={slot.id}>
@@ -634,8 +877,9 @@ export default function InvoiceEditor({
                         if (
                           role === 'issue_date' ||
                           role === 'due_date' ||
+                          role === 'supply_date' ||
                           role === 'valid_until_date' ||
-                          label.includes('date')
+                          (canInferFromLabel && label.includes('date'))
                         ) {
                           return (
                             <label className="field" key={slot.id}>
@@ -651,6 +895,10 @@ export default function InvoiceEditor({
 
                         if (
                           role === 'notes' ||
+                          role === 'payment_terms' ||
+                          role === 'payment_instructions' ||
+                          role === 'delivery_terms' ||
+                          role === 'shipping_address' ||
                           label.includes('notes') ||
                           label.includes('terms') ||
                           label.includes('instructions')
@@ -766,7 +1014,7 @@ export default function InvoiceEditor({
                           >
                             {templateColumns.map((col) => {
                               const role = col.role || inferTableColumnRole(col.label, col.key)
-                              const isNumeric = role === 'quantity' || role === 'unit_price' || role === 'total'
+                              const isNumeric = role === 'quantity' || role === 'unit_price' || role === 'total' || role === 'tax_amount' || role === 'tax_rate'
                               return (
                                 <span
                                   key={col.id}
@@ -802,9 +1050,7 @@ export default function InvoiceEditor({
                                 const role = col.role || inferTableColumnRole(col.label, col.key)
 
                                 if (role === 'total') {
-                                  const lineTotal = (
-                                    (Number(item.quantity) || 0) * (Number(item.unitPrice) || 0)
-                                  ).toFixed(2)
+                                  const lineTotal = calculateLineAmount(item, details.currency).toFixed(currencyDigits)
                                   return (
                                     <input
                                       key={col.id}
@@ -819,15 +1065,22 @@ export default function InvoiceEditor({
                                     />
                                   )
                                 }
+                                if (role === 'tax_amount' || role === 'tax_rate') {
+                                  const value = role === 'tax_amount'
+                                    ? calculateLineTaxAmount(item, details.taxRate, details.currency).toFixed(currencyDigits)
+                                    : getLineTaxRateLabel(item, details.taxRate)
+                                  return <input key={col.id} readOnly value={value} title="Calculated from this line's tax treatment" />
+                                }
                                 if (role === 'quantity') {
                                   return (
                                     <input
                                       key={col.id}
                                       type="number"
-                                      min="0"
-                                      step="1"
+                                      min="0.000001"
+                                      max={quantityMax}
+                                      step="0.000001"
                                       value={item.quantity}
-                                      onChange={(e) => updateItem(item.id, 'quantity', e.target.value)}
+                                      onChange={(e) => updateTemplateItem(item.id, 'quantity', e.target.value)}
                                     />
                                   )
                                 }
@@ -837,9 +1090,10 @@ export default function InvoiceEditor({
                                       key={col.id}
                                       type="number"
                                       min="0"
-                                      step="0.01"
+                                      max={MAX_AMOUNT}
+                                      step={priceStep}
                                       value={item.unitPrice}
-                                      onChange={(e) => updateItem(item.id, 'unitPrice', e.target.value)}
+                                      onChange={(e) => updateTemplateItem(item.id, 'unitPrice', e.target.value)}
                                       placeholder="0.00"
                                     />
                                   )
@@ -850,7 +1104,7 @@ export default function InvoiceEditor({
                                       key={col.id}
                                       rows={1}
                                       value={item.description}
-                                      onChange={(e) => updateItem(item.id, 'description', e.target.value)}
+                                      onChange={(e) => updateTemplateItem(item.id, 'description', e.target.value)}
                                       placeholder={col.label}
                                       style={{
                                         minHeight: '37px',
@@ -871,24 +1125,9 @@ export default function InvoiceEditor({
                                       item.customColumns?.[col.id] ||
                                       ''
                                     }
-                                    onChange={(e) => {
-                                      const val = e.target.value
-                                      setItems((curr) =>
-                                        curr.map((it) =>
-                                          it.id === item.id
-                                            ? {
-                                                ...it,
-                                                customColumns: {
-                                                  ...(it.customColumns || {}),
-                                                  [col.key]: val,
-                                                  [col.id]: val,
-                                                },
-                                              }
-                                            : it,
-                                        ),
-                                      )
-                                      setIsDirty(true)
-                                    }}
+                                    onChange={(e) =>
+                                      updateTemplateCustomColumn(item.id, col.key, col.id, e.target.value)
+                                    }
                                     placeholder={col.label}
                                   />
                                 )
@@ -898,7 +1137,7 @@ export default function InvoiceEditor({
                                 type="button"
                                 disabled={items.length === 1}
                                 onClick={() => {
-                                  setItems((curr) => curr.filter((it) => it.id !== item.id))
+                                  commitTableItems(items.filter((it) => it.id !== item.id))
                                   setIsDirty(true)
                                 }}
                                 style={{ width: '28px', height: '28px', justifySelf: 'center' }}
@@ -906,6 +1145,7 @@ export default function InvoiceEditor({
                               >
                                 ×
                               </button>
+                              {renderLineTaxControls(item)}
                             </div>
                           ))}
                         </div>
@@ -931,7 +1171,7 @@ export default function InvoiceEditor({
                                 aria-label="Item description"
                                 rows={1}
                                 value={item.description}
-                                onChange={(event) => updateItem(item.id, 'description', event.target.value)}
+                                onChange={(event) => updateTemplateItem(item.id, 'description', event.target.value)}
                                 placeholder="Product or service"
                                 style={{
                                   minHeight: '37px',
@@ -944,18 +1184,20 @@ export default function InvoiceEditor({
                               <input
                                 aria-label="Quantity"
                                 type="number"
-                                min="0"
-                                step="1"
+                                min="0.000001"
+                                max={quantityMax}
+                                step="0.000001"
                                 value={item.quantity}
-                                onChange={(event) => updateItem(item.id, 'quantity', event.target.value)}
+                                onChange={(event) => updateTemplateItem(item.id, 'quantity', event.target.value)}
                               />
                               <input
                                 aria-label="Unit price"
                                 type="number"
                                 min="0"
-                                step="0.01"
+                                max={MAX_AMOUNT}
+                                step={priceStep}
                                 value={item.unitPrice}
-                                onChange={(event) => updateItem(item.id, 'unitPrice', event.target.value)}
+                                onChange={(event) => updateTemplateItem(item.id, 'unitPrice', event.target.value)}
                                 placeholder="0.00"
                               />
                               <button
@@ -964,12 +1206,13 @@ export default function InvoiceEditor({
                                 aria-label="Remove item"
                                 disabled={items.length === 1}
                                 onClick={() => {
-                                  setItems((current) => current.filter((entry) => entry.id !== item.id))
+                                  commitTableItems(items.filter((entry) => entry.id !== item.id))
                                   setIsDirty(true)
                                 }}
                               >
                                 ×
                               </button>
+                              {renderLineTaxControls(item)}
                             </div>
                           ))}
                         </div>
@@ -982,14 +1225,16 @@ export default function InvoiceEditor({
                         type="button"
                         disabled={tableCapacityInfo.isAtCapacity}
                         title={
-                          tableCapacityInfo.isAtCapacity
-                            ? `Table height limit reached for this template (approx. ${tableCapacityInfo.maxRowsEstimate} rows max)`
-                            : 'Add another row'
+                          !tableCapacityInfo.isMeasurementReady
+                            ? 'Measuring the rendered table layout'
+                            : tableCapacityInfo.isAtCapacity
+                              ? 'Less than 37 px remains inside the table boundary'
+                              : 'Add another row'
                         }
                         onClick={() => {
-                          if (tableCapacityInfo.isAtCapacity) return
-                          setItems((current) => [
-                            ...current,
+                          if (!tableCapacityInfo.isMeasurementReady || tableCapacityInfo.isAtCapacity) return
+                          commitTableItems([
+                            ...items,
                             {
                               id: `${Date.now()}-${Math.random()}`,
                               description: '',
@@ -998,12 +1243,14 @@ export default function InvoiceEditor({
                               customColumns: {},
                             },
                           ])
-                          setIsDirty(true)
                         }}
                       >
                         ＋ Add line item
                       </button>
-                      {tableCapacityInfo.isAtCapacity && (
+                      {tableCapacityMessage && (
+                        <span className="table-capacity-warning" role="alert">{tableCapacityMessage}</span>
+                      )}
+                      {tableCapacityInfo.isMeasurementReady && tableCapacityInfo.isAtCapacity && (
                         <span className="table-capacity-warning">
                           ⚠️ Table boundary full ({tableCapacityInfo.currentRows} items fill the drawn table area)
                         </span>
@@ -1037,9 +1284,18 @@ export default function InvoiceEditor({
                           type="number"
                           min="0"
                           max="100"
-                          step="0.01"
+                          step="0.0001"
                           value={details.taxRate}
                           onChange={updateDetails}
+                        />
+                      </label>
+                      <label className="field">
+                        Tax name
+                        <input
+                          name="taxLabel"
+                          value={details.taxLabel}
+                          onChange={updateDetails}
+                          placeholder="VAT, GST, sales tax"
                         />
                       </label>
                     </div>
@@ -1079,6 +1335,17 @@ export default function InvoiceEditor({
                       />
                     </label>
                     <label className="field">
+                      Business phone
+                      <input
+                        name="companyPhone"
+                        type="tel"
+                        value={details.companyPhone}
+                        onChange={updateDetails}
+                        placeholder="+234 800 000 0000"
+                        autoComplete="tel"
+                      />
+                    </label>
+                    <label className="field">
                       Business address
                       <input
                         name="companyAddress"
@@ -1086,6 +1353,24 @@ export default function InvoiceEditor({
                         onChange={updateDetails}
                         placeholder="Street, city, country"
                         autoComplete="street-address"
+                      />
+                    </label>
+                    <label className="field">
+                      Tax ID
+                      <input
+                        name="companyTaxId"
+                        value={details.companyTaxId}
+                        onChange={updateDetails}
+                        placeholder="Business tax identification number"
+                      />
+                    </label>
+                    <label className="field">
+                      Business registration number
+                      <input
+                        name="companyRegistrationNumber"
+                        value={details.companyRegistrationNumber}
+                        onChange={updateDetails}
+                        placeholder="CAC or local registration number"
                       />
                     </label>
                   </section>
@@ -1119,12 +1404,41 @@ export default function InvoiceEditor({
                       />
                     </label>
                     <label className="field">
+                      Customer phone
+                      <input
+                        name="customerPhone"
+                        type="tel"
+                        value={details.customerPhone}
+                        onChange={updateDetails}
+                        placeholder="Customer contact number"
+                      />
+                    </label>
+                    <label className="field">
                       Customer address
                       <input
                         name="customerAddress"
                         value={details.customerAddress}
                         onChange={updateDetails}
                         placeholder="Street, city, country"
+                      />
+                    </label>
+                    <label className="field">
+                      Customer Tax ID (optional)
+                      <input
+                        name="customerTaxId"
+                        value={details.customerTaxId}
+                        onChange={updateDetails}
+                        placeholder="Customer tax identification number"
+                      />
+                    </label>
+                    <label className="field full-field">
+                      Ship to address (if different)
+                      <textarea
+                        name="shippingAddress"
+                        value={details.shippingAddress}
+                        onChange={updateDetails}
+                        placeholder="Delivery address"
+                        rows={2}
                       />
                     </label>
                   </section>
@@ -1147,27 +1461,31 @@ export default function InvoiceEditor({
                     <div className="line-item-list">
                       {items.map((item) => (
                         <div className="line-item-input" key={item.id}>
-                          <input
+                          <textarea
+                            className="line-item-description"
                             aria-label="Item description"
+                            rows={2}
                             value={item.description}
-                            onChange={(event) => updateItem(item.id, 'description', event.target.value)}
+                            onChange={(event) => updateTemplateItem(item.id, 'description', event.target.value)}
                             placeholder="Product or service"
                           />
                           <input
                             aria-label="Quantity"
                             type="number"
-                            min="0"
-                            step="1"
+                            min="0.000001"
+                            max={quantityMax}
+                            step="0.000001"
                             value={item.quantity}
-                            onChange={(event) => updateItem(item.id, 'quantity', event.target.value)}
+                            onChange={(event) => updateTemplateItem(item.id, 'quantity', event.target.value)}
                           />
                           <input
                             aria-label="Unit price"
                             type="number"
                             min="0"
-                            step="0.01"
+                            max={MAX_AMOUNT}
+                            step={priceStep}
                             value={item.unitPrice}
-                            onChange={(event) => updateItem(item.id, 'unitPrice', event.target.value)}
+                            onChange={(event) => updateTemplateItem(item.id, 'unitPrice', event.target.value)}
                             placeholder="0.00"
                           />
                           <button
@@ -1176,21 +1494,31 @@ export default function InvoiceEditor({
                             aria-label="Remove item"
                             disabled={items.length === 1}
                             onClick={() => {
-                              setItems((current) => current.filter((entry) => entry.id !== item.id))
+                              commitTableItems(items.filter((entry) => entry.id !== item.id))
                               setIsDirty(true)
                             }}
                           >
                             ×
                           </button>
+                          {renderLineTaxControls(item)}
                         </div>
                       ))}
                     </div>
                     <button
                       className="add-item-button"
                       type="button"
+                      disabled={tableCapacityInfo.isAtCapacity}
+                      title={
+                        !tableCapacityInfo.isMeasurementReady
+                          ? 'Measuring the A4 table space'
+                          : tableCapacityInfo.isAtCapacity
+                            ? 'Less than 37 px remains in the A4 table area'
+                            : 'Add another row'
+                      }
                       onClick={() => {
-                        setItems((current) => [
-                          ...current,
+                        if (!tableCapacityInfo.isMeasurementReady || tableCapacityInfo.isAtCapacity) return
+                        commitTableItems([
+                          ...items,
                           {
                             id: `${Date.now()}-${Math.random()}`,
                             description: '',
@@ -1198,11 +1526,19 @@ export default function InvoiceEditor({
                             unitPrice: '',
                           },
                         ])
-                        setIsDirty(true)
+
                       }}
                     >
                       ＋ Add line item
                     </button>
+                    {tableCapacityMessage && (
+                      <span className="table-capacity-warning" role="alert">{tableCapacityMessage}</span>
+                    )}
+                    {tableCapacityInfo.isMeasurementReady && tableCapacityInfo.isAtCapacity && (
+                      <span className="table-capacity-warning">
+                        Table boundary full ({tableCapacityInfo.currentRows} items fill the A4 page table area)
+                      </span>
+                    )}
                     <div className="pricing-options">
                       <label className="field">
                         Currency
@@ -1235,6 +1571,15 @@ export default function InvoiceEditor({
                           onChange={updateDetails}
                         />
                       </label>
+                      <label className="field">
+                        Tax name
+                        <input
+                          name="taxLabel"
+                          value={details.taxLabel}
+                          onChange={updateDetails}
+                          placeholder="VAT, GST, sales tax"
+                        />
+                      </label>
                     </div>
                   </section>
 
@@ -1258,6 +1603,24 @@ export default function InvoiceEditor({
                         type="date"
                         value={details.issueDate}
                         onChange={updateDetails}
+                      />
+                    </label>
+                    <label className="field">
+                      {documentKind === 'proforma' ? 'Expected supply date' : 'Date of supply'}
+                      <input
+                        name="supplyDate"
+                        type="date"
+                        value={details.supplyDate}
+                        onChange={updateDetails}
+                      />
+                    </label>
+                    <label className="field">
+                      Purchase order / reference
+                      <input
+                        name="purchaseOrderNumber"
+                        value={details.purchaseOrderNumber}
+                        onChange={updateDetails}
+                        placeholder="Optional buyer reference"
                       />
                     </label>
                     {documentKind === 'commercial' && (
@@ -1340,8 +1703,36 @@ export default function InvoiceEditor({
                         )}
                       </>
                     )}
+                    <label className="field">
+                      Payment terms
+                      <input
+                        name="paymentTerms"
+                        value={details.paymentTerms}
+                        onChange={updateDetails}
+                        placeholder="e.g. Due within 30 days"
+                      />
+                    </label>
+                    <label className="field">
+                      Delivery / fulfillment terms
+                      <input
+                        name="deliveryTerms"
+                        value={details.deliveryTerms}
+                        onChange={updateDetails}
+                        placeholder="e.g. Delivery within 5 business days"
+                      />
+                    </label>
                     <label className="field full-field">
-                      Notes or payment terms
+                      Payment instructions
+                      <textarea
+                        name="paymentInstructions"
+                        value={details.paymentInstructions}
+                        onChange={updateDetails}
+                        placeholder="Bank transfer details or accepted payment methods"
+                        rows={2}
+                      />
+                    </label>
+                    <label className="field full-field">
+                      Additional notes
                       <textarea
                         name="notes"
                         value={details.notes}
@@ -1366,7 +1757,11 @@ export default function InvoiceEditor({
                 <div className="preview-actions">
                   {documentStatus === 'draft' && (
                     <>
-                      <button className="save-button" disabled={!canSave} onClick={onSaveDraft}>
+                      <button
+                        className="save-button"
+                        disabled={!canSave || (previewMode !== 'template' && !tableFitsWithinPage)}
+                        onClick={onSaveDraft}
+                      >
                         {isSaving
                           ? 'Saving…'
                           : currentId && !isDirty
@@ -1387,7 +1782,7 @@ export default function InvoiceEditor({
                       )}
                       <button
                         className="issue-button"
-                        disabled={!canExport || isSaving || isIssuing}
+                        disabled={!canExport || isSaving || isIssuing || !tableFitsWithinPage}
                         onClick={onIssueInvoice}
                       >
                         {isIssuing
@@ -1477,7 +1872,7 @@ export default function InvoiceEditor({
                             >
                               {templateColumns.map((col) => {
                                 const role = col.role || inferTableColumnRole(col.label, col.key)
-                                const isNumeric = role === 'quantity' || role === 'unit_price' || role === 'total'
+                                const isNumeric = role === 'quantity' || role === 'unit_price' || role === 'total' || role === 'tax_amount' || role === 'tax_rate'
                                 return (
                                   <div
                                     key={`enlarged-hdr-${col.id}`}
@@ -1522,9 +1917,7 @@ export default function InvoiceEditor({
                                     const role = col.role || inferTableColumnRole(col.label, col.key)
 
                                     if (role === 'total') {
-                                      const lineTotal = (
-                                        (Number(item.quantity) || 0) * (Number(item.unitPrice) || 0)
-                                      ).toFixed(2)
+                                      const lineTotal = calculateLineAmount(item, details.currency).toFixed(currencyDigits)
                                       return (
                                         <input
                                           key={`enlarged-${col.id}`}
@@ -1542,15 +1935,22 @@ export default function InvoiceEditor({
                                         />
                                       )
                                     }
+                                    if (role === 'tax_amount' || role === 'tax_rate') {
+                                      const value = role === 'tax_amount'
+                                        ? calculateLineTaxAmount(item, details.taxRate, details.currency).toFixed(currencyDigits)
+                                        : getLineTaxRateLabel(item, details.taxRate)
+                                      return <input key={`enlarged-${col.id}`} readOnly value={value} title="Calculated from this line's tax treatment" />
+                                    }
                                     if (role === 'quantity') {
                                       return (
                                         <input
                                           key={`enlarged-${col.id}`}
                                           type="number"
-                                          min="0"
-                                          step="1"
+                                          min="0.000001"
+                                          max={quantityMax}
+                                          step="0.000001"
                                           value={item.quantity}
-                                          onChange={(e) => updateItem(item.id, 'quantity', e.target.value)}
+                                          onChange={(e) => updateTemplateItem(item.id, 'quantity', e.target.value)}
                                           placeholder={col.label}
                                           style={{ textAlign: 'right' }}
                                         />
@@ -1562,9 +1962,10 @@ export default function InvoiceEditor({
                                           key={`enlarged-${col.id}`}
                                           type="number"
                                           min="0"
-                                          step="0.01"
+                                          max={MAX_AMOUNT}
+                                          step={priceStep}
                                           value={item.unitPrice}
-                                          onChange={(e) => updateItem(item.id, 'unitPrice', e.target.value)}
+                                          onChange={(e) => updateTemplateItem(item.id, 'unitPrice', e.target.value)}
                                           placeholder="0.00"
                                           style={{ textAlign: 'right' }}
                                         />
@@ -1576,7 +1977,7 @@ export default function InvoiceEditor({
                                           key={`enlarged-${col.id}`}
                                           rows={1}
                                           value={item.description}
-                                          onChange={(e) => updateItem(item.id, 'description', e.target.value)}
+                                          onChange={(e) => updateTemplateItem(item.id, 'description', e.target.value)}
                                           placeholder={col.label}
                                           style={{
                                             minHeight: '40px',
@@ -1597,24 +1998,9 @@ export default function InvoiceEditor({
                                           item.customColumns?.[col.id] ||
                                           ''
                                         }
-                                        onChange={(e) => {
-                                          const val = e.target.value
-                                          setItems((curr) =>
-                                            curr.map((it) =>
-                                              it.id === item.id
-                                                ? {
-                                                    ...it,
-                                                    customColumns: {
-                                                      ...(it.customColumns || {}),
-                                                      [col.key]: val,
-                                                      [col.id]: val,
-                                                    },
-                                                  }
-                                                : it,
-                                            ),
-                                          )
-                                          setIsDirty(true)
-                                        }}
+                                        onChange={(e) =>
+                                          updateTemplateCustomColumn(item.id, col.key, col.id, e.target.value)
+                                        }
                                         placeholder={col.label}
                                       />
                                     )
@@ -1624,7 +2010,7 @@ export default function InvoiceEditor({
                                     type="button"
                                     disabled={items.length === 1}
                                     onClick={() => {
-                                      setItems((curr) => curr.filter((it) => it.id !== item.id))
+                                      commitTableItems(items.filter((it) => it.id !== item.id))
                                       setIsDirty(true)
                                     }}
                                     title="Remove row"
@@ -1654,9 +2040,7 @@ export default function InvoiceEditor({
 
                             <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                               {items.map((item) => {
-                                const lineTotal = (
-                                  (Number(item.quantity) || 0) * (Number(item.unitPrice) || 0)
-                                ).toFixed(2)
+                                const lineTotal = calculateLineAmount(item, details.currency).toFixed(currencyDigits)
                                 return (
                                   <div
                                     className="enlarged-grid-row"
@@ -1668,7 +2052,7 @@ export default function InvoiceEditor({
                                     <textarea
                                       rows={1}
                                       value={item.description}
-                                      onChange={(e) => updateItem(item.id, 'description', e.target.value)}
+                                      onChange={(e) => updateTemplateItem(item.id, 'description', e.target.value)}
                                       placeholder="Product or service description"
                                       style={{
                                         minHeight: '40px',
@@ -1680,18 +2064,20 @@ export default function InvoiceEditor({
                                     />
                                     <input
                                       type="number"
-                                      min="0"
-                                      step="1"
+                                      min="0.000001"
+                                      max={quantityMax}
+                                      step="0.000001"
                                       value={item.quantity}
-                                      onChange={(e) => updateItem(item.id, 'quantity', e.target.value)}
+                                      onChange={(e) => updateTemplateItem(item.id, 'quantity', e.target.value)}
                                       style={{ textAlign: 'right' }}
                                     />
                                     <input
                                       type="number"
                                       min="0"
-                                      step="0.01"
+                                      max={MAX_AMOUNT}
+                                      step={priceStep}
                                       value={item.unitPrice}
-                                      onChange={(e) => updateItem(item.id, 'unitPrice', e.target.value)}
+                                      onChange={(e) => updateTemplateItem(item.id, 'unitPrice', e.target.value)}
                                       placeholder="0.00"
                                       style={{ textAlign: 'right' }}
                                     />
@@ -1711,7 +2097,7 @@ export default function InvoiceEditor({
                                       type="button"
                                       disabled={items.length === 1}
                                       onClick={() => {
-                                        setItems((curr) => curr.filter((it) => it.id !== item.id))
+                                        commitTableItems(items.filter((it) => it.id !== item.id))
                                         setIsDirty(true)
                                       }}
                                       title="Remove row"
@@ -1732,14 +2118,16 @@ export default function InvoiceEditor({
                           className="enlarged-add-btn"
                           disabled={tableCapacityInfo.isAtCapacity}
                           title={
-                            tableCapacityInfo.isAtCapacity
-                              ? `Table height limit reached for this template (approx. ${tableCapacityInfo.maxRowsEstimate} rows max)`
-                              : 'Add another row'
+                            !tableCapacityInfo.isMeasurementReady
+                              ? 'Measuring the rendered table layout'
+                              : tableCapacityInfo.isAtCapacity
+                                ? 'Less than 37 px remains inside the table boundary'
+                                : 'Add another row'
                           }
                           onClick={() => {
-                            if (tableCapacityInfo.isAtCapacity) return
-                            setItems((current) => [
-                              ...current,
+                            if (!tableCapacityInfo.isMeasurementReady || tableCapacityInfo.isAtCapacity) return
+                            commitTableItems([
+                              ...items,
                               {
                                 id: `${Date.now()}-${Math.random()}`,
                                 description: '',
@@ -1748,12 +2136,14 @@ export default function InvoiceEditor({
                                 customColumns: {},
                               },
                             ])
-                            setIsDirty(true)
                           }}
                         >
                           ＋ Add Line Item
                         </button>
-                        {tableCapacityInfo.isAtCapacity && (
+                        {tableCapacityMessage && (
+                          <span className="table-capacity-warning" role="alert">{tableCapacityMessage}</span>
+                        )}
+                        {tableCapacityInfo.isMeasurementReady && tableCapacityInfo.isAtCapacity && (
                           <span className="table-capacity-warning">
                             ⚠️ Table boundary full ({tableCapacityInfo.currentRows} items fill the drawn table area)
                           </span>
@@ -1788,7 +2178,7 @@ export default function InvoiceEditor({
                               type="number"
                               min="0"
                               max="100"
-                              step="0.1"
+                              step="0.0001"
                               value={details.taxRate}
                               onChange={updateDetails}
                             />
@@ -1830,8 +2220,15 @@ export default function InvoiceEditor({
 
               {!canExport && (
                 <p className="export-hint">
-                  Enter your business name, customer name, and at least one complete item to save.
+                  {requiresLineItemDescription && items.some((item) => !item.description.trim())
+                    ? 'Enter a description in every line-item row before issuing.'
+                    : previewMode === 'template'
+                    ? 'Templated drafts can be saved with partial details. To issue, complete the required values for your mapped document.'
+                    : 'Enter your business name, customer name, and at least one complete item to save or issue.'}
                 </p>
+              )}
+              {amountValidationError && (
+                <p className="money-validation-error" role="alert">{amountValidationError}</p>
               )}
               {documentStatus === 'draft' && (
                 <p className="export-hint">
@@ -1862,6 +2259,7 @@ export default function InvoiceEditor({
                 onNavigateTemplates={onNavigateTemplates}
                 companyLogo={companyLogo}
                 companyLogoScale={companyLogoScale}
+                onTableMeasurementsChange={setTableMeasurement}
               />
 
               <p className="preview-disclaimer">

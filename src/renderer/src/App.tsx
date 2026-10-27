@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState, type ChangeEvent } from 'react'
-import { appearanceThemes } from '../../shared/invoice'
+import { useEffect, useMemo, useState, type ChangeEvent, type Dispatch, type SetStateAction } from 'react'
+import { appearanceThemes, resolveTemplateIssueIdentity, templateHasDescriptionColumn } from '../../shared/invoice'
+import { calculateInvoiceTotals, getAmountValidationError } from '../../shared/money'
 import type {
   AppearanceSettings,
   BusinessSettings,
@@ -14,6 +15,7 @@ import type {
   OsLockCredentialAssertion,
   SavedInvoice,
   SecuritySettings,
+  TemplateLayoutPlan,
   TemplateKind,
   TemplateOcrResult,
 } from '../../shared/invoice'
@@ -24,7 +26,6 @@ import {
   encodeBase64Url,
   localDate,
   makeInitialDetails,
-  roundMoney,
   serializeAssertion,
 } from './utils'
 import OsLockScreen from './components/OsLockScreen'
@@ -44,9 +45,9 @@ const defaultAppearanceSettings: AppearanceSettings = {
   fontSize: 17,
 }
 const initialDocumentDefaults: DocumentDefaults = {
-  useDueDate: false,
+  useDueDate: true,
   dueDays: 30,
-  useValidUntil: false,
+  useValidUntil: true,
   validUntilDays: 30,
   defaultNotes: '',
   applyDefaultTax: true,
@@ -54,9 +55,13 @@ const initialDocumentDefaults: DocumentDefaults = {
 const emptyBusinessSettings: BusinessSettings = {
   companyName: '',
   companyEmail: '',
+  companyPhone: '',
   companyAddress: '',
+  companyTaxId: '',
+  companyRegistrationNumber: '',
   currency: 'NGN',
   taxRate: '0',
+  taxLabel: 'VAT',
   companyLogo: '',
   companyLogoScale: 100,
 }
@@ -73,9 +78,12 @@ export default function App() {
   const [pdfExportSuccessId, setPdfExportSuccessId] = useState<string | null>(null)
   const [historyActionError, setHistoryActionError] = useState('')
   const [documentKind, setDocumentKind] = useState<DocumentKind | null>(null)
-  const [details, setDetails] = useState<InvoiceDetails | null>(null)
-  const [items, setItems] = useState<LineItem[]>([])
+  const [standardDetails, setStandardDetails] = useState<InvoiceDetails | null>(null)
+  const [templateDetails, setTemplateDetails] = useState<InvoiceDetails | null>(null)
+  const [standardItems, setStandardItems] = useState<LineItem[]>([])
+  const [templateItems, setTemplateItems] = useState<LineItem[]>([])
   const [currentId, setCurrentId] = useState<string | null>(null)
+  const [templateLayoutPlanSnapshot, setTemplateLayoutPlanSnapshot] = useState<TemplateLayoutPlan | null | undefined>(undefined)
   const [documentStatus, setDocumentStatus] = useState<DocumentStatus>('draft')
   const [voidReason, setVoidReason] = useState<string | null>(null)
   const [savedDocuments, setSavedDocuments] = useState<SavedInvoice[]>([])
@@ -113,11 +121,23 @@ export default function App() {
   // Template State
   const [templates, setTemplates] = useState<DocumentTemplate[]>([])
   const [selectedTemplateId, setSelectedTemplateId] = useState<string | null>(null)
+  const [activeTemplateVersionId, setActiveTemplateVersionId] = useState<string | null>(null)
   const [isTemplatesLoading, setIsTemplatesLoading] = useState(false)
   const [templatesError, setTemplatesError] = useState('')
   const [previewMode, setPreviewMode] = useState<'generated' | 'template'>('generated')
+  const details = previewMode === 'template' ? templateDetails : standardDetails
+  const setDetails: Dispatch<SetStateAction<InvoiceDetails | null>> = (nextDetails) => {
+    if (previewMode === 'template') setTemplateDetails(nextDetails)
+    else setStandardDetails(nextDetails)
+  }
+  const items = previewMode === 'template' ? templateItems : standardItems
+  const setItems: Dispatch<SetStateAction<LineItem[]>> = (nextItems) => {
+    if (previewMode === 'template') setTemplateItems(nextItems)
+    else setStandardItems(nextItems)
+  }
   const [templateContents, setTemplateContents] = useState<Record<string, DocumentTemplateContent>>({})
   const [templateLoading, setTemplateLoading] = useState(false)
+  const templateCacheKey = (id: string, versionId?: string | null) => versionId ? `version:${versionId}` : `template:${id}`
 
   useEffect(() => {
     let cancelled = false
@@ -307,28 +327,24 @@ export default function App() {
   }, [dataSuccess])
 
   const totals = useMemo(() => {
-    const subtotal = roundMoney(
-      items.reduce(
-        (sum, item) => sum + roundMoney((Number(item.quantity) || 0) * (Number(item.unitPrice) || 0)),
-        0,
-      ),
-    )
-    const tax = roundMoney(subtotal * (Math.max(0, Number(details?.taxRate) || 0) / 100))
-    return { subtotal, tax, total: roundMoney(subtotal + tax) }
-  }, [details?.taxRate, items])
+    return calculateInvoiceTotals(items, details?.taxRate || '0', details?.currency || 'USD')
+  }, [details?.currency, details?.taxRate, items])
+
+  const amountValidationError = useMemo(() => {
+    if (!details || !items.some((item) => item.unitPrice.trim() || item.quantity.trim() !== '1')) return null
+    return getAmountValidationError(items, details.taxRate, details.currency)
+  }, [details, items])
 
   const currencyFormat = useMemo(() => {
     try {
       return new Intl.NumberFormat(undefined, {
         style: 'currency',
         currency: (details?.currency || 'USD').toUpperCase().trim(),
-        maximumFractionDigits: 2,
       })
     } catch {
       return new Intl.NumberFormat(undefined, {
         style: 'currency',
         currency: 'USD',
-        maximumFractionDigits: 2,
       })
     }
   }, [details?.currency])
@@ -345,9 +361,13 @@ export default function App() {
       setSelectedTemplateId(null)
     }
     const initial = makeInitialDetails(businessSettings, documentDefaults, kind)
-    setDetails(initial)
-    setItems([createLineItem()])
+    setStandardDetails({ ...initial })
+    setTemplateDetails({ ...initial })
+    setStandardItems([createLineItem()])
+    setTemplateItems([createLineItem()])
     setCurrentId(null)
+    setActiveTemplateVersionId(null)
+    setTemplateLayoutPlanSnapshot(undefined)
     setDocumentStatus('draft')
     setVoidReason(null)
     setIsDirty(true)
@@ -389,13 +409,24 @@ export default function App() {
     return templates.find((t) => t.kind === documentKind) || null
   }, [documentKind, templates, selectedTemplateId])
 
-  const getTemplateContent = async (id: string): Promise<DocumentTemplateContent | null> => {
-    if (templateContents[id]) return templateContents[id]
+  const documentMatchingTemplate = useMemo(() => {
+    if (previewMode !== 'template') return matchingTemplate
+    const versionContent = activeTemplateVersionId ? templateContents[templateCacheKey('', activeTemplateVersionId)] : null
+    const sourceTemplate = versionContent || matchingTemplate
+    if (!sourceTemplate || !currentId || templateLayoutPlanSnapshot === undefined) return sourceTemplate
+    return { ...sourceTemplate, layoutPlan: templateLayoutPlanSnapshot }
+  }, [activeTemplateVersionId, currentId, matchingTemplate, previewMode, templateContents, templateLayoutPlanSnapshot])
+
+  const getTemplateContent = async (id: string, versionId?: string | null): Promise<DocumentTemplateContent | null> => {
+    const cacheKey = templateCacheKey(id, versionId)
+    if (templateContents[cacheKey]) return templateContents[cacheKey]
     setTemplateLoading(true)
     try {
-      const content = await window.pointOne.getTemplateContent(id)
+      const content = versionId
+        ? await window.pointOne.getTemplateVersionContent(versionId)
+        : await window.pointOne.getTemplateContent(id)
       if (content) {
-        setTemplateContents((prev) => ({ ...prev, [id]: content }))
+        setTemplateContents((prev) => ({ ...prev, [cacheKey]: content }))
       }
       return content
     } finally {
@@ -405,21 +436,42 @@ export default function App() {
 
   // Preload matching template content if user opens editor
   useEffect(() => {
-    if (matchingTemplate && !templateContents[matchingTemplate.id]) {
+    if (previewMode === 'template' && activeTemplateVersionId) {
+      const key = templateCacheKey('', activeTemplateVersionId)
+      if (!templateContents[key]) void getTemplateContent(selectedTemplateId || matchingTemplate?.id || '', activeTemplateVersionId)
+    } else if (matchingTemplate && !templateContents[templateCacheKey(matchingTemplate.id)]) {
       void getTemplateContent(matchingTemplate.id)
     }
-  }, [matchingTemplate?.id])
+  }, [activeTemplateVersionId, matchingTemplate?.id, previewMode, selectedTemplateId])
 
   const historyTemplate = useMemo(() => {
     if (!historyPreview?.templateId) return null
-    return templates.find((t) => t.id === historyPreview.templateId) || null
-  }, [historyPreview?.templateId, templates])
+    const versionContent = historyPreview.templateVersionId
+      ? templateContents[templateCacheKey(historyPreview.templateId, historyPreview.templateVersionId)]
+      : null
+    const template = versionContent || templates.find((t) => t.id === historyPreview.templateId) || {
+      id: historyPreview.templateId,
+      kind: historyPreview.kind,
+      name: 'Saved template',
+      fileName: '',
+      mimeType: 'image/png' as const,
+      sizeBytes: 0,
+      updatedAt: historyPreview.updatedAt,
+      isPreset: false,
+      layoutPlan: null,
+    }
+    if (historyPreview.templateLayoutPlanSnapshot === undefined) return template
+    return { ...template, layoutPlan: historyPreview.templateLayoutPlanSnapshot }
+  }, [historyPreview, templateContents, templates])
 
   useEffect(() => {
-    if (historyTemplate && !templateContents[historyTemplate.id]) {
-      void getTemplateContent(historyTemplate.id)
+    if (!historyPreview?.templateId) return
+    const versionId = historyPreview.templateVersionId
+    const key = templateCacheKey(historyPreview.templateId, versionId)
+    if (!templateContents[key]) {
+      void getTemplateContent(historyPreview.templateId, versionId)
     }
-  }, [historyTemplate?.id])
+  }, [historyPreview?.templateId, historyPreview?.templateVersionId])
 
   const handleUploadTemplate = async (input: {
     kind: TemplateKind
@@ -430,7 +482,7 @@ export default function App() {
   }): Promise<DocumentTemplate> => {
     const saved = await window.pointOne.saveTemplate(input)
     setTemplates((prev) => [saved, ...prev.filter((t) => t.id !== saved.id)])
-    setTemplateContents((prev) => ({ ...prev, [saved.id]: { ...saved, dataUrl: input.dataUrl } }))
+    setTemplateContents((prev) => ({ ...prev, [templateCacheKey(saved.id)]: { ...saved, dataUrl: input.dataUrl } }))
     return saved
   }
 
@@ -440,7 +492,7 @@ export default function App() {
       prev.map((t) => (t.id === id ? { ...t, ocrData: ocrResult } : t)),
     )
     setTemplateContents((prev) =>
-      prev[id] ? { ...prev, [id]: { ...prev[id], ocrData: ocrResult } } : prev,
+      prev[templateCacheKey(id)] ? { ...prev, [templateCacheKey(id)]: { ...prev[templateCacheKey(id)], ocrData: ocrResult } } : prev,
     )
     return ocrResult
   }
@@ -451,7 +503,7 @@ export default function App() {
       prev.map((t) => (t.id === id ? { ...t, layoutPlan } : t)),
     )
     setTemplateContents((prev) =>
-      prev[id] ? { ...prev, [id]: { ...prev[id], layoutPlan } } : prev,
+      prev[templateCacheKey(id)] ? { ...prev, [templateCacheKey(id)]: { ...prev[templateCacheKey(id)], layoutPlan } } : prev,
     )
   }
 
@@ -461,7 +513,7 @@ export default function App() {
     setTemplates((prev) => prev.filter((t) => t.id !== id))
     setTemplateContents((prev) => {
       const next = { ...prev }
-      delete next[id]
+      delete next[templateCacheKey(id)]
       return next
     })
   }
@@ -528,9 +580,15 @@ export default function App() {
     setActiveView('invoices')
     setHistoryPreview(null)
     setDocumentKind(document.kind)
-    setDetails(document.details)
-    setItems(document.items)
+    const freshOtherModeDetails = makeInitialDetails(businessSettings, documentDefaults, document.kind)
+    const savedModeDetails = { ...document.details, customFields: document.details.customFields ? { ...document.details.customFields } : undefined }
+    setStandardDetails(document.templateId ? freshOtherModeDetails : savedModeDetails)
+    setTemplateDetails(document.templateId ? savedModeDetails : freshOtherModeDetails)
+    setStandardItems(document.templateId ? [createLineItem()] : document.items)
+    setTemplateItems(document.templateId ? document.items : [createLineItem()])
     setCurrentId(document.id)
+    setActiveTemplateVersionId(document.templateVersionId || null)
+    setTemplateLayoutPlanSnapshot(document.templateLayoutPlanSnapshot)
     setDocumentStatus(document.status)
     setVoidReason(document.voidReason)
     setIsDirty(false)
@@ -612,9 +670,13 @@ export default function App() {
   const businessSetupHasUnsavedChanges =
     settingsForm.companyName !== businessSettings.companyName ||
     settingsForm.companyEmail !== businessSettings.companyEmail ||
+    settingsForm.companyPhone !== businessSettings.companyPhone ||
     settingsForm.companyAddress !== businessSettings.companyAddress ||
+    settingsForm.companyTaxId !== businessSettings.companyTaxId ||
+    settingsForm.companyRegistrationNumber !== businessSettings.companyRegistrationNumber ||
     settingsForm.currency !== businessSettings.currency ||
     settingsForm.taxRate !== businessSettings.taxRate ||
+    settingsForm.taxLabel !== businessSettings.taxLabel ||
     (settingsForm.companyLogo || '') !== (businessSettings.companyLogo || '') ||
     (settingsForm.companyLogoScale ?? 100) !== (businessSettings.companyLogoScale ?? 100) ||
     documentDefaultsForm.dueDays !== documentDefaults.dueDays ||
@@ -857,9 +919,9 @@ export default function App() {
     // Prompt 1: Clean, paragraph-separated confirmation
     const firstConfirmed = window.confirm(
       [
-        'Reset Point One Business Logic?',
+        'Clear business workspace?',
         '',
-        'This permanently deletes all saved invoices and proformas, drafts, numbering history, business details, document defaults, appearance choices, and device sign-in settings on this computer.',
+        'This clears saved invoices and proformas, drafts, numbering history, templates, business details, and document defaults from this computer. The database file, appearance preferences, and device sign-in settings will be kept.',
         '',
         pdfChoice,
         '',
@@ -870,7 +932,7 @@ export default function App() {
     )
     if (!firstConfirmed) {
       setDataError('')
-      setDataMessage('Reset cancelled. Your data, documents, and settings were kept unchanged.')
+      setDataMessage('Clear cancelled. Your business data and settings were kept unchanged.')
       return
     }
 
@@ -880,16 +942,16 @@ export default function App() {
         [
           'Warning: Delete Exported PDF Files',
           '',
-          'You have selected the option to delete all exported PDF files.',
+          'You have selected the option to delete exported PDF files recorded by Point One.',
           '',
-          'This will permanently delete all existing PDF business documents from your Documents folder.',
+          'The app will permanently delete the recorded PDF files from its Invoice and Proforma Invoice export folders. Other PDFs and backup files will be kept.',
           '',
           'This action is not reversible. Are you sure you want to proceed?',
         ].join('\n'),
       )
       if (!secondConfirmed) {
         setDataError('')
-        setDataMessage('Reset cancelled. Your data, documents, and settings were kept unchanged.')
+        setDataMessage('Clear cancelled. Your business data and settings were kept unchanged.')
         return
       }
     }
@@ -912,12 +974,12 @@ export default function App() {
 
         if (isCancelled) {
           setDataError('')
-          setDataMessage('Reset cancelled. Your data, documents, and settings were kept unchanged.')
+          setDataMessage('Clear cancelled. Your business data and settings were kept unchanged.')
         } else {
           setDataError(
             authError instanceof Error
               ? authError.message
-              : 'Device sign-in verification failed. Reset cancelled.',
+              : 'Device sign-in verification failed. Clear cancelled.',
           )
         }
         setDataBusy(false)
@@ -934,14 +996,14 @@ export default function App() {
       setDataMessage(
         deletePdfsOnReset
           ? result.failedPdfCount
-            ? `Application reset. ${result.deletedPdfCount} exported PDF file(s) deleted; ${result.failedPdfCount} could not be deleted and remain in the export folders.`
-            : `Application reset. ${result.deletedPdfCount} exported PDF file(s) deleted.`
-          : 'Application reset. Exported PDFs were kept.',
+            ? `Business data cleared. ${result.deletedPdfCount} exported PDF file(s) deleted; ${result.failedPdfCount} could not be deleted and remain in the export folders.`
+            : `Business data cleared. ${result.deletedPdfCount} exported PDF file(s) deleted.`
+          : 'Business data cleared. Exported PDFs were kept.',
       )
       setDataSuccess('reset')
       window.setTimeout(() => window.location.reload(), 900)
     } catch (error) {
-      setDataError(error instanceof Error ? error.message : 'Could not reset the application.')
+      setDataError(error instanceof Error ? error.message : 'Could not clear business data.')
     } finally {
       setDataBusy(false)
     }
@@ -1117,8 +1179,20 @@ export default function App() {
     setOsLockState((current) => (current ? { ...current, unlocked: false } : current))
   }
 
+  const persistedTemplateId = previewMode === 'template'
+    ? currentId
+      ? selectedTemplateId || savedDocuments.find((document) => document.id === currentId)?.templateId || matchingTemplate?.id || null
+      : matchingTemplate?.id || null
+    : null
+  const persistedTemplateLayoutPlan = documentMatchingTemplate?.layoutPlan || matchingTemplate?.layoutPlan || null
+  const templateIssueIdentity = details
+    ? resolveTemplateIssueIdentity(details, persistedTemplateLayoutPlan)
+    : null
+  const requiresLineItemDescription =
+    previewMode !== 'template' || templateHasDescriptionColumn(persistedTemplateLayoutPlan)
+
   const saveDraft = async () => {
-    if (!details || !documentKind || !canExport || isSaving || isIssuing || documentStatus !== 'draft')
+    if (!details || !documentKind || !canSaveDraftContent || isSaving || isIssuing || documentStatus !== 'draft')
       return
     setIsSaving(true)
     setStorageError('')
@@ -1135,15 +1209,24 @@ export default function App() {
       const input: InvoiceDraftInput = {
         ...(currentId ? { id: currentId } : {}),
         kind: documentKind,
-        templateId: previewMode === 'template' && matchingTemplate ? matchingTemplate.id : null,
+        templateId: persistedTemplateId,
+        templateLayoutPlanSnapshot:
+          previewMode === 'template'
+            ? currentId && templateLayoutPlanSnapshot !== undefined
+              ? templateLayoutPlanSnapshot
+              : persistedTemplateLayoutPlan
+            : null,
         details: ensuredDetails,
         items,
       }
       const saved = await window.pointOne.saveInvoice(input)
       setCurrentId(saved.id)
+      setActiveTemplateVersionId(saved.templateVersionId || null)
+      setTemplateLayoutPlanSnapshot(saved.templateLayoutPlanSnapshot)
       setDocumentStatus(saved.status)
       setDetails(saved.details)
-      setItems(saved.items)
+      if (previewMode === 'template') setTemplateItems(saved.items)
+      else setStandardItems(saved.items)
       setSavedDocuments((current) =>
         [saved, ...current.filter((document) => document.id !== saved.id)].sort((a, b) =>
           b.updatedAt.localeCompare(a.updatedAt),
@@ -1164,6 +1247,21 @@ export default function App() {
     if (!details || !documentKind || !canExport || isSaving || isIssuing || documentStatus !== 'draft')
       return
     if (
+      previewMode === 'template' &&
+      (!templateIssueIdentity ||
+        !templateIssueIdentity.hasCompanyNameSlot ||
+        !templateIssueIdentity.hasCustomerNameSlot ||
+        templateIssueIdentity.missingCompanyName ||
+        templateIssueIdentity.missingCustomerName)
+    ) {
+      setStorageError(
+        templateIssueIdentity && (!templateIssueIdentity.hasCompanyNameSlot || !templateIssueIdentity.hasCustomerNameSlot)
+          ? 'Complete the business name and customer name mappings in Templates before issuing this document.'
+          : 'Enter valid business and customer names in the mapped fields before issuing this document.',
+      )
+      return
+    }
+    if (
       !window.confirm(
         `Issue this ${documentKind === 'proforma' ? 'proforma' : 'invoice'}? This permanently assigns its sequential number and locks the document.`,
       )
@@ -1174,24 +1272,33 @@ export default function App() {
     try {
       const ensuredDetails: InvoiceDetails = {
         ...details,
-        companyName: details.companyName.trim() || businessSettings.companyName.trim() || 'Business',
-        customerName:
-          details.customerName.trim() ||
-          details.customFields?.customer_name?.trim() ||
-          details.customFields?.client_name?.trim() ||
-          'Customer',
+        companyName: previewMode === 'template'
+          ? templateIssueIdentity!.companyName
+          : details.companyName.trim() || businessSettings.companyName.trim() || 'Business',
+        customerName: previewMode === 'template'
+          ? templateIssueIdentity!.customerName
+          : details.customerName.trim() || details.customFields?.customer_name?.trim() || details.customFields?.client_name?.trim() || 'Customer',
       }
       const issued = await window.pointOne.issueInvoice({
         ...(currentId ? { id: currentId } : {}),
         kind: documentKind,
-        templateId: previewMode === 'template' && matchingTemplate ? matchingTemplate.id : null,
+        templateId: persistedTemplateId,
+        templateLayoutPlanSnapshot:
+          previewMode === 'template'
+            ? currentId && templateLayoutPlanSnapshot !== undefined
+              ? templateLayoutPlanSnapshot
+              : persistedTemplateLayoutPlan
+            : null,
         details: ensuredDetails,
         items,
       })
       setCurrentId(issued.id)
+      setActiveTemplateVersionId(issued.templateVersionId || null)
+      setTemplateLayoutPlanSnapshot(issued.templateLayoutPlanSnapshot)
       setDocumentStatus(issued.status)
       setDetails(issued.details)
-      setItems(issued.items)
+      if (previewMode === 'template') setTemplateItems(issued.items)
+      else setStandardItems(issued.items)
       setSavedDocuments((current) =>
         [issued, ...current.filter((document) => document.id !== issued.id)].sort((a, b) =>
           b.updatedAt.localeCompare(a.updatedAt),
@@ -1257,29 +1364,63 @@ export default function App() {
   }
 
   const canExport = Boolean(
-    (details?.companyName?.trim() || businessSettings.companyName.trim() || previewMode === 'template') &&
-      (details?.customerName?.trim() ||
-        (details?.customFields &&
-          (details.customFields.customer_name?.trim() ||
-            details.customFields.client_name?.trim() ||
-            Object.values(details.customFields).some((v) => v.trim()))) ||
-        previewMode === 'template') &&
+    (previewMode === 'template'
+      ? templateIssueIdentity && templateIssueIdentity.hasCompanyNameSlot && !templateIssueIdentity.missingCompanyName
+      : details?.companyName?.trim() || businessSettings.companyName.trim()) &&
+      (previewMode === 'template'
+        ? templateIssueIdentity && templateIssueIdentity.hasCustomerNameSlot && !templateIssueIdentity.missingCustomerName
+        : details?.customerName?.trim() || Boolean(details?.customFields?.customer_name?.trim() || details?.customFields?.client_name?.trim())) &&
       items.length &&
+      items.some(
+        (item) =>
+          item.description.trim() ||
+          Boolean(item.customColumns && Object.values(item.customColumns).some((value) => value.trim())),
+      ) &&
       items.every(
         (item) =>
-          (item.description.trim() ||
-            (item.customColumns && Object.values(item.customColumns).some((v) => v.trim())) ||
-            previewMode === 'template') &&
+          (!requiresLineItemDescription || item.description.trim()) &&
           Number(item.quantity) > 0 &&
           item.unitPrice.trim() !== '' &&
           Number(item.unitPrice) >= 0,
       ) &&
+      Boolean(details?.issueDate?.trim()) &&
+      (documentKind === 'proforma' || Boolean(details?.supplyDate?.trim())) &&
+      !amountValidationError &&
       Number(details?.taxRate) >= 0 &&
       Number(details?.taxRate) <= 100,
   )
 
+  const hasTemplatedDraftContent = Boolean(
+    details && (
+      Object.values(details.customFields || {}).some((value) => value.trim()) ||
+      [
+        details.customerName,
+        details.customerEmail,
+        details.customerPhone,
+        details.customerAddress,
+        details.customerTaxId,
+        details.shippingAddress,
+        details.purchaseOrderNumber,
+        details.paymentTerms,
+        details.paymentInstructions,
+        details.deliveryTerms,
+        details.notes,
+      ].some((value) => value.trim()) ||
+      items.some((item) =>
+        item.description.trim() ||
+        item.unitPrice.trim() ||
+        Number(item.quantity) !== 1 ||
+        Boolean(item.customColumns && Object.values(item.customColumns).some((value) => value.trim())),
+      )
+    ),
+  )
+
+  const canSaveDraftContent = previewMode === 'template'
+    ? hasTemplatedDraftContent
+    : canExport
+
   const canSave = Boolean(
-    canExport && isDirty && !isSaving && !isIssuing && documentStatus === 'draft',
+    canSaveDraftContent && isDirty && !isSaving && !isIssuing && documentStatus === 'draft',
   )
   const isLocked = documentStatus !== 'draft'
 
@@ -1311,6 +1452,7 @@ export default function App() {
         saveMessage={saveMessage}
         storageError={storageError}
         canExport={canExport}
+        amountValidationError={amountValidationError}
         canSave={canSave}
         isLocked={isLocked}
         isPreviewExpanded={isPreviewExpanded}
@@ -1323,11 +1465,17 @@ export default function App() {
         documentDefaults={documentDefaults}
         activeView={activeView}
         templates={templates}
-        matchingTemplate={matchingTemplate}
-        templateContent={matchingTemplate ? templateContents[matchingTemplate.id] || null : null}
+        matchingTemplate={documentMatchingTemplate}
+        templateContent={documentMatchingTemplate ? templateContents[templateCacheKey(documentMatchingTemplate.id, activeTemplateVersionId)] || null : null}
         templateLoading={templateLoading}
         previewMode={previewMode}
-        onChangePreviewMode={setPreviewMode}
+        onChangePreviewMode={(mode) => {
+          if (!currentId && mode !== previewMode) {
+            setPreviewMode(mode)
+            setIsDirty(true)
+            setSaveMessage('')
+          }
+        }}
         companyLogo={businessSettings.companyLogo}
         companyLogoScale={businessSettings.companyLogoScale}
         onNavigateTemplates={() =>
@@ -1439,6 +1587,7 @@ export default function App() {
                 setHistoryActionError('')
                 setHistoryPreview(doc)
               }}
+              onOpenSavedDocument={openSavedDocument}
               onDeleteDraft={(doc) => void deleteDraft(doc)}
             />
           ) : activeView === 'settings' ? (
@@ -1485,7 +1634,6 @@ export default function App() {
               storageError={storageError}
               onOpenDocument={openDocument}
               onOpenSavedDocument={openSavedDocument}
-              onDeleteDraft={(doc) => void deleteDraft(doc)}
               onNavigateHistory={() => setActiveView('history')}
               onNavigateDrafts={() => {
                 setHistoryCategory('drafts')
@@ -1504,7 +1652,7 @@ export default function App() {
             companyLogo={businessSettings.companyLogo}
             companyLogoScale={businessSettings.companyLogoScale}
             matchingTemplate={historyTemplate}
-            templateContent={historyTemplate ? templateContents[historyTemplate.id] || null : null}
+            templateContent={historyTemplate ? templateContents[templateCacheKey(historyTemplate.id, historyPreview?.templateVersionId)] || null : null}
             templateLoading={templateLoading}
             onClose={() => setHistoryPreview(null)}
             onExportPdf={exportPdf}

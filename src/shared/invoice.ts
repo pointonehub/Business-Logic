@@ -36,17 +36,33 @@ export type SemanticSlotRole =
   | 'customer_address'
   | 'customer_email'
   | 'customer_phone'
+  | 'customer_tax_id'
   | 'customer_id'
   | 'po_number'
   | 'company_name'
   | 'company_address'
+  | 'company_email'
+  | 'company_phone'
+  | 'company_tax_id'
+  | 'company_registration_number'
+  | 'shipping_address'
+  | 'shipping_name'
+  | 'shipping_phone'
+  | 'shipping_email'
+  | 'supply_date'
+  | 'valid_until_date'
+  | 'payment_terms'
+  | 'payment_instructions'
+  | 'delivery_terms'
   | 'subtotal'
   | 'tax'
+  | 'tax_rate'
   | 'total'
   | 'notes'
   | 'payment_method'
   | 'checkbox'
   | 'custom'
+  | 'manual_value'
   | (string & {})
 
 export type TemplateSlotMapping = {
@@ -64,6 +80,8 @@ export type TableColumnRole =
   | 'quantity'
   | 'unit_price'
   | 'total'
+  | 'tax_rate'
+  | 'tax_amount'
   | 'item_no'
   | 'custom'
 
@@ -80,6 +98,11 @@ export function inferTableColumnRole(label: string, key?: string): TableColumnRo
   const l = (label || '').toLowerCase().trim()
   const k = (key || '').toLowerCase().trim()
   const text = `${l} ${k}`
+
+  if (/\b(vat|tax)\b/.test(text)) {
+    if (/\b(rate|percent|percentage)\b|%/.test(text)) return 'tax_rate'
+    return 'tax_amount'
+  }
 
   // Line total / amount / net value / extended / charges
   if (
@@ -167,7 +190,6 @@ export type TemplateTableLayout = {
   endY: number
   rowHeight: number
   minRowHeightPx?: number
-  maxRows?: number
   columns: TableColumnMapping[]
 }
 
@@ -177,6 +199,15 @@ export type TemplateLayoutPlan = {
   tableLayout?: TemplateTableLayout | null
   isCalibrated: boolean
   updatedAt: string
+}
+
+/** Whether the template's line-item grid has a semantic description column. */
+export function templateHasDescriptionColumn(layoutPlan?: TemplateLayoutPlan | null): boolean {
+  return Boolean(
+    layoutPlan?.tableLayout?.columns.some(
+      (column) => (column.role || inferTableColumnRole(column.label, column.key)) === 'description',
+    ),
+  )
 }
 
 export type DocumentTemplate = {
@@ -210,9 +241,13 @@ export type AppearanceSettings = {
 export type BusinessSettings = {
   companyName: string
   companyEmail: string
+  companyPhone: string
   companyAddress: string
+  companyTaxId: string
+  companyRegistrationNumber: string
   currency: string
   taxRate: string
+  taxLabel: string
   companyLogo?: string
   companyLogoScale?: number
 }
@@ -237,38 +272,121 @@ export type LineItem = {
   description: string
   quantity: string
   unitPrice: string
+  taxTreatment?: 'invoice_rate' | 'custom_rate' | 'zero_rated' | 'exempt'
+  taxRate?: string
   customColumns?: Record<string, string>
+}
+
+export type TaxBreakdownEntry = {
+  category: 'taxable' | 'zero_rated' | 'exempt'
+  rate: string
+  base: number
+  tax: number
 }
 
 export type InvoiceDetails = {
   companyName: string
   companyEmail: string
+  companyPhone: string
   companyAddress: string
+  companyTaxId: string
+  companyRegistrationNumber: string
   companyLogo?: string
   companyLogoScale?: number
   customerName: string
   customerEmail: string
+  customerPhone: string
   customerAddress: string
+  customerTaxId: string
+  shippingName?: string
+  shippingPhone?: string
+  shippingEmail?: string
+  shippingAddress: string
+  purchaseOrderNumber: string
   invoiceNumber: string
   issueDate: string
+  supplyDate: string
   dueDate: string
   validUntilDate: string
+  paymentTerms: string
+  paymentInstructions: string
+  deliveryTerms: string
   currency: string
   taxRate: string
+  taxLabel: string
   notes: string
   customFields?: Record<string, string>
+}
+
+export type TemplateIssueIdentity = {
+  companyName: string
+  customerName: string
+  hasCompanyNameSlot: boolean
+  hasCustomerNameSlot: boolean
+  missingCompanyName: boolean
+  missingCustomerName: boolean
+}
+
+/** Resolve the two names required to issue a templated document from its mapped fields. */
+export function resolveTemplateIssueIdentity(
+  details: Pick<InvoiceDetails, 'companyName' | 'customerName' | 'customFields'>,
+  layoutPlan?: TemplateLayoutPlan | null,
+): TemplateIssueIdentity {
+  const slots = layoutPlan?.slots || []
+  const isShipTo = (slot: TemplateSlotMapping) =>
+    `${slot.group || ''} ${slot.label || ''} ${slot.role || ''}`.toLowerCase().includes('ship')
+  const isCompanyName = (slot: TemplateSlotMapping) => {
+    const label = slot.label.toLowerCase()
+    return slot.role.toLowerCase() === 'company_name' ||
+      ['company name', 'business name', 'supplier name', 'seller name', 'vendor name'].some((term) => label.includes(term))
+  }
+  const isCustomerName = (slot: TemplateSlotMapping) => {
+    const label = slot.label.toLowerCase()
+    return !isShipTo(slot) && (
+      slot.role.toLowerCase() === 'customer_name' ||
+      ['customer name', 'client name', 'buyer name', 'bill to'].some((term) => label.includes(term))
+    )
+  }
+  const companySlots = slots.filter(isCompanyName)
+  const customerSlots = slots.filter(isCustomerName)
+  const meaningful = (value: string | undefined) => {
+    const trimmed = value?.trim() || ''
+    return trimmed && !['business', 'customer', 'assigned when issued'].includes(trimmed.toLowerCase())
+      ? trimmed
+      : ''
+  }
+  const mappedValue = (mappedSlots: TemplateSlotMapping[], fallback: string) => {
+    if (!mappedSlots.length) return meaningful(fallback)
+    for (const slot of mappedSlots) {
+      const value = meaningful(details.customFields?.[slot.id] ?? fallback)
+      if (value) return value
+    }
+    return ''
+  }
+  const companyName = mappedValue(companySlots, details.companyName)
+  const customerName = mappedValue(customerSlots, details.customerName)
+  return {
+    companyName,
+    customerName,
+    hasCompanyNameSlot: companySlots.length > 0,
+    hasCustomerNameSlot: customerSlots.length > 0,
+    missingCompanyName: !companyName,
+    missingCustomerName: !customerName,
+  }
 }
 
 export type InvoiceDraftInput = {
   id?: string
   kind: DocumentKind
   templateId?: string | null
+  templateLayoutPlanSnapshot?: TemplateLayoutPlan | null
   details: InvoiceDetails
   items: LineItem[]
 }
 
 export type SavedInvoice = InvoiceDraftInput & {
   id: string
+  templateVersionId: string | null
   status: DocumentStatus
   issuedAt: string | null
   voidedAt: string | null
@@ -277,6 +395,7 @@ export type SavedInvoice = InvoiceDraftInput & {
   subtotal: number
   tax: number
   total: number
+  taxBreakdown: TaxBreakdownEntry[]
   createdAt: string
   updatedAt: string
 }

@@ -85,6 +85,15 @@ function slugifyVariableKey(label: string, isCheckbox = false): string {
     return 'subtotal'
   }
   if (
+    clean.includes('tax rate') ||
+    clean.includes('vat rate') ||
+    clean === 'tax (%)' ||
+    clean === 'vat (%)' ||
+    clean.includes('sales tax (%)')
+  ) {
+    return 'tax_rate'
+  }
+  if (
     clean === 'tax' ||
     clean.includes('vat') ||
     clean.includes('sales tax') ||
@@ -115,6 +124,59 @@ function slugifyVariableKey(label: string, isCheckbox = false): string {
     .replace(/[^a-z0-9]+/g, '_')
     .replace(/^_+|_+$/g, '')
   return slug || 'custom_field'
+}
+
+type CalculationSlotRole = 'subtotal' | 'tax' | 'tax_rate' | 'total'
+type AppFilledSlotRole =
+  | 'invoice_number'
+  | 'issue_date'
+  | 'due_date'
+  | 'supply_date'
+  | 'valid_until_date'
+  | 'company_name'
+  | 'company_address'
+  | 'company_email'
+  | 'company_phone'
+  | 'company_tax_id'
+  | 'company_registration_number'
+  | 'customer_name'
+  | 'customer_address'
+  | 'customer_email'
+  | 'customer_phone'
+  | 'customer_tax_id'
+  | 'po_number'
+  | 'shipping_name'
+  | 'shipping_address'
+  | 'shipping_phone'
+  | 'shipping_email'
+  | 'payment_terms'
+  | 'payment_instructions'
+  | 'delivery_terms'
+  | 'notes'
+type SpecialFunctionRole = CalculationSlotRole | AppFilledSlotRole | 'manual_value'
+
+function isCalculationSlotRole(role: string): role is CalculationSlotRole {
+  return role === 'subtotal' || role === 'tax' || role === 'tax_rate' || role === 'total'
+}
+
+function isAppFilledSlotRole(role: string): role is AppFilledSlotRole {
+  const roles: string[] = [
+    'invoice_number', 'issue_date', 'due_date', 'supply_date', 'valid_until_date',
+    'company_name', 'company_address', 'company_email', 'company_phone', 'company_tax_id',
+    'company_registration_number', 'customer_name', 'customer_address', 'customer_email',
+    'customer_phone', 'customer_tax_id', 'po_number', 'shipping_name', 'shipping_address',
+    'shipping_phone', 'shipping_email', 'payment_terms',
+    'payment_instructions', 'delivery_terms', 'notes',
+  ]
+  return roles.includes(role)
+}
+
+function getManualOrInferredSlotRole(role: string): string {
+  return isCalculationSlotRole(role) ? 'manual_value' : role
+}
+
+function getSpecialFunctionRole(role: string): SpecialFunctionRole {
+  return isCalculationSlotRole(role) || isAppFilledSlotRole(role) ? role : 'manual_value'
 }
 
 /**
@@ -462,6 +524,7 @@ export default function TemplatesView({
 
   // Table Configuration & Direct Canvas Resize State
   const [isTableModalOpen, setIsTableModalOpen] = useState(false)
+  const [tableToolbarPosition, setTableToolbarPosition] = useState<{ left: number; top: number } | null>(null)
   const [tableResizeMode, setTableResizeMode] = useState<'height' | 'width' | null>(null)
   const [tableResizeStart, setTableResizeStart] = useState<{
     y: number
@@ -534,6 +597,10 @@ export default function TemplatesView({
     filteredTemplates.find((t) => t.id === selectedTemplateId) ||
     filteredTemplates[0] ||
     null
+
+  useEffect(() => {
+    setTableToolbarPosition(null)
+  }, [activeTemplate?.id])
 
   // Keep selectedTemplateId in sync with the active filtered list
   useEffect(() => {
@@ -735,7 +802,12 @@ export default function TemplatesView({
   const handleUpdateSlotLabel = async (newLabel: string) => {
     if (!editingSlot || !activeTemplate || !activeLayoutPlan || !onSaveLayout) return
     const isCheckbox = editingSlot.role === 'checkbox'
-    const newRole = isCheckbox ? 'checkbox' : slugifyVariableKey(newLabel)
+    const currentRole = editingSlot.role.toLowerCase()
+    const newRole = isCheckbox
+      ? 'checkbox'
+      : currentRole === 'manual_value' || isCalculationSlotRole(currentRole) || isAppFilledSlotRole(currentRole)
+        ? currentRole
+        : getManualOrInferredSlotRole(slugifyVariableKey(newLabel))
     const updatedSlot = { ...editingSlot, label: newLabel, role: newRole }
     setEditingSlot(updatedSlot)
     const updatedSlots = activeLayoutPlan.slots.map((s) => (s.id === editingSlot.id ? updatedSlot : s))
@@ -754,7 +826,9 @@ export default function TemplatesView({
   const handleToggleSlotType = async (type: 'text' | 'checkbox') => {
     if (!editingSlot || !activeTemplate || !activeLayoutPlan || !onSaveLayout) return
     const isNowCheckbox = type === 'checkbox'
-    const newRole = isNowCheckbox ? 'checkbox' : slugifyVariableKey(editingSlot.label)
+    const newRole = isNowCheckbox
+      ? 'checkbox'
+      : getManualOrInferredSlotRole(slugifyVariableKey(editingSlot.label))
     let newLabel = editingSlot.label
     if (isNowCheckbox && !newLabel.startsWith('✓')) {
       newLabel = `✓ ${newLabel}`
@@ -774,6 +848,23 @@ export default function TemplatesView({
     if (selectedContent) {
       selectedContent.layoutPlan = updatedPlan
     }
+  }
+
+  const handleSetSlotSpecialFunction = async (role: SpecialFunctionRole) => {
+    if (!editingSlot || !activeTemplate || !activeLayoutPlan || !onSaveLayout) return
+    const updatedSlot = { ...editingSlot, role }
+    setEditingSlot(updatedSlot)
+    const updatedSlots = activeLayoutPlan.slots.map((slot) =>
+      slot.id === editingSlot.id ? updatedSlot : slot,
+    )
+    const updatedPlan: TemplateLayoutPlan = {
+      ...activeLayoutPlan,
+      slots: updatedSlots,
+      isCalibrated: true,
+      updatedAt: new Date().toISOString(),
+    }
+    await onSaveLayout(activeTemplate.id, updatedPlan)
+    if (selectedContent) selectedContent.layoutPlan = updatedPlan
   }
 
   const handleConvertSlotToTable = async () => {
@@ -808,7 +899,7 @@ export default function TemplatesView({
     }
 
     const tableBox = { x: tblX, y: tblHeaderY, width: tblW, height: tblH }
-    const tblHeaderHeight = 3.3 // Fixed 37px header height
+    const tblHeaderHeight = detectHeaderHeight(tableBox, activeOcrData?.blocks)
     const tblStartY = tblHeaderY + tblHeaderHeight
     const tblEndY = tblHeaderY + tblH
     const detectedColumns = detectColumnsFromHeaderStrip(tableBox, activeOcrData?.blocks, tblHeaderHeight)
@@ -816,20 +907,16 @@ export default function TemplatesView({
     const availableH = tblH - tblHeaderHeight
     const defaultRows = Math.max(4, Math.min(12, Math.round(availableH / 4.8) || 7))
     const rowHeight = Number((availableH / defaultRows).toFixed(2))
-    const minRowHeightPx = Math.max(37, Math.round((rowHeight / 100) * 1120))
-
     const newTableLayout: TemplateTableLayout = {
       x: Number(tblX.toFixed(2)),
       y: Number(tblHeaderY.toFixed(2)),
       width: Number(tblW.toFixed(2)),
       height: Number(tblH.toFixed(2)),
       headerY: Number(tblHeaderY.toFixed(2)),
-      headerHeight: 3.3,
+      headerHeight: tblHeaderHeight,
       startY: Number(tblStartY.toFixed(2)),
       endY: Number(tblEndY.toFixed(2)),
       rowHeight,
-      minRowHeightPx,
-      maxRows: defaultRows,
       columns: detectedColumns,
     }
 
@@ -1027,24 +1114,21 @@ export default function TemplatesView({
 
       // If active drawing tool is Table, create/position the table layout
       if (activeDrawingTool === 'table') {
-        const headerHeight = 3.3 // Fixed 37px header height
+        const headerHeight = detectHeaderHeight(finalBox, activeOcrData?.blocks)
         const detectedColumns = detectColumnsFromHeaderStrip(finalBox, activeOcrData?.blocks, headerHeight)
         const availableH = finalBox.height - headerHeight
         const defaultRows = Math.max(4, Math.min(12, Math.round(availableH / 4.8) || 7))
         const rowHeight = Number((availableH / defaultRows).toFixed(2))
-        const minRowHeightPx = Math.max(37, Math.round((rowHeight / 100) * 1120))
         const newTableLayout: TemplateTableLayout = {
           x: Number(finalBox.x.toFixed(2)),
           y: Number(finalBox.y.toFixed(2)),
           width: Number(finalBox.width.toFixed(2)),
           height: Number(finalBox.height.toFixed(2)),
           headerY: Number(finalBox.y.toFixed(2)),
-          headerHeight: 3.3,
+          headerHeight,
           startY: Number((finalBox.y + headerHeight).toFixed(2)),
           endY: Number((finalBox.y + finalBox.height).toFixed(2)),
           rowHeight,
-          minRowHeightPx,
-          maxRows: defaultRows,
           columns: detectedColumns,
         }
         const updatedPlan: TemplateLayoutPlan = {
@@ -1072,7 +1156,7 @@ export default function TemplatesView({
         inferredLabel = 'Payment Terms & Notes'
       } else {
         const inference = inferSlotRoleAndLabel(finalBox, activeOcrData?.blocks)
-        inferredRole = inference.role
+        inferredRole = getManualOrInferredSlotRole(inference.role)
         inferredLabel = inference.label
       }
 
@@ -1333,27 +1417,23 @@ export default function TemplatesView({
       const tblH = boundary ? boundary.height : 26
       const tblEndY = tblHeaderY + tblH
       const tableBox = { x: tblX, y: tblHeaderY, width: tblW, height: tblH }
-      const tblHeaderHeight = 3.3 // Fixed 37px header height
+      const tblHeaderHeight = detectHeaderHeight(tableBox, activeOcrData?.blocks)
       const tblStartY = tblHeaderY + tblHeaderHeight
       const detectedColumns = detectColumnsFromHeaderStrip(tableBox, activeOcrData?.blocks, tblHeaderHeight)
 
       const availableH = tblH - tblHeaderHeight
       const defaultRows = Math.max(4, Math.min(12, Math.round(availableH / 4.8) || 7))
       const rowHeight = Number((availableH / defaultRows).toFixed(2))
-      const minRowHeightPx = Math.max(37, Math.round((rowHeight / 100) * 1120))
-
       const newTableLayout: TemplateTableLayout = {
         x: Number(tblX.toFixed(2)),
         y: Number(tblHeaderY.toFixed(2)),
         width: Number(tblW.toFixed(2)),
         height: Number(tblH.toFixed(2)),
         headerY: Number(tblHeaderY.toFixed(2)),
-        headerHeight: 3.3,
+        headerHeight: tblHeaderHeight,
         startY: Number(tblStartY.toFixed(2)),
         endY: Number(tblEndY.toFixed(2)),
         rowHeight,
-        minRowHeightPx,
-        maxRows: defaultRows,
         columns: detectedColumns,
       }
 
@@ -1395,7 +1475,7 @@ export default function TemplatesView({
       inferredLabel = 'Payment Terms & Notes'
     } else {
       const inf = inferSlotRoleAndLabel(targetBox, activeOcrData?.blocks)
-      inferredRole = inf.role
+      inferredRole = getManualOrInferredSlotRole(inf.role)
       inferredLabel = inf.label
     }
 
@@ -1466,11 +1546,12 @@ export default function TemplatesView({
     if (selectedContent) selectedContent.layoutPlan = updatedPlan
   }
 
-  const handleRemoveTableColumn = async (colId: string) => {
+  const handleRemoveTableColumn = async (columnIndex: number) => {
     if (!activeTemplate || !activeLayoutPlan?.tableLayout || !onSaveLayout) return
     const currentTable = activeLayoutPlan.tableLayout
     if (currentTable.columns.length <= 1) return
-    const remaining = currentTable.columns.filter((c) => c.id !== colId)
+    if (columnIndex < 0 || columnIndex >= currentTable.columns.length) return
+    const remaining = currentTable.columns.filter((_, index) => index !== columnIndex)
 
     const total = remaining.reduce((sum, c) => sum + c.widthPercent, 0)
     const scale = 100 / (total || 100)
@@ -1529,152 +1610,13 @@ export default function TemplatesView({
       width: currentTable.width ?? 84,
       height: currentTable.endY - currentTable.headerY,
     }
-    const detectedCols = detectColumnsFromHeaderStrip(tableBox, activeOcrData?.blocks, currentTable.headerHeight)
-    const updatedTable: TemplateTableLayout = { ...currentTable, columns: detectedCols }
-    const updatedPlan: TemplateLayoutPlan = {
-      ...activeLayoutPlan,
-      tableLayout: updatedTable,
-      isCalibrated: true,
-      updatedAt: new Date().toISOString(),
-    }
-    await onSaveLayout(activeTemplate.id, updatedPlan)
-    if (selectedContent) selectedContent.layoutPlan = updatedPlan
-  }
-
-  const handleAdjustTableDimension = async (dHeight: number, dWidth: number, dY: number, dX: number) => {
-    if (!activeTemplate || !activeLayoutPlan?.tableLayout || !onSaveLayout) return
-    const currentTable = activeLayoutPlan.tableLayout
-    const newHeaderY = Math.max(5, Math.min(90, currentTable.headerY + dY))
-    const newEndY = Math.max(newHeaderY + 8, Math.min(96, currentTable.endY + dHeight + dY))
-    const newHeight = Number((newEndY - newHeaderY).toFixed(2))
-    const newX = Math.max(0, Math.min(80, (currentTable.x || 8) + dX))
-    const newWidth = Math.max(20, Math.min(100 - newX, (currentTable.width || 84) + dWidth))
-
+    const headerHeight = detectHeaderHeight(tableBox, activeOcrData?.blocks)
+    const detectedCols = detectColumnsFromHeaderStrip(tableBox, activeOcrData?.blocks, headerHeight)
     const updatedTable: TemplateTableLayout = {
       ...currentTable,
-      x: Number(newX.toFixed(2)),
-      y: Number(newHeaderY.toFixed(2)),
-      headerY: Number(newHeaderY.toFixed(2)),
-      startY: Number((newHeaderY + currentTable.headerHeight).toFixed(2)),
-      endY: Number(newEndY.toFixed(2)),
-      width: Number(newWidth.toFixed(2)),
-      height: newHeight,
-    }
-
-    const updatedPlan: TemplateLayoutPlan = {
-      ...activeLayoutPlan,
-      tableLayout: updatedTable,
-      isCalibrated: true,
-      updatedAt: new Date().toISOString(),
-    }
-    await onSaveLayout(activeTemplate.id, updatedPlan)
-    if (selectedContent) selectedContent.layoutPlan = updatedPlan
-  }
-
-  const handleSetRowHeight = async (newHeight: number) => {
-    if (!activeTemplate || !activeLayoutPlan?.tableLayout || !onSaveLayout) return
-    const currentTable = activeLayoutPlan.tableLayout
-    const safeHeight = Number(Math.max(1.0, Math.min(15.0, newHeight)).toFixed(2))
-    const updatedTable: TemplateTableLayout = {
-      ...currentTable,
-      rowHeight: safeHeight,
-    }
-    const updatedPlan: TemplateLayoutPlan = {
-      ...activeLayoutPlan,
-      tableLayout: updatedTable,
-      isCalibrated: true,
-      updatedAt: new Date().toISOString(),
-    }
-    await onSaveLayout(activeTemplate.id, updatedPlan)
-    if (selectedContent) selectedContent.layoutPlan = updatedPlan
-  }
-
-  const handleAdjustRowHeight = async (delta: number) => {
-    if (!activeTemplate || !activeLayoutPlan?.tableLayout || !onSaveLayout) return
-    const currentTable = activeLayoutPlan.tableLayout
-    const newRowHeight = Number(Math.max(1.0, Math.min(15.0, currentTable.rowHeight + delta)).toFixed(2))
-    const updatedTable: TemplateTableLayout = {
-      ...currentTable,
-      rowHeight: newRowHeight,
-    }
-    const updatedPlan: TemplateLayoutPlan = {
-      ...activeLayoutPlan,
-      tableLayout: updatedTable,
-      isCalibrated: true,
-      updatedAt: new Date().toISOString(),
-    }
-    await onSaveLayout(activeTemplate.id, updatedPlan)
-    if (selectedContent) selectedContent.layoutPlan = updatedPlan
-  }
-
-  const handleSetMaxRows = async (count: number) => {
-    if (!activeTemplate || !activeLayoutPlan?.tableLayout || !onSaveLayout) return
-    const currentTable = activeLayoutPlan.tableLayout
-    const safeCount = Math.max(1, Math.min(30, Math.round(count)))
-    const availableHeight = Math.max(5, currentTable.endY - currentTable.startY)
-    const newRowHeight = Number((availableHeight / safeCount).toFixed(2))
-    const minRowHeightPx = Math.max(37, Math.round((newRowHeight / 100) * 1120))
-    const updatedTable: TemplateTableLayout = {
-      ...currentTable,
-      maxRows: safeCount,
-      rowHeight: newRowHeight,
-      minRowHeightPx,
-    }
-    const updatedPlan: TemplateLayoutPlan = {
-      ...activeLayoutPlan,
-      tableLayout: updatedTable,
-      isCalibrated: true,
-      updatedAt: new Date().toISOString(),
-    }
-    await onSaveLayout(activeTemplate.id, updatedPlan)
-    if (selectedContent) selectedContent.layoutPlan = updatedPlan
-  }
-
-  const handleSetStartY = async (newStartY: number) => {
-    if (!activeTemplate || !activeLayoutPlan?.tableLayout || !onSaveLayout) return
-    const currentTable = activeLayoutPlan.tableLayout
-    const headerTop = currentTable.headerY ?? currentTable.y ?? 0
-    const safeStartY = Number(Math.max(headerTop + 0.5, Math.min(currentTable.endY - 2, newStartY)).toFixed(2))
-    const updatedTable: TemplateTableLayout = {
-      ...currentTable,
-      startY: safeStartY,
-      headerHeight: Number(Math.max(1.0, safeStartY - headerTop).toFixed(2)),
-    }
-    const updatedPlan: TemplateLayoutPlan = {
-      ...activeLayoutPlan,
-      tableLayout: updatedTable,
-      isCalibrated: true,
-      updatedAt: new Date().toISOString(),
-    }
-    await onSaveLayout(activeTemplate.id, updatedPlan)
-    if (selectedContent) selectedContent.layoutPlan = updatedPlan
-  }
-
-  const handleAdjustStartY = async (delta: number) => {
-    if (!activeTemplate || !activeLayoutPlan?.tableLayout || !onSaveLayout) return
-    const currentTable = activeLayoutPlan.tableLayout
-    const newStartY = Number((currentTable.startY + delta).toFixed(2))
-    await handleSetStartY(newStartY)
-  }
-
-  const handleSnapToFirstRow = async () => {
-    if (!activeTemplate || !activeLayoutPlan?.tableLayout || !onSaveLayout) return
-    const currentTable = activeLayoutPlan.tableLayout
-    const headerTop = currentTable.headerY ?? currentTable.y ?? 0
-    const calibratedH = detectHeaderHeight(
-      {
-        x: currentTable.x || 8,
-        y: headerTop,
-        width: currentTable.width || 84,
-        height: (currentTable.endY || 70) - headerTop,
-      },
-      activeOcrData?.blocks
-    )
-    const newStartY = Number((headerTop + calibratedH).toFixed(2))
-    const updatedTable: TemplateTableLayout = {
-      ...currentTable,
-      startY: newStartY,
-      headerHeight: calibratedH,
+      headerHeight,
+      startY: Number((tableBox.y + headerHeight).toFixed(2)),
+      columns: detectedCols,
     }
     const updatedPlan: TemplateLayoutPlan = {
       ...activeLayoutPlan,
@@ -1754,21 +1696,40 @@ export default function TemplatesView({
     window.addEventListener('mouseup', handleWindowMouseUp)
   }
 
-  const handleQuickAddRow = async (e?: React.MouseEvent) => {
-    e?.stopPropagation()
-    if (!activeTemplate || !activeLayoutPlan?.tableLayout || !onSaveLayout) return
-    const currentTable = activeLayoutPlan.tableLayout
-    const currentRows = currentTable.maxRows || Math.max(1, Math.round((currentTable.endY - currentTable.startY) / currentTable.rowHeight))
-    await handleSetMaxRows(currentRows + 1)
-  }
+  const handleStartTableToolbarDrag = (e: React.MouseEvent<HTMLSpanElement>) => {
+    e.preventDefault()
+    e.stopPropagation()
 
-  const handleQuickRemoveRow = async (e?: React.MouseEvent) => {
-    e?.stopPropagation()
-    if (!activeTemplate || !activeLayoutPlan?.tableLayout || !onSaveLayout) return
-    const currentTable = activeLayoutPlan.tableLayout
-    const currentRows = currentTable.maxRows || Math.max(1, Math.round((currentTable.endY - currentTable.startY) / currentTable.rowHeight))
-    if (currentRows <= 1) return
-    await handleSetMaxRows(currentRows - 1)
+    const toolbar = e.currentTarget.closest('.table-top-toolbar') as HTMLDivElement | null
+    const tableElement = toolbar?.closest('.interactive-template-table') as HTMLDivElement | null
+    const canvas = toolbar?.closest('.ocr-canvas-container') as HTMLDivElement | null
+    if (!toolbar || !tableElement || !canvas) return
+
+    const toolbarRect = toolbar.getBoundingClientRect()
+    const tableRect = tableElement.getBoundingClientRect()
+    const canvasRect = canvas.getBoundingClientRect()
+    const startLeft = tableToolbarPosition?.left ?? -2
+    const startTop = tableToolbarPosition?.top ?? -38
+    const startX = e.clientX
+    const startY = e.clientY
+
+    const handleWindowMouseMove = (moveEvent: MouseEvent) => {
+      const minLeft = canvasRect.left - tableRect.left
+      const maxLeft = canvasRect.right - tableRect.left - toolbarRect.width
+      const minTop = canvasRect.top - tableRect.top
+      const maxTop = canvasRect.bottom - tableRect.top - toolbarRect.height
+      const left = Math.max(minLeft, Math.min(maxLeft, startLeft + moveEvent.clientX - startX))
+      const top = Math.max(minTop, Math.min(maxTop, startTop + moveEvent.clientY - startY))
+      setTableToolbarPosition({ left, top })
+    }
+
+    const handleWindowMouseUp = () => {
+      window.removeEventListener('mousemove', handleWindowMouseMove)
+      window.removeEventListener('mouseup', handleWindowMouseUp)
+    }
+
+    window.addEventListener('mousemove', handleWindowMouseMove)
+    window.addEventListener('mouseup', handleWindowMouseUp)
   }
 
   const handleStartColumnDividerDrag = (colIndex: number, e: React.MouseEvent) => {
@@ -1833,11 +1794,14 @@ export default function TemplatesView({
         isCalibrated: true,
         updatedAt: new Date().toISOString(),
       }
-      if (selectedContent) selectedContent.layoutPlan = updatedPlan
+      setSelectedContent((previous) => previous ? { ...previous, layoutPlan: updatedPlan } : previous)
+      setLocalAiPlan((previous) => previous ? updatedPlan : previous)
     }
 
     const handleWindowMouseUp = async () => {
       setColDividerDragIndex(null)
+      document.body.style.cursor = ''
+      document.body.style.userSelect = ''
       window.removeEventListener('mousemove', handleWindowMouseMove)
       window.removeEventListener('mouseup', handleWindowMouseUp)
 
@@ -1852,9 +1816,12 @@ export default function TemplatesView({
         updatedAt: new Date().toISOString(),
       }
       await onSaveLayout(activeTemplate.id, updatedPlan)
-      if (selectedContent) selectedContent.layoutPlan = updatedPlan
+      setSelectedContent((previous) => previous ? { ...previous, layoutPlan: updatedPlan } : previous)
+      setLocalAiPlan((previous) => previous ? updatedPlan : previous)
     }
 
+    document.body.style.cursor = 'col-resize'
+    document.body.style.userSelect = 'none'
     window.addEventListener('mousemove', handleWindowMouseMove)
     window.addEventListener('mouseup', handleWindowMouseUp)
   }
@@ -1984,42 +1951,22 @@ export default function TemplatesView({
               height: `${activeLayoutPlan.tableLayout.endY - activeLayoutPlan.tableLayout.headerY}%`,
             }}
           >
-            <div className="table-top-toolbar" onClick={(e) => e.stopPropagation()}>
-              <span className="table-title-badge">
-                📊 Line Items Table ({activeLayoutPlan.tableLayout.columns.length} Cols ·{' '}
-                {Math.max(
-                  1,
-                  Math.floor(
-                    (activeLayoutPlan.tableLayout.endY - activeLayoutPlan.tableLayout.startY) /
-                      activeLayoutPlan.tableLayout.rowHeight,
-                  ),
-                )}{' '}
-                Rows)
+            <div
+              className="table-top-toolbar"
+              onClick={(e) => e.stopPropagation()}
+              style={{
+                left: `${tableToolbarPosition?.left ?? -2}px`,
+                top: `${tableToolbarPosition?.top ?? -38}px`,
+              }}
+            >
+              <span
+                className="table-toolbar-drag-handle"
+                onMouseDown={handleStartTableToolbarDrag}
+                title="Drag toolbar"
+                aria-label="Drag Config and Remove toolbar"
+              >
+                ⠿
               </span>
-              <button
-                type="button"
-                className="table-tool-btn"
-                onClick={() => handleAddTableColumn()}
-                title="Add a new column"
-              >
-                ＋ Col
-              </button>
-              <button
-                type="button"
-                className="table-tool-btn"
-                onClick={handleQuickAddRow}
-                title="Add 1 row"
-              >
-                ＋ Row
-              </button>
-              <button
-                type="button"
-                className="table-tool-btn"
-                onClick={handleQuickRemoveRow}
-                title="Remove 1 row"
-              >
-                − Row
-              </button>
               <button
                 type="button"
                 className="table-tool-btn"
@@ -2051,8 +1998,8 @@ export default function TemplatesView({
             >
               {activeLayoutPlan.tableLayout.columns.map((col, idx) => (
                 <div
-                  key={col.id || `col-${idx}`}
-                  className="table-header-col-cell"
+                  key={`${col.id || 'column'}-${idx}`}
+                  className={`table-header-col-cell${colDividerDragIndex === idx ? ' is-column-drag-active' : ''}`}
                   style={{ width: `${col.widthPercent}%` }}
                 >
                   {inlineEditingColId === col.id ? (
@@ -2086,7 +2033,7 @@ export default function TemplatesView({
                       className="col-header-del-btn"
                       onClick={(e) => {
                         e.stopPropagation()
-                        handleRemoveTableColumn(col.id)
+                        handleRemoveTableColumn(idx)
                       }}
                       title={`Remove column "${col.label}"`}
                     >
@@ -2107,18 +2054,18 @@ export default function TemplatesView({
                 </div>
               ))}
 
-              {/* Add Column quick button right at header strip end */}
-              <button
-                type="button"
-                className="table-header-add-col-btn"
-                onClick={(e) => {
-                  e.stopPropagation()
-                  handleAddTableColumn()
-                }}
-                title="Add new column to the table"
-              >
-                ＋
-              </button>
+            </div>
+
+            <div className="table-column-guides-overlay">
+              {activeLayoutPlan.tableLayout.columns.map((col, idx) => (
+                <div
+                  key={`column-guide-${col.id || 'column'}-${idx}`}
+                  className={`table-column-guide${colDividerDragIndex === idx ? ' is-active' : ''}`}
+                  style={{ width: `${col.widthPercent}%` }}
+                >
+                  <span className="table-column-guide-label" title={col.label}>{col.label}</span>
+                </div>
+              ))}
             </div>
 
             <div className="table-rows-body-zone">
@@ -2150,8 +2097,8 @@ export default function TemplatesView({
               <div className="table-col-dividers-overlay">
                 {activeLayoutPlan.tableLayout.columns.map((col, idx) => (
                   <div
-                    key={`col-body-${col.id || idx}`}
-                    className="table-body-col-cell"
+                    key={`col-body-${col.id || 'column'}-${idx}`}
+                    className={`table-body-col-cell${colDividerDragIndex === idx ? ' is-column-drag-active' : ''}`}
                     style={{ width: `${col.widthPercent}%` }}
                   >
                     {idx < activeLayoutPlan.tableLayout!.columns.length - 1 && (
@@ -2166,7 +2113,7 @@ export default function TemplatesView({
               </div>
             </div>
 
-            {/* Bottom Handle: Quick +/- buttons & Click & Drag to expand/shrink height */}
+            {/* Drag handle for resizing the table area */}
             <div
               className="table-resize-handle-bottom"
               onMouseDown={(e) => {
@@ -2184,25 +2131,9 @@ export default function TemplatesView({
                   initialWidth: activeLayoutPlan.tableLayout!.width || 84,
                 })
               }}
-              title="Click & Drag down to expand table rows, or use +/- buttons"
+              title="Drag to adjust the table area height"
             >
-              <button
-                type="button"
-                className="table-quick-row-btn"
-                onClick={handleQuickRemoveRow}
-                title="Remove 1 row"
-              >
-                − Row
-              </button>
-              <div className="resize-handle-pill">⬍ Drag to Expand / Shrink</div>
-              <button
-                type="button"
-                className="table-quick-row-btn"
-                onClick={handleQuickAddRow}
-                title="Add 1 row"
-              >
-                ＋ Row
-              </button>
+              <div className="resize-handle-pill">⬍ Drag to Resize Table Area</div>
             </div>
 
             {/* Right Handle: Click & Drag to widen/narrow table */}
@@ -2379,6 +2310,54 @@ export default function TemplatesView({
                 <span>Table</span>
               </button>
             </div>
+
+            {editingSlot.role !== 'checkbox' && (
+              <label className="field-special-function-group">
+                <span className="field-input-title">Special Function</span>
+                <select
+                  className="field-special-function-select"
+                  value={getSpecialFunctionRole(editingSlot.role)}
+                  onChange={(e) =>
+                    void handleSetSlotSpecialFunction(e.target.value as SpecialFunctionRole)
+                  }
+                >
+                  <option value="manual_value">Manual value</option>
+                  <optgroup label="App-filled values">
+                    <option value="invoice_number">Invoice number</option>
+                    <option value="issue_date">Issue date</option>
+                    <option value="due_date">Due date</option>
+                    <option value="supply_date">Supply date</option>
+                    <option value="valid_until_date">Valid until date</option>
+                    <option value="company_name">Business name</option>
+                    <option value="company_address">Business address</option>
+                    <option value="company_phone">Business phone</option>
+                    <option value="company_email">Business email</option>
+                    <option value="company_tax_id">Business tax ID</option>
+                    <option value="company_registration_number">Business registration number</option>
+                    <option value="customer_name">Customer name</option>
+                    <option value="customer_address">Customer address</option>
+                    <option value="customer_phone">Customer phone</option>
+                    <option value="customer_email">Customer email</option>
+                    <option value="customer_tax_id">Customer tax ID</option>
+                    <option value="po_number">PO / reference</option>
+                    <option value="shipping_name">Ship-to name</option>
+                    <option value="shipping_address">Shipping address</option>
+                    <option value="shipping_phone">Ship-to phone</option>
+                    <option value="shipping_email">Ship-to email</option>
+                    <option value="payment_terms">Payment terms</option>
+                    <option value="payment_instructions">Payment instructions</option>
+                    <option value="delivery_terms">Delivery terms</option>
+                    <option value="notes">Notes</option>
+                  </optgroup>
+                  <optgroup label="Calculations">
+                    <option value="subtotal">Subtotal</option>
+                    <option value="tax">Tax amount</option>
+                    <option value="tax_rate">Tax rate</option>
+                    <option value="total">Total due</option>
+                  </optgroup>
+                </select>
+              </label>
+            )}
 
             <div className="field-nudge-panel">
               <div className="field-nudge-subgroup">
@@ -3236,7 +3215,7 @@ export default function TemplatesView({
                 </span>
                 <div className="table-cols-list">
                   {activeLayoutPlan.tableLayout.columns.map((col, idx) => (
-                    <div key={col.id || `col-edit-${idx}`} className="table-col-row">
+                    <div key={`${col.id || 'column'}-${idx}`} className="table-col-row">
                       <span style={{ fontSize: '11px', fontWeight: 700, color: '#94a3b8', minWidth: '18px' }}>
                         #{idx + 1}
                       </span>
@@ -3259,25 +3238,15 @@ export default function TemplatesView({
                         <option value="quantity">Quantity (Qty)</option>
                         <option value="unit_price">Unit Price / Rate</option>
                         <option value="total">Line Total (Net Value)</option>
+                        <option value="tax_rate">Line Tax Rate / Treatment</option>
+                        <option value="tax_amount">Line Tax Amount</option>
                         <option value="item_no">Item # / S/N</option>
                         <option value="custom">Custom Text Column</option>
                       </select>
-                      <div className="col-width-box">
-                        <input
-                          type="number"
-                          min="3"
-                          max="85"
-                          value={Math.round(col.widthPercent)}
-                          onChange={(e) =>
-                            handleUpdateTableColumn(col.id, { widthPercent: Number(e.target.value) })
-                          }
-                        />
-                        <span>%</span>
-                      </div>
                       <button
                         type="button"
                         className="table-col-del-btn"
-                        onClick={() => handleRemoveTableColumn(col.id)}
+                        onClick={() => handleRemoveTableColumn(idx)}
                         disabled={activeLayoutPlan.tableLayout!.columns.length <= 1}
                         title="Remove column"
                       >
@@ -3308,263 +3277,6 @@ export default function TemplatesView({
                 </div>
               </div>
 
-              {/* Section 2: Rows & Expansion */}
-              <div className="table-config-section">
-                <span className="table-config-section-title">Row Height &amp; Table Expansion</span>
-                <div className="table-expand-controls">
-                  <div className="table-control-btn-group">
-                    <span>First Row Start (Y):</span>
-                    <button
-                      type="button"
-                      className="secondary-button"
-                      style={{ padding: '2px 8px', fontSize: '11px' }}
-                      onClick={() => handleAdjustStartY(-0.2)}
-                      title="Nudge first row higher (-0.2%) to fill first line"
-                    >
-                      ▲ Up
-                    </button>
-                    <input
-                      type="number"
-                      step="0.1"
-                      value={Number(activeLayoutPlan.tableLayout.startY.toFixed(1))}
-                      onChange={(e) => {
-                        const val = parseFloat(e.target.value)
-                        if (!isNaN(val)) handleSetStartY(val)
-                      }}
-                      style={{
-                        width: '56px',
-                        padding: '3px 4px',
-                        fontSize: '11px',
-                        fontWeight: 700,
-                        textAlign: 'center',
-                        borderRadius: '4px',
-                        border: '1px solid #cbd5e1',
-                      }}
-                    />
-                    <button
-                      type="button"
-                      className="secondary-button"
-                      style={{ padding: '2px 8px', fontSize: '11px' }}
-                      onClick={() => handleAdjustStartY(0.2)}
-                      title="Nudge first row lower (+0.2%)"
-                    >
-                      ▼ Down
-                    </button>
-                    <button
-                      type="button"
-                      className="text-button"
-                      style={{ fontSize: '11px', color: '#2563eb', fontWeight: 600, marginLeft: '6px' }}
-                      onClick={handleSnapToFirstRow}
-                      title="Auto-calibrate start position directly below header bar"
-                    >
-                      ⟲ Auto-Snap to Row 1
-                    </button>
-                  </div>
-
-                  <div className="table-control-btn-group">
-                    <span>Row Height:</span>
-                    <button
-                      type="button"
-                      className="secondary-button"
-                      style={{ padding: '2px 8px', fontSize: '11px' }}
-                      onClick={() => handleAdjustRowHeight(-0.1)}
-                      title="Smaller rows (-0.1%)"
-                    >
-                      －
-                    </button>
-                    <input
-                      type="number"
-                      step="0.1"
-                      min="1.0"
-                      max="15.0"
-                      value={Number(activeLayoutPlan.tableLayout.rowHeight.toFixed(1))}
-                      onChange={(e) => {
-                        const val = parseFloat(e.target.value)
-                        if (!isNaN(val) && val >= 1.0 && val <= 15.0) {
-                          handleSetRowHeight(val)
-                        }
-                      }}
-                      style={{
-                        width: '52px',
-                        padding: '3px 4px',
-                        fontSize: '11px',
-                        fontWeight: 700,
-                        textAlign: 'center',
-                        borderRadius: '4px',
-                        border: '1px solid #cbd5e1',
-                      }}
-                    />
-                    <button
-                      type="button"
-                      className="secondary-button"
-                      style={{ padding: '2px 8px', fontSize: '11px' }}
-                      onClick={() => handleAdjustRowHeight(0.1)}
-                      title="Taller rows (+0.1%)"
-                    >
-                      ＋
-                    </button>
-                  </div>
-
-                  <div className="table-control-btn-group">
-                    <span>Target Rows:</span>
-                    <button
-                      type="button"
-                      className="secondary-button"
-                      style={{ padding: '2px 8px', fontSize: '11px' }}
-                      onClick={() => {
-                        const current = activeLayoutPlan.tableLayout!.maxRows || Math.max(1, Math.round((activeLayoutPlan.tableLayout!.endY - activeLayoutPlan.tableLayout!.startY) / activeLayoutPlan.tableLayout!.rowHeight))
-                        handleSetMaxRows(Math.max(1, current - 1))
-                      }}
-                      title="Fewer rows (makes each row taller)"
-                    >
-                      －
-                    </button>
-                    <input
-                      type="number"
-                      min="1"
-                      max="30"
-                      value={
-                        activeLayoutPlan.tableLayout.maxRows ||
-                        Math.max(
-                          1,
-                          Math.round(
-                            (activeLayoutPlan.tableLayout.endY - activeLayoutPlan.tableLayout.startY) /
-                              activeLayoutPlan.tableLayout.rowHeight,
-                          ),
-                        )
-                      }
-                      onChange={(e) => {
-                        const val = parseInt(e.target.value, 10)
-                        if (!isNaN(val) && val >= 1 && val <= 30) {
-                          handleSetMaxRows(val)
-                        }
-                      }}
-                      style={{
-                        width: '46px',
-                        padding: '3px 4px',
-                        fontSize: '11px',
-                        fontWeight: 700,
-                        textAlign: 'center',
-                        borderRadius: '4px',
-                        border: '1px solid #cbd5e1',
-                      }}
-                    />
-                    <button
-                      type="button"
-                      className="secondary-button"
-                      style={{ padding: '2px 8px', fontSize: '11px' }}
-                      onClick={() => {
-                        const current = activeLayoutPlan.tableLayout!.maxRows || Math.max(1, Math.round((activeLayoutPlan.tableLayout!.endY - activeLayoutPlan.tableLayout!.startY) / activeLayoutPlan.tableLayout!.rowHeight))
-                        handleSetMaxRows(Math.min(30, current + 1))
-                      }}
-                      title="More rows (makes each row shorter)"
-                    >
-                      ＋
-                    </button>
-                    <strong style={{ fontSize: '11px', color: '#4f46e5', marginLeft: '6px' }}>
-                      rows fit boundary
-                    </strong>
-                    <span
-                      style={{
-                        fontSize: '10px',
-                        color: '#166534',
-                        background: '#dcfce7',
-                        padding: '2px 7px',
-                        borderRadius: '4px',
-                        fontWeight: 600,
-                        marginLeft: '6px',
-                      }}
-                      title="Rows fit drawn table boundary and auto-expand for multi-line descriptions"
-                    >
-                      Auto-expands
-                    </span>
-                  </div>
-
-                  <div className="table-control-btn-group">
-                    <span>Height:</span>
-                    <button
-                      type="button"
-                      className="secondary-button"
-                      style={{ padding: '3px 8px', fontSize: '11px' }}
-                      onClick={() => handleAdjustTableDimension(5, 0, 0, 0)}
-                      title="Expand downward"
-                    >
-                      ⬍ Expand (+5%)
-                    </button>
-                    <button
-                      type="button"
-                      className="secondary-button"
-                      style={{ padding: '3px 8px', fontSize: '11px' }}
-                      onClick={() => handleAdjustTableDimension(-5, 0, 0, 0)}
-                      title="Shrink upward"
-                    >
-                      Shrink (-5%)
-                    </button>
-                  </div>
-
-                  <div className="table-control-btn-group">
-                    <span>Width:</span>
-                    <button
-                      type="button"
-                      className="secondary-button"
-                      style={{ padding: '3px 8px', fontSize: '11px' }}
-                      onClick={() => handleAdjustTableDimension(0, 5, 0, 0)}
-                      title="Widen table"
-                    >
-                      ⬌ Widen (+5%)
-                    </button>
-                    <button
-                      type="button"
-                      className="secondary-button"
-                      style={{ padding: '3px 8px', fontSize: '11px' }}
-                      onClick={() => handleAdjustTableDimension(0, -5, 0, 0)}
-                      title="Narrow table"
-                    >
-                      Narrow (-5%)
-                    </button>
-                  </div>
-                </div>
-
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '6px' }}>
-                  <span style={{ fontSize: '11px', fontWeight: 600, color: '#334155' }}>Nudge Position:</span>
-                  <button
-                    type="button"
-                    className="secondary-button"
-                    style={{ padding: '2px 8px', fontSize: '11px' }}
-                    onClick={() => handleAdjustTableDimension(0, 0, 0, -1)}
-                    title="Nudge Left"
-                  >
-                    ◀
-                  </button>
-                  <button
-                    type="button"
-                    className="secondary-button"
-                    style={{ padding: '2px 8px', fontSize: '11px' }}
-                    onClick={() => handleAdjustTableDimension(0, 0, -1, 0)}
-                    title="Nudge Up"
-                  >
-                    ▲
-                  </button>
-                  <button
-                    type="button"
-                    className="secondary-button"
-                    style={{ padding: '2px 8px', fontSize: '11px' }}
-                    onClick={() => handleAdjustTableDimension(0, 0, 1, 0)}
-                    title="Nudge Down"
-                  >
-                    ▼
-                  </button>
-                  <button
-                    type="button"
-                    className="secondary-button"
-                    style={{ padding: '2px 8px', fontSize: '11px' }}
-                    onClick={() => handleAdjustTableDimension(0, 0, 0, 1)}
-                    title="Nudge Right"
-                  >
-                    ▶
-                  </button>
-                </div>
-              </div>
             </div>
 
             <footer className="table-config-footer">
