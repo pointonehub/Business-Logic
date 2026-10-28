@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import {
   type DocumentKind,
   type DocumentStatus,
@@ -10,6 +10,10 @@ import {
   type TableColumnMapping,
   type TemplateSlotMapping,
   inferTableColumnRole,
+  resolveTemplateColumnTypography,
+  resolveTemplateFieldTypography,
+  resolveTemplateTableGrid,
+  resolveTemplateTextColor,
 } from '../../../shared/invoice'
 import { calculateLineAmount, calculateLineTaxAmount, getLineTaxRateLabel, getCurrencyFractionDigits } from '../../../shared/money'
 
@@ -262,11 +266,6 @@ export function getColumnPreviewValue(
   return item.customColumns?.[col.key] || item.customColumns?.[col.id] || ''
 }
 
-export function isNumericCol(col: TableColumnMapping): boolean {
-  const role = col.role || inferTableColumnRole(col.label, col.key)
-  return role === 'quantity' || role === 'unit_price' || role === 'total' || role === 'tax_amount' || role === 'item_no'
-}
-
 type Props = {
   details: InvoiceDetails
   items: LineItem[]
@@ -286,6 +285,7 @@ type Props = {
   companyLogo?: string
   companyLogoScale?: number
   onTableMeasurementsChange?: (measurement: TableHeightMeasurement | null) => void
+  showAlignmentGuides?: boolean
   interactive?: boolean
 }
 
@@ -307,10 +307,16 @@ export default function InvoicePreview({
   companyLogo,
   companyLogoScale,
   onTableMeasurementsChange,
+  showAlignmentGuides = false,
   interactive = true,
 }: Props) {
   const activeLogo = details.companyLogo || companyLogo
   const activeScale = details.companyLogoScale ?? companyLogoScale ?? 100
+  // One template-level color drives mapped field text, table text, and printed grid lines.
+  const templateTextColor = resolveTemplateTextColor(matchingTemplate?.layoutPlan?.textColor)
+  // Alignment guides are an explicit, default-off editing aid. Read-only previews,
+  // print, and PDF exports always render the clean document.
+  const showTableGuides = showAlignmentGuides
   const tableOverlayRef = useRef<HTMLDivElement | null>(null)
   const standardPaperRef = useRef<HTMLElement | null>(null)
   const standardTopRef = useRef<HTMLDivElement | null>(null)
@@ -581,6 +587,7 @@ export default function InvoicePreview({
                   {matchingTemplate?.layoutPlan?.slots?.map((slot) => {
                     const val = getSlotPreviewValue(slot, details, totals, currencyFormat)
                     if (!val) return null
+                    const typography = resolveTemplateFieldTypography(slot.typography)
                     return (
                       <div
                         key={slot.id}
@@ -593,16 +600,23 @@ export default function InvoicePreview({
                           height: `${slot.targetBox.height}%`,
                           display: 'flex',
                           alignItems: 'center',
+                          justifyContent:
+                            typography.align === 'center'
+                              ? 'center'
+                              : typography.align === 'right'
+                                ? 'flex-end'
+                                : 'flex-start',
                           overflow: 'hidden',
                           textOverflow: 'ellipsis',
                           whiteSpace: 'nowrap',
                           fontFamily: 'var(--app-font-family, sans-serif)',
-                          fontSize: `${11 * templatePreviewScale}px`,
-                          fontWeight: 600,
-                          color: '#0f172a',
+                          fontSize: `${typography.fontSize * templatePreviewScale}px`,
+                          fontWeight: typography.fontWeight,
+                          '--template-field-font-size': `${typography.fontSize}px`,
+                          color: templateTextColor,
                           pointerEvents: 'none',
                           zIndex: 15,
-                        }}
+                        } as CSSProperties}
                       >
                         {val}
                       </div>
@@ -672,12 +686,24 @@ export default function InvoicePreview({
                       (table.y !== undefined && table.height !== undefined ? table.y + table.height : 70)
                     const fullTableHeightPct = Math.max(10, fullTableEndY - headerTop)
 
+                    // Printed grid is a document feature, independent of the blue editing
+                    // guides. It follows the saved column positions and actual row heights.
+                    const printedGrid = resolveTemplateTableGrid(table.grid)
+                    const printedColumnBoundaries: number[] = []
+                    let printedColumnCursor = 0
+                    table.columns.slice(0, -1).forEach((column) => {
+                      printedColumnCursor += column.widthPercent
+                      printedColumnBoundaries.push(printedColumnCursor)
+                    })
+                    const printedHeaderHeightPct = Math.max(0, effectiveStartY - headerTop)
+
                     return (
                       <>
-                        {/* Overall Drawn Table Boundary Outline (Blue) */}
+                        {/* Overall Drawn Table Boundary Outline (editor guide) */}
                         <div
                           className="template-drawn-table-outline"
                           style={{
+                            display: showTableGuides ? 'block' : 'none',
                             position: 'absolute',
                             left: `${table.x ?? 8}%`,
                             top: `${headerTop}%`,
@@ -733,7 +759,54 @@ export default function InvoicePreview({
                           </span>
                         </div>
 
-                        {/* Live Overlaid Line Items Table with Blue Outlines */}
+                        {/* Optional printed column labels for blank stationery */}
+                        {printedGrid.enabled &&
+                          printedGrid.columnLabels &&
+                          printedHeaderHeightPct > 0 && (
+                            <div
+                              className="template-print-column-labels"
+                              style={{
+                                position: 'absolute',
+                                left: `${table.x ?? 8}%`,
+                                top: `${headerTop}%`,
+                                width: `${table.width ?? 84}%`,
+                                height: `${printedHeaderHeightPct}%`,
+                                display: 'flex',
+                                alignItems: 'center',
+                                overflow: 'hidden',
+                                pointerEvents: 'none',
+                                zIndex: 15,
+                                color: templateTextColor,
+                              }}
+                            >
+                              {table.columns.map((col) => {
+                                const typography = resolveTemplateColumnTypography(col)
+                                return (
+                                  <div
+                                    key={`printed-column-label-${col.id}`}
+                                    className="template-print-column-label"
+                                    style={{
+                                      width: `${col.widthPercent}%`,
+                                      padding: `0 ${4 * templatePreviewScale}px`,
+                                      boxSizing: 'border-box',
+                                      overflow: 'hidden',
+                                      whiteSpace: 'nowrap',
+                                      textOverflow: 'ellipsis',
+                                      textAlign: typography.align,
+                                      fontSize: `${typography.fontSize * templatePreviewScale}px`,
+                                      fontWeight: typography.fontWeight,
+                                      lineHeight: 1.1,
+                                      '--template-cell-font-size': `${typography.fontSize}px`,
+                                    } as CSSProperties}
+                                  >
+                                    {col.label}
+                                  </div>
+                                )
+                              })}
+                            </div>
+                          )}
+
+                        {/* Live Overlaid Line Items Table */}
                         <div
                           ref={tableOverlayRef}
                           className="template-live-table-overlay"
@@ -748,7 +821,7 @@ export default function InvoicePreview({
                             overflow: 'visible',
                             pointerEvents: 'none',
                             zIndex: 15,
-                            border: '2px solid #2563eb',
+                            border: showTableGuides ? '2px solid #2563eb' : '2px solid transparent',
                             boxSizing: 'border-box',
                           }}
                         >
@@ -763,18 +836,92 @@ export default function InvoicePreview({
                                   flex: '0 0 auto',
                                   display: 'flex',
                                   alignItems: 'flex-start',
+                                  position: 'relative',
                                   boxSizing: 'border-box',
                                   padding: '0',
                                   margin: '0',
-                                  borderBottom: '1.5px solid #2563eb',
-                                  backgroundColor:
-                                    rIdx % 2 === 0
+                                  borderBottom: showTableGuides ? '1.5px solid #2563eb' : '1.5px solid transparent',
+                                  backgroundColor: showTableGuides
+                                    ? rIdx % 2 === 0
                                       ? 'rgba(37, 99, 235, 0.04)'
-                                      : 'rgba(37, 99, 235, 0.09)',
+                                      : 'rgba(37, 99, 235, 0.09)'
+                                    : 'transparent',
                                 }}
                               >
+                                {printedGrid.enabled &&
+                                  (printedGrid.columnLines ||
+                                    printedGrid.rowLines ||
+                                    (printedGrid.headerLine && rIdx === 0)) && (
+                                    /* SVG strokes preserve hairline widths in PDF; CSS borders/backgrounds snap to 1 px. */
+                                    <svg
+                                      className="template-print-grid"
+                                      aria-hidden="true"
+                                      style={{
+                                        position: 'absolute',
+                                        top: 0,
+                                        left: 0,
+                                        width: '100%',
+                                        height: '100%',
+                                        overflow: 'visible',
+                                        pointerEvents: 'none',
+                                      }}
+                                    >
+                                      {printedGrid.columnLines && (
+                                        <>
+                                          <line
+                                            x1={0}
+                                            y1={0}
+                                            x2={0}
+                                            y2="100%"
+                                            stroke={templateTextColor}
+                                            strokeWidth={printedGrid.width}
+                                          />
+                                          {printedColumnBoundaries.map((boundary, boundaryIndex) => (
+                                            <line
+                                              key={`printed-grid-column-${boundaryIndex}`}
+                                              x1={`${boundary}%`}
+                                              y1={0}
+                                              x2={`${boundary}%`}
+                                              y2="100%"
+                                              stroke={templateTextColor}
+                                              strokeWidth={printedGrid.width}
+                                            />
+                                          ))}
+                                          <line
+                                            x1="100%"
+                                            y1={0}
+                                            x2="100%"
+                                            y2="100%"
+                                            stroke={templateTextColor}
+                                            strokeWidth={printedGrid.width}
+                                          />
+                                        </>
+                                      )}
+                                      {printedGrid.rowLines && (
+                                        <line
+                                          x1={0}
+                                          y1="100%"
+                                          x2="100%"
+                                          y2="100%"
+                                          stroke={templateTextColor}
+                                          strokeWidth={printedGrid.width}
+                                        />
+                                      )}
+                                      {printedGrid.headerLine && rIdx === 0 && (
+                                        <line
+                                          x1={0}
+                                          y1={0}
+                                          x2="100%"
+                                          y2={0}
+                                          stroke={templateTextColor}
+                                          strokeWidth={printedGrid.width}
+                                        />
+                                      )}
+                                    </svg>
+                                  )}
                                 {table.columns.map((col, cIdx) => {
                                   const val = getColumnPreviewValue(col, item, rIdx, details.currency, details.taxRate)
+                                  const typography = resolveTemplateColumnTypography(col)
                                   return (
                                     <div
                                       key={col.id}
@@ -784,17 +931,18 @@ export default function InvoicePreview({
                                         wordBreak: 'break-word',
                                         whiteSpace: 'pre-wrap',
                                         lineHeight: 1.3,
-                                        fontSize: `${10.5 * templatePreviewScale}px`,
-                                        fontWeight: 500,
-                                        color: '#0f172a',
+                                        fontSize: `${typography.fontSize * templatePreviewScale}px`,
+                                        fontWeight: typography.fontWeight,
+                                        '--template-cell-font-size': `${typography.fontSize}px`,
+                                        color: templateTextColor,
                                         padding: `${6 * templatePreviewScale}px ${4 * templatePreviewScale}px`,
-                                        textAlign: isNumericCol(col) ? 'right' : 'left',
+                                        textAlign: typography.align,
                                         boxSizing: 'border-box',
                                         borderRight:
                                           cIdx < table.columns.length - 1
-                                            ? '1px dashed #3b82f6'
+                                            ? `1px ${showTableGuides ? 'dashed #3b82f6' : 'solid transparent'}`
                                             : 'none',
-                                      }}
+                                      } as CSSProperties}
                                     >
                                       {val}
                                     </div>
@@ -895,6 +1043,8 @@ export default function InvoicePreview({
             <div
               className="preview-brand-mark custom-logo"
               style={{
+                '--print-logo-height': `${Math.round(38 * (activeScale / 100))}px`,
+                '--print-logo-max-width': `${Math.round(200 * (activeScale / 100))}px`,
                 width: 'auto',
                 height: `${Math.round(38 * (activeScale / 100))}px`,
                 maxWidth: `${Math.round(200 * (activeScale / 100))}px`,
@@ -903,7 +1053,7 @@ export default function InvoicePreview({
                 alignItems: 'center',
                 justifyContent: 'flex-start',
                 marginBottom: '10px',
-              }}
+              } as CSSProperties}
             >
               <img
                 src={activeLogo}

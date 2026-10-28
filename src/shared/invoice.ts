@@ -65,6 +65,24 @@ export type SemanticSlotRole =
   | 'manual_value'
   | (string & {})
 
+export type TemplateTextAlign = 'left' | 'center' | 'right'
+export type TemplateFontWeight = 400 | 500 | 600 | 700
+
+export type TemplateTypography = {
+  /** Font size in document pixels. */
+  fontSize?: number
+  /** Font weight used for the rendered value. */
+  fontWeight?: TemplateFontWeight
+  /** Horizontal alignment inside the mapped box or table column. */
+  align?: TemplateTextAlign
+}
+
+export type ResolvedTemplateTypography = {
+  fontSize: number
+  fontWeight: TemplateFontWeight
+  align: TemplateTextAlign
+}
+
 export type TemplateSlotMapping = {
   id: string
   role: SemanticSlotRole
@@ -73,6 +91,8 @@ export type TemplateSlotMapping = {
   anchorBox?: OcrBoundingBox
   placement?: 'below' | 'right' | 'left_checkbox' | 'table_column'
   group?: string
+  /** Optional per-field typography overrides. */
+  typography?: TemplateTypography
 }
 
 export type TableColumnRole =
@@ -92,6 +112,8 @@ export type TableColumnMapping = {
   xPercent: number
   widthPercent: number
   role?: TableColumnRole
+  /** Optional per-column typography overrides. */
+  typography?: TemplateTypography
 }
 
 export function inferTableColumnRole(label: string, key?: string): TableColumnRole {
@@ -179,6 +201,148 @@ export function inferTableColumnRole(label: string, key?: string): TableColumnRo
   return 'custom'
 }
 
+export const TEMPLATE_FONT_SIZE_MIN = 8
+export const TEMPLATE_FONT_SIZE_MAX = 18
+
+const TEMPLATE_FONT_WEIGHTS: readonly TemplateFontWeight[] = [400, 500, 600, 700]
+const TEMPLATE_TEXT_ALIGNS: readonly TemplateTextAlign[] = ['left', 'center', 'right']
+
+export const DEFAULT_TEMPLATE_FIELD_TYPOGRAPHY: ResolvedTemplateTypography = {
+  fontSize: 11,
+  fontWeight: 600,
+  align: 'left',
+}
+
+export const DEFAULT_TEMPLATE_COLUMN_TYPOGRAPHY: ResolvedTemplateTypography = {
+  fontSize: 10.5,
+  fontWeight: 500,
+  align: 'left',
+}
+
+function resolveTemplateTypography(
+  typography: Partial<TemplateTypography> | null | undefined,
+  fallback: ResolvedTemplateTypography,
+): ResolvedTemplateTypography {
+  const rawSize = Number(typography?.fontSize)
+  const rawWeight = Number(typography?.fontWeight)
+  const fontWeight = TEMPLATE_FONT_WEIGHTS.includes(rawWeight as TemplateFontWeight)
+    ? (rawWeight as TemplateFontWeight)
+    : fallback.fontWeight
+  const align =
+    typeof typography?.align === 'string' &&
+    TEMPLATE_TEXT_ALIGNS.includes(typography.align as TemplateTextAlign)
+      ? (typography.align as TemplateTextAlign)
+      : fallback.align
+  return {
+    fontSize: Number.isFinite(rawSize)
+      ? Math.min(
+          TEMPLATE_FONT_SIZE_MAX,
+          Math.max(TEMPLATE_FONT_SIZE_MIN, Math.round(rawSize * 2) / 2),
+        )
+      : fallback.fontSize,
+    fontWeight,
+    align,
+  }
+}
+
+/** Resolve a mapped field's typography, preserving the existing 11px semibold look. */
+export function resolveTemplateFieldTypography(
+  typography?: Partial<TemplateTypography> | null,
+): ResolvedTemplateTypography {
+  return resolveTemplateTypography(typography, DEFAULT_TEMPLATE_FIELD_TYPOGRAPHY)
+}
+
+/** Numeric-looking columns default to right alignment; everything else defaults left. */
+export function isNumericTemplateColumn(
+  column: Pick<TableColumnMapping, 'role' | 'label' | 'key'>,
+): boolean {
+  const role = column.role || inferTableColumnRole(column.label, column.key)
+  return (
+    role === 'quantity' ||
+    role === 'unit_price' ||
+    role === 'total' ||
+    role === 'tax_amount' ||
+    role === 'item_no'
+  )
+}
+
+/** Resolve a table column's typography, using its role for the default alignment. */
+export function resolveTemplateColumnTypography(
+  column: TableColumnMapping,
+): ResolvedTemplateTypography {
+  return resolveTemplateTypography(column.typography, {
+    ...DEFAULT_TEMPLATE_COLUMN_TYPOGRAPHY,
+    align: isNumericTemplateColumn(column) ? 'right' : 'left',
+  })
+}
+
+/** Preset colors shared by mapped text, table text, and printed table lines. */
+export const templateTextColorOptions = [
+  { id: 'ink', name: 'Ink', value: '#0f172a' },
+  { id: 'black', name: 'Black', value: '#000000' },
+  { id: 'slate', name: 'Slate', value: '#475569' },
+] as const
+
+export type TemplateTextColor = (typeof templateTextColorOptions)[number]['value']
+
+export const DEFAULT_TEMPLATE_TEXT_COLOR: TemplateTextColor = templateTextColorOptions[0].value
+
+/** Resolve a persisted color, falling back to Ink for unknown or legacy values. */
+export function resolveTemplateTextColor(color?: string | null): TemplateTextColor {
+  const normalized = typeof color === 'string' ? color.trim().toLowerCase() : ''
+  return (
+    templateTextColorOptions.find((option) => option.value === normalized)?.value ??
+    DEFAULT_TEMPLATE_TEXT_COLOR
+  )
+}
+
+export type TemplateTableGrid = {
+  /** Whether the application draws printed row/column lines on the document. */
+  enabled: boolean
+  /** Line width in CSS pixels. */
+  width: number
+  /** Draw vertical dividers at the saved column boundaries. */
+  columnLines: boolean
+  /** Draw horizontal separators at the bottom of each rendered row. */
+  rowLines: boolean
+  /**
+   * Draw a separator between the template header and the first item row.
+   * Off by default because stationery often already prints a header rule.
+   */
+  headerLine: boolean
+  /**
+   * Print the saved column labels in the header strip. Intended for blank
+   * stationery without pre-printed column headings.
+   */
+  columnLabels: boolean
+}
+
+export const DEFAULT_TEMPLATE_TABLE_GRID: TemplateTableGrid = {
+  enabled: false,
+  width: 1,
+  columnLines: true,
+  rowLines: true,
+  headerLine: false,
+  columnLabels: false,
+}
+
+/** Resolve persisted grid settings and fill defaults for older layouts. */
+export function resolveTemplateTableGrid(
+  grid?: Partial<TemplateTableGrid> | null,
+): TemplateTableGrid {
+  const width = Number(grid?.width)
+  return {
+    enabled: grid?.enabled === true,
+    width: Number.isFinite(width)
+      ? Math.min(4, Math.max(0.5, width))
+      : DEFAULT_TEMPLATE_TABLE_GRID.width,
+    columnLines: grid?.columnLines !== false,
+    rowLines: grid?.rowLines !== false,
+    headerLine: grid?.headerLine === true,
+    columnLabels: grid?.columnLabels === true,
+  }
+}
+
 export type TemplateTableLayout = {
   x?: number
   y?: number
@@ -191,12 +355,16 @@ export type TemplateTableLayout = {
   rowHeight: number
   minRowHeightPx?: number
   columns: TableColumnMapping[]
+  /** Optional printed grid drawn by the app. Lines use the plan's text color. Omitted or disabled by default. */
+  grid?: TemplateTableGrid | null
 }
 
 export type TemplateLayoutPlan = {
   templateId: string
   slots: TemplateSlotMapping[]
   tableLayout?: TemplateTableLayout | null
+  /** Color used for mapped field text, table cell text, and printed table lines. */
+  textColor?: TemplateTextColor
   isCalibrated: boolean
   updatedAt: string
 }

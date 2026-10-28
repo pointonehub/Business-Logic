@@ -11,8 +11,21 @@ import {
   type TemplateLayoutPlan,
   type TemplateOcrResult,
   type TemplateSlotMapping,
+  type TemplateTableGrid,
   type TemplateTableLayout,
+  type TemplateFontWeight,
+  type TemplateTextAlign,
+  type TemplateTextColor,
+  type TemplateTypography,
+  type ResolvedTemplateTypography,
   inferTableColumnRole,
+  resolveTemplateColumnTypography,
+  resolveTemplateFieldTypography,
+  resolveTemplateTableGrid,
+  resolveTemplateTextColor,
+  templateTextColorOptions,
+  TEMPLATE_FONT_SIZE_MAX,
+  TEMPLATE_FONT_SIZE_MIN,
 } from '../../../shared/invoice'
 import { generateAdaptiveLayoutPlan } from '../../../shared/spatial-mapper'
 
@@ -471,6 +484,177 @@ function inferSlotRoleAndLabel(
 }
 
 
+function formatTypographySize(size: number): string {
+  return Number.isInteger(size) ? String(size) : size.toFixed(1)
+}
+
+const TYPOGRAPHY_WEIGHT_OPTIONS: ReadonlyArray<{ value: TemplateFontWeight; label: string }> = [
+  { value: 400, label: 'Regular' },
+  { value: 500, label: 'Medium' },
+  { value: 600, label: 'Semibold' },
+  { value: 700, label: 'Bold' },
+]
+
+const TYPOGRAPHY_ALIGN_OPTIONS: ReadonlyArray<{ value: TemplateTextAlign; label: string }> = [
+  { value: 'left', label: 'Left' },
+  { value: 'center', label: 'Center' },
+  { value: 'right', label: 'Right' },
+]
+
+type TypographyControlsProps = {
+  value: ResolvedTemplateTypography
+  onChange: (patch: Partial<TemplateTypography>) => void
+  onReset: () => void
+}
+
+function TypographyControls({ value, onChange, onReset }: TypographyControlsProps) {
+  const weightLabel =
+    TYPOGRAPHY_WEIGHT_OPTIONS.find((option) => option.value === value.fontWeight)?.label || 'Regular'
+  const alignLabel =
+    TYPOGRAPHY_ALIGN_OPTIONS.find((option) => option.value === value.align)?.label || 'Left'
+
+  const stepSize = (delta: number) => {
+    const next = Math.min(
+      TEMPLATE_FONT_SIZE_MAX,
+      Math.max(TEMPLATE_FONT_SIZE_MIN, Math.round((value.fontSize + delta) * 2) / 2),
+    )
+    if (next !== value.fontSize) onChange({ fontSize: next })
+  }
+
+  return (
+    <div className="typography-controls">
+      <div className="typography-control-row">
+        <span className="typography-control-label">Size</span>
+        <div className="typography-size-stepper">
+          <button
+            type="button"
+            className="typography-stepper-btn"
+            disabled={value.fontSize <= TEMPLATE_FONT_SIZE_MIN}
+            onClick={() => stepSize(-0.5)}
+            aria-label="Decrease font size"
+          >
+            −
+          </button>
+          <span className="typography-stepper-value">{formatTypographySize(value.fontSize)} px</span>
+          <button
+            type="button"
+            className="typography-stepper-btn"
+            disabled={value.fontSize >= TEMPLATE_FONT_SIZE_MAX}
+            onClick={() => stepSize(0.5)}
+            aria-label="Increase font size"
+          >
+            +
+          </button>
+        </div>
+      </div>
+
+      <div className="typography-control-row">
+        <span className="typography-control-label">Weight</span>
+        <div className="typography-choice-group" role="group" aria-label="Font weight">
+          {TYPOGRAPHY_WEIGHT_OPTIONS.map((option) => (
+            <button
+              key={option.value}
+              type="button"
+              className={`typography-choice${value.fontWeight === option.value ? ' is-selected' : ''}`}
+              aria-pressed={value.fontWeight === option.value}
+              onClick={() => onChange({ fontWeight: option.value })}
+            >
+              {option.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="typography-control-row">
+        <span className="typography-control-label">Align</span>
+        <div className="typography-choice-group" role="group" aria-label="Text alignment">
+          {TYPOGRAPHY_ALIGN_OPTIONS.map((option) => (
+            <button
+              key={option.value}
+              type="button"
+              className={`typography-choice${value.align === option.value ? ' is-selected' : ''}`}
+              aria-pressed={value.align === option.value}
+              onClick={() => onChange({ align: option.value })}
+            >
+              {option.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="typography-footer">
+        <span
+          className="typography-sample"
+          style={{ fontSize: `${value.fontSize}px`, fontWeight: value.fontWeight }}
+        >
+          Aa
+        </span>
+        <span className="typography-sample-caption">
+          {formatTypographySize(value.fontSize)} px · {weightLabel} · {alignLabel}
+        </span>
+        <button type="button" className="typography-reset-btn" onClick={onReset}>
+          Reset
+        </button>
+      </div>
+    </div>
+  )
+}
+
+function slotTypographyKey(slot: TemplateSlotMapping): string {
+  return `${slot.role}|${slot.label.trim().toLowerCase()}`
+}
+
+/** Carry per-field typography when AI regenerates the field list. */
+function carrySlotTypography(
+  previousSlots: TemplateSlotMapping[],
+  nextSlots: TemplateSlotMapping[],
+): TemplateSlotMapping[] {
+  const available = previousSlots.filter((slot) => Boolean(slot.typography))
+  return nextSlots.map((slot) => {
+    let matchIndex = available.findIndex(
+      (previous) => slotTypographyKey(previous) === slotTypographyKey(slot),
+    )
+    if (matchIndex < 0) {
+      const roleMatches = available.filter((previous) => previous.role === slot.role)
+      if (roleMatches.length === 1) matchIndex = available.indexOf(roleMatches[0])
+    }
+    const match = matchIndex >= 0 ? available.splice(matchIndex, 1)[0] : null
+    return match?.typography ? { ...slot, typography: match.typography } : slot
+  })
+}
+
+function columnTypographyKey(column: TableColumnMapping): string {
+  return (column.label.trim() || column.key).toLowerCase()
+}
+
+function columnRole(column: TableColumnMapping): TableColumnRole {
+  return column.role || inferTableColumnRole(column.label, column.key)
+}
+
+/** Carry per-column typography when headers are re-detected or AI regenerates the table. */
+function carryColumnTypography(
+  previousColumns: TableColumnMapping[],
+  nextColumns: TableColumnMapping[],
+): TableColumnMapping[] {
+  const available = previousColumns.filter((column) => Boolean(column.typography))
+  return nextColumns.map((column, index) => {
+    let matchIndex = available.findIndex(
+      (previous) => columnTypographyKey(previous) === columnTypographyKey(column),
+    )
+    if (matchIndex < 0) {
+      const roleMatches = available.filter(
+        (previous) => columnRole(previous) === columnRole(column),
+      )
+      if (roleMatches.length === 1) matchIndex = available.indexOf(roleMatches[0])
+    }
+    if (matchIndex < 0 && index < available.length) {
+      if (columnRole(available[index]) === columnRole(column)) matchIndex = index
+    }
+    const match = matchIndex >= 0 ? available.splice(matchIndex, 1)[0] : null
+    return match?.typography ? { ...column, typography: match.typography } : column
+  })
+}
+
 export default function TemplatesView({
   templates,
   isLoading,
@@ -524,6 +708,7 @@ export default function TemplatesView({
 
   // Table Configuration & Direct Canvas Resize State
   const [isTableModalOpen, setIsTableModalOpen] = useState(false)
+  const [typographyColumnId, setTypographyColumnId] = useState<string | null>(null)
   const [tableToolbarPosition, setTableToolbarPosition] = useState<{ left: number; top: number } | null>(null)
   const [tableResizeMode, setTableResizeMode] = useState<'height' | 'width' | null>(null)
   const [tableResizeStart, setTableResizeStart] = useState<{
@@ -554,6 +739,7 @@ export default function TemplatesView({
         templateId: activeTemplate.id,
         slots: activeLayoutPlan?.slots || [],
         tableLayout: activeLayoutPlan?.tableLayout || null,
+        textColor: templateTextColor,
         isCalibrated: true,
         updatedAt: new Date().toISOString(),
       }
@@ -572,6 +758,7 @@ export default function TemplatesView({
   useEffect(() => {
     setPopoverPos(null)
   }, [editingSlot?.id])
+
   // Local AI Brain polling paused per user instruction
   // const [localAiStatus, setLocalAiStatus] = useState<{ available: boolean; models: string[] }>({ available: false, models: [] })
   const [isAiMapping, setIsAiMapping] = useState(false)
@@ -600,7 +787,12 @@ export default function TemplatesView({
 
   useEffect(() => {
     setTableToolbarPosition(null)
+    setTypographyColumnId(null)
   }, [activeTemplate?.id])
+
+  useEffect(() => {
+    if (!isTableModalOpen) setTypographyColumnId(null)
+  }, [isTableModalOpen])
 
   // Keep selectedTemplateId in sync with the active filtered list
   useEffect(() => {
@@ -672,6 +864,73 @@ export default function TemplatesView({
   // Active layout plan from Local AI brain or stored calibration
   const activeLayoutPlan: TemplateLayoutPlan | null =
     localAiPlan || selectedContent?.layoutPlan || activeTemplate?.layoutPlan || null
+
+  const templateTextColor = resolveTemplateTextColor(activeLayoutPlan?.textColor)
+  const editingSlotTypography = editingSlot
+    ? resolveTemplateFieldTypography(editingSlot.typography)
+    : null
+
+  const activeGridSettings = activeLayoutPlan?.tableLayout
+    ? resolveTemplateTableGrid(activeLayoutPlan.tableLayout.grid)
+    : null
+
+  const gridPreviewColor = activeGridSettings?.enabled ? templateTextColor : '#cbd5e1'
+  const gridPreviewWidth = Math.max(0.5, activeGridSettings?.width ?? 1)
+  const gridPreviewColumns = activeGridSettings?.columnLines ?? true
+  const gridPreviewRows = activeGridSettings?.rowLines ?? true
+  const gridPreviewHeader = activeGridSettings?.headerLine ?? false
+  const gridPreviewLabels = activeGridSettings?.columnLabels ?? false
+
+  const handleUpdateTemplateTextColor = async (textColor: TemplateTextColor) => {
+    if (!activeTemplate || !onSaveLayout) return
+    if (activeLayoutPlan?.textColor === textColor) return
+    const updatedPlan: TemplateLayoutPlan = activeLayoutPlan
+      ? {
+          ...activeLayoutPlan,
+          textColor,
+          updatedAt: new Date().toISOString(),
+        }
+      : {
+          templateId: activeTemplate.id,
+          slots: [],
+          tableLayout: null,
+          textColor,
+          isCalibrated: false,
+          updatedAt: new Date().toISOString(),
+        }
+    setSelectedContent((previous) =>
+      previous ? { ...previous, layoutPlan: updatedPlan } : previous,
+    )
+    setLocalAiPlan((previous) => (previous ? updatedPlan : previous))
+    try {
+      await onSaveLayout(activeTemplate.id, updatedPlan)
+    } catch (err) {
+      setOcrError(err instanceof Error ? err.message : 'Could not save the text color.')
+    }
+  }
+
+  const handleUpdateTableGrid = async (patch: Partial<TemplateTableGrid>) => {
+    if (!activeTemplate || !activeLayoutPlan?.tableLayout || !onSaveLayout) return
+    const nextGrid = resolveTemplateTableGrid({
+      ...resolveTemplateTableGrid(activeLayoutPlan.tableLayout.grid),
+      ...patch,
+    })
+    const updatedPlan: TemplateLayoutPlan = {
+      ...activeLayoutPlan,
+      tableLayout: { ...activeLayoutPlan.tableLayout, grid: nextGrid },
+      isCalibrated: true,
+      updatedAt: new Date().toISOString(),
+    }
+    setSelectedContent((previous) =>
+      previous ? { ...previous, layoutPlan: updatedPlan } : previous,
+    )
+    setLocalAiPlan((previous) => (previous ? updatedPlan : previous))
+    try {
+      await onSaveLayout(activeTemplate.id, updatedPlan)
+    } catch (err) {
+      setOcrError(err instanceof Error ? err.message : 'Could not save printed grid settings.')
+    }
+  }
 
   const formatSize = (bytes: number): string => {
     if (bytes < 1024) return `${bytes} B`
@@ -770,13 +1029,33 @@ export default function TemplatesView({
     setOcrError('')
     try {
       const aiPlan = await window.pointOne.runLocalAiMapping(activeTemplate.id)
-      setLocalAiPlan(aiPlan)
+      const previousPlan = activeLayoutPlan
+      const mergedPlan: TemplateLayoutPlan = {
+        ...aiPlan,
+        slots: previousPlan
+          ? carrySlotTypography(previousPlan.slots, aiPlan.slots)
+          : aiPlan.slots,
+        tableLayout:
+          aiPlan.tableLayout && previousPlan?.tableLayout
+            ? {
+                ...aiPlan.tableLayout,
+                // The printed grid is a user drawing preference; keep it across re-mapping.
+                grid: previousPlan.tableLayout.grid ?? aiPlan.tableLayout.grid,
+                columns: carryColumnTypography(
+                  previousPlan.tableLayout.columns,
+                  aiPlan.tableLayout.columns,
+                ),
+              }
+            : aiPlan.tableLayout,
+        textColor: resolveTemplateTextColor(previousPlan?.textColor),
+      }
+      setLocalAiPlan(mergedPlan)
       const freshContent = await onGetTemplateContent(activeTemplate.id)
       if (freshContent) {
         setSelectedContent(freshContent)
       }
       if (onSaveLayout) {
-        await onSaveLayout(activeTemplate.id, aiPlan)
+        await onSaveLayout(activeTemplate.id, mergedPlan)
       }
     } catch (err) {
       setOcrError(err instanceof Error ? err.message : 'Layout mapping failed.')
@@ -867,6 +1146,36 @@ export default function TemplatesView({
     if (selectedContent) selectedContent.layoutPlan = updatedPlan
   }
 
+  const handleUpdateSlotTypography = async (patch: Partial<TemplateTypography> | null) => {
+    if (!editingSlot || !activeTemplate || !activeLayoutPlan || !onSaveLayout) return
+    const updatedSlot: TemplateSlotMapping = {
+      ...editingSlot,
+      typography:
+        patch === null
+          ? undefined
+          : { ...editingSlot.typography, ...patch },
+    }
+    setEditingSlot(updatedSlot)
+    const updatedSlots = activeLayoutPlan.slots.map((slot) =>
+      slot.id === editingSlot.id ? updatedSlot : slot,
+    )
+    const updatedPlan: TemplateLayoutPlan = {
+      ...activeLayoutPlan,
+      slots: updatedSlots,
+      isCalibrated: true,
+      updatedAt: new Date().toISOString(),
+    }
+    setSelectedContent((previous) =>
+      previous ? { ...previous, layoutPlan: updatedPlan } : previous,
+    )
+    setLocalAiPlan((previous) => (previous ? updatedPlan : previous))
+    try {
+      await onSaveLayout(activeTemplate.id, updatedPlan)
+    } catch (err) {
+      setOcrError(err instanceof Error ? err.message : 'Could not save field typography.')
+    }
+  }
+
   const handleConvertSlotToTable = async () => {
     if (!editingSlot || !activeTemplate || !onSaveLayout) return
     const box = editingSlot.targetBox
@@ -926,6 +1235,7 @@ export default function TemplatesView({
       templateId: activeTemplate.id,
       slots: updatedSlots,
       tableLayout: newTableLayout,
+      textColor: templateTextColor,
       isCalibrated: true,
       updatedAt: new Date().toISOString(),
     }
@@ -960,6 +1270,7 @@ export default function TemplatesView({
       templateId: activeTemplate.id,
       slots: [],
       tableLayout: null,
+      textColor: templateTextColor,
       isCalibrated: false,
       updatedAt: new Date().toISOString(),
     }
@@ -1135,6 +1446,7 @@ export default function TemplatesView({
           templateId: activeTemplate?.id || '',
           slots: activeLayoutPlan?.slots || [],
           tableLayout: newTableLayout,
+          textColor: templateTextColor,
           isCalibrated: true,
           updatedAt: new Date().toISOString(),
         }
@@ -1178,6 +1490,7 @@ export default function TemplatesView({
         templateId: activeTemplate?.id || '',
         slots: [...currentSlots, newSlot],
         tableLayout: activeLayoutPlan?.tableLayout || null,
+        textColor: templateTextColor,
         isCalibrated: true,
         updatedAt: new Date().toISOString(),
       }
@@ -1441,6 +1754,7 @@ export default function TemplatesView({
         templateId: activeTemplate.id,
         slots: activeLayoutPlan?.slots || [],
         tableLayout: newTableLayout,
+        textColor: templateTextColor,
         isCalibrated: true,
         updatedAt: new Date().toISOString(),
       }
@@ -1497,6 +1811,7 @@ export default function TemplatesView({
       templateId: activeTemplate.id,
       slots: [...currentSlots, newSlot],
       tableLayout: activeLayoutPlan?.tableLayout || null,
+      textColor: templateTextColor,
       isCalibrated: true,
       updatedAt: new Date().toISOString(),
     }
@@ -1597,8 +1912,57 @@ export default function TemplatesView({
       isCalibrated: true,
       updatedAt: new Date().toISOString(),
     }
+    setSelectedContent((previous) =>
+      previous ? { ...previous, layoutPlan: updatedPlan } : previous,
+    )
+    setLocalAiPlan((previous) => (previous ? updatedPlan : previous))
     await onSaveLayout(activeTemplate.id, updatedPlan)
-    if (selectedContent) selectedContent.layoutPlan = updatedPlan
+  }
+
+  const handleUpdateColumnTypography = async (
+    columnId: string,
+    patch: Partial<TemplateTypography> | null,
+  ) => {
+    if (!activeLayoutPlan?.tableLayout) return
+    const column = activeLayoutPlan.tableLayout.columns.find((item) => item.id === columnId)
+    if (!column) return
+    const typography =
+      patch === null
+        ? undefined
+        : { ...column.typography, ...patch }
+    await handleUpdateTableColumn(columnId, { typography })
+  }
+
+  const handleApplyColumnTypographyToAll = async (sourceColumnId: string) => {
+    if (!activeTemplate || !activeLayoutPlan?.tableLayout || !onSaveLayout) return
+    const source = activeLayoutPlan.tableLayout.columns.find(
+      (column) => column.id === sourceColumnId,
+    )
+    if (!source) return
+    const sourceTypography = resolveTemplateColumnTypography(source)
+    const updatedColumns = activeLayoutPlan.tableLayout.columns.map((column) => ({
+      ...column,
+      typography: {
+        ...column.typography,
+        fontSize: sourceTypography.fontSize,
+        fontWeight: sourceTypography.fontWeight,
+      },
+    }))
+    const updatedPlan: TemplateLayoutPlan = {
+      ...activeLayoutPlan,
+      tableLayout: { ...activeLayoutPlan.tableLayout, columns: updatedColumns },
+      isCalibrated: true,
+      updatedAt: new Date().toISOString(),
+    }
+    setSelectedContent((previous) =>
+      previous ? { ...previous, layoutPlan: updatedPlan } : previous,
+    )
+    setLocalAiPlan((previous) => (previous ? updatedPlan : previous))
+    try {
+      await onSaveLayout(activeTemplate.id, updatedPlan)
+    } catch (err) {
+      setOcrError(err instanceof Error ? err.message : 'Could not apply column typography.')
+    }
   }
 
   const handleRedetectColumnsFromDocument = async () => {
@@ -1616,7 +1980,7 @@ export default function TemplatesView({
       ...currentTable,
       headerHeight,
       startY: Number((tableBox.y + headerHeight).toFixed(2)),
-      columns: detectedCols,
+      columns: carryColumnTypography(currentTable.columns, detectedCols),
     }
     const updatedPlan: TemplateLayoutPlan = {
       ...activeLayoutPlan,
@@ -1624,8 +1988,11 @@ export default function TemplatesView({
       isCalibrated: true,
       updatedAt: new Date().toISOString(),
     }
+    setSelectedContent((previous) =>
+      previous ? { ...previous, layoutPlan: updatedPlan } : previous,
+    )
+    setLocalAiPlan((previous) => (previous ? updatedPlan : previous))
     await onSaveLayout(activeTemplate.id, updatedPlan)
-    if (selectedContent) selectedContent.layoutPlan = updatedPlan
   }
 
   const handleDeleteTable = async () => {
@@ -1635,6 +2002,7 @@ export default function TemplatesView({
       templateId: activeTemplate.id,
       slots: activeLayoutPlan?.slots || [],
       tableLayout: null,
+      textColor: templateTextColor,
       isCalibrated: true,
       updatedAt: new Date().toISOString(),
     }
@@ -2359,6 +2727,17 @@ export default function TemplatesView({
               </label>
             )}
 
+            {editingSlotTypography && (
+              <div className="field-typography-group">
+                <span className="field-input-title">Typography</span>
+                <TypographyControls
+                  value={editingSlotTypography}
+                  onChange={(patch) => void handleUpdateSlotTypography(patch)}
+                  onReset={() => void handleUpdateSlotTypography(null)}
+                />
+              </div>
+            )}
+
             <div className="field-nudge-panel">
               <div className="field-nudge-subgroup">
                 <span className="field-nudge-label">Pos:</span>
@@ -2891,6 +3270,41 @@ export default function TemplatesView({
                 </div>
               </div>
 
+              <div className="builder-text-color">
+                <div className="builder-text-color-heading">
+                  <span className="builder-toolbox-title">TEXT COLOR</span>
+                  <span className="builder-toolbox-hint">
+                    Mapped fields, table text, and printed table lines
+                  </span>
+                </div>
+                <div
+                  className="builder-text-color-options"
+                  role="radiogroup"
+                  aria-label="Template text color"
+                >
+                  {templateTextColorOptions.map((option) => {
+                    const isSelected = templateTextColor === option.value
+                    return (
+                      <button
+                        key={option.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={isSelected}
+                        className={`builder-text-color-swatch${isSelected ? ' is-selected' : ''}`}
+                        onClick={() => void handleUpdateTemplateTextColor(option.value)}
+                        title={`Use ${option.name} for text and printed table lines`}
+                      >
+                        <span
+                          className="builder-text-color-chip"
+                          style={{ backgroundColor: option.value }}
+                        />
+                        <span>{option.name}</span>
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+
               {activeDrawingTool !== 'auto' && (
                 <div className="builder-active-tool-banner">
                   <span>
@@ -2900,6 +3314,174 @@ export default function TemplatesView({
                     Reset to Auto
                   </button>
                 </div>
+              )}
+            </div>
+          )}
+
+          {/* Optional printed table grid settings for the selected template */}
+          {activeTemplate && (activeTemplate.kind !== 'other' || activeLayoutPlan?.tableLayout) && (
+            <div className="builder-toolbox-card printed-grid-card">
+              <div className="builder-toolbox-header">
+                <span className="builder-toolbox-title">PRINTED TABLE GRID</span>
+                <span className="builder-toolbox-hint">
+                  Optional lines drawn on the finished document
+                </span>
+              </div>
+
+              {activeGridSettings && activeLayoutPlan?.tableLayout ? (
+                <>
+                  <label className="printed-grid-switch">
+                    <input
+                      type="checkbox"
+                      checked={activeGridSettings.enabled}
+                      onChange={(event) =>
+                        void handleUpdateTableGrid({ enabled: event.target.checked })
+                      }
+                    />
+                    <span>
+                      <strong>Print table grid</strong>
+                      <small>
+                        Off by default. Leave off when the stationery already contains a grid.
+                      </small>
+                    </span>
+                  </label>
+
+                  <div
+                    className={`printed-grid-controls${activeGridSettings.enabled ? '' : ' is-disabled'}`}
+                  >
+                    <div className="printed-grid-fields">
+                      <label className="printed-grid-field">
+                        <span>Line width</span>
+                        <select
+                          value={activeGridSettings.width}
+                          disabled={!activeGridSettings.enabled}
+                          onChange={(event) =>
+                            void handleUpdateTableGrid({ width: Number(event.target.value) })
+                          }
+                        >
+                          <option value={0.5}>Hairline · 0.5 px</option>
+                          <option value={0.75}>Fine · 0.75 px</option>
+                          <option value={1}>Standard · 1 px</option>
+                          <option value={1.5}>Medium · 1.5 px</option>
+                          <option value={2}>Bold · 2 px</option>
+                        </select>
+                      </label>
+                    </div>
+
+                    <div className="printed-grid-checks">
+                      <label title="Print the saved column names in the header strip. Use this when the stationery has no pre-printed column headings.">
+                        <input
+                          type="checkbox"
+                          checked={activeGridSettings.columnLabels}
+                          disabled={!activeGridSettings.enabled}
+                          onChange={(event) =>
+                            void handleUpdateTableGrid({ columnLabels: event.target.checked })
+                          }
+                        />
+                        <span>Column labels</span>
+                      </label>
+                      <label>
+                        <input
+                          type="checkbox"
+                          checked={activeGridSettings.columnLines}
+                          disabled={!activeGridSettings.enabled}
+                          onChange={(event) =>
+                            void handleUpdateTableGrid({ columnLines: event.target.checked })
+                          }
+                        />
+                        <span>Column dividers</span>
+                      </label>
+                      <label>
+                        <input
+                          type="checkbox"
+                          checked={activeGridSettings.rowLines}
+                          disabled={!activeGridSettings.enabled}
+                          onChange={(event) =>
+                            void handleUpdateTableGrid({ rowLines: event.target.checked })
+                          }
+                        />
+                        <span>Row separators</span>
+                      </label>
+                      <label title="Defaults off. Leave off when the stationery already prints a rule below its column headings.">
+                        <input
+                          type="checkbox"
+                          checked={activeGridSettings.headerLine}
+                          disabled={!activeGridSettings.enabled}
+                          onChange={(event) =>
+                            void handleUpdateTableGrid({ headerLine: event.target.checked })
+                          }
+                        />
+                        <span>Header separator</span>
+                      </label>
+                    </div>
+
+                    <div
+                      className={`printed-grid-preview${activeGridSettings.enabled ? '' : ' is-off'}`}
+                      aria-hidden="true"
+                    >
+                      {gridPreviewLabels && (
+                        <div className="printed-grid-preview-head">
+                          <span>ITEM</span>
+                          <span>QTY</span>
+                          <span>TOTAL</span>
+                        </div>
+                      )}
+                      <div
+                        className="printed-grid-preview-body"
+                        style={{
+                          display: 'grid',
+                          gridTemplateColumns: '1.7fr 0.6fr 0.9fr',
+                          color: templateTextColor,
+                          borderLeft: gridPreviewColumns
+                            ? `${gridPreviewWidth}px solid ${gridPreviewColor}`
+                            : 'none',
+                          borderRight: gridPreviewColumns
+                            ? `${gridPreviewWidth}px solid ${gridPreviewColor}`
+                            : 'none',
+                          borderTop: gridPreviewHeader
+                            ? `${gridPreviewWidth}px solid ${gridPreviewColor}`
+                            : 'none',
+                        }}
+                      >
+                        {[
+                          ['Design service', '1', '50,000'],
+                          ['Branding', '2', '80,000'],
+                        ].map((row, rowIndex) =>
+                          row.map((cell, cellIndex) => (
+                            <span
+                              key={`${rowIndex}-${cellIndex}`}
+                              className="printed-grid-preview-cell"
+                              style={{
+                                color: templateTextColor,
+                                borderRight:
+                                  gridPreviewColumns && cellIndex < 2
+                                    ? `${gridPreviewWidth}px solid ${gridPreviewColor}`
+                                    : 'none',
+                                borderBottom: gridPreviewRows
+                                  ? `${gridPreviewWidth}px solid ${gridPreviewColor}`
+                                  : 'none',
+                              }}
+                            >
+                              {cell}
+                            </span>
+                          )),
+                        )}
+                      </div>
+                    </div>
+
+                    <p className="printed-grid-note">
+                      Lines use the template Text color. Column labels use each column&rsquo;s saved
+                      name and typography. Header separator defaults off; enable it if the stationery
+                      has no header rule. Shown in the live document preview and PDF, inside the saved
+                      table boundary and following the real row heights.
+                    </p>
+                  </div>
+                </>
+              ) : (
+                <p className="printed-grid-empty">
+                  Draw a Line Items Table on the document, then return here to configure its
+                  printed grid.
+                </p>
               )}
             </div>
           )}
@@ -3195,7 +3777,7 @@ export default function TemplatesView({
             <header className="table-config-header">
               <div>
                 <h3>Configure Line Items Table</h3>
-                <p>Customize column names, widths, row heights, and table boundaries</p>
+                <p>Customize column names, widths, typography, row heights, and table boundaries</p>
               </div>
               <button
                 type="button"
@@ -3214,46 +3796,82 @@ export default function TemplatesView({
                   Table Columns ({activeLayoutPlan.tableLayout.columns.length})
                 </span>
                 <div className="table-cols-list">
-                  {activeLayoutPlan.tableLayout.columns.map((col, idx) => (
-                    <div key={`${col.id || 'column'}-${idx}`} className="table-col-row">
-                      <span style={{ fontSize: '11px', fontWeight: 700, color: '#94a3b8', minWidth: '18px' }}>
-                        #{idx + 1}
-                      </span>
-                      <input
-                        type="text"
-                        className="col-label-input"
-                        value={col.label}
-                        onChange={(e) => handleUpdateTableColumn(col.id, { label: e.target.value })}
-                        placeholder="Column Name"
-                      />
-                      <select
-                        className="table-col-role-select"
-                        value={col.role || inferTableColumnRole(col.label, col.key)}
-                        onChange={(e) =>
-                          handleUpdateTableColumn(col.id, { role: e.target.value as TableColumnRole })
-                        }
-                        title="Column role and calculation behavior"
-                      >
-                        <option value="description">Description</option>
-                        <option value="quantity">Quantity (Qty)</option>
-                        <option value="unit_price">Unit Price / Rate</option>
-                        <option value="total">Line Total (Net Value)</option>
-                        <option value="tax_rate">Line Tax Rate / Treatment</option>
-                        <option value="tax_amount">Line Tax Amount</option>
-                        <option value="item_no">Item # / S/N</option>
-                        <option value="custom">Custom Text Column</option>
-                      </select>
-                      <button
-                        type="button"
-                        className="table-col-del-btn"
-                        onClick={() => handleRemoveTableColumn(idx)}
-                        disabled={activeLayoutPlan.tableLayout!.columns.length <= 1}
-                        title="Remove column"
-                      >
-                        ×
-                      </button>
-                    </div>
-                  ))}
+                  {activeLayoutPlan.tableLayout.columns.map((col, idx) => {
+                    const columnTypography = resolveTemplateColumnTypography(col)
+                    const isTypographyOpen = typographyColumnId === col.id
+                    return (
+                      <div key={`${col.id || 'column'}-${idx}`} className="table-col-item">
+                        <div className="table-col-row">
+                          <span style={{ fontSize: '11px', fontWeight: 700, color: '#94a3b8', minWidth: '18px' }}>
+                            #{idx + 1}
+                          </span>
+                          <input
+                            type="text"
+                            className="col-label-input"
+                            value={col.label}
+                            onChange={(e) => handleUpdateTableColumn(col.id, { label: e.target.value })}
+                            placeholder="Column Name"
+                          />
+                          <select
+                            className="table-col-role-select"
+                            value={col.role || inferTableColumnRole(col.label, col.key)}
+                            onChange={(e) =>
+                              handleUpdateTableColumn(col.id, { role: e.target.value as TableColumnRole })
+                            }
+                            title="Column role and calculation behavior"
+                          >
+                            <option value="description">Description</option>
+                            <option value="quantity">Quantity (Qty)</option>
+                            <option value="unit_price">Unit Price / Rate</option>
+                            <option value="total">Line Total (Net Value)</option>
+                            <option value="tax_rate">Line Tax Rate / Treatment</option>
+                            <option value="tax_amount">Line Tax Amount</option>
+                            <option value="item_no">Item # / S/N</option>
+                            <option value="custom">Custom Text Column</option>
+                          </select>
+                          <button
+                            type="button"
+                            className={`table-col-type-btn${isTypographyOpen ? ' is-active' : ''}`}
+                            onClick={() => setTypographyColumnId(isTypographyOpen ? null : col.id)}
+                            title="Configure column typography"
+                            aria-expanded={isTypographyOpen}
+                            aria-label={`Typography for ${col.label || 'column'}`}
+                          >
+                            Aa
+                          </button>
+                          <button
+                            type="button"
+                            className="table-col-del-btn"
+                            onClick={() => handleRemoveTableColumn(idx)}
+                            disabled={activeLayoutPlan.tableLayout!.columns.length <= 1}
+                            title="Remove column"
+                          >
+                            ×
+                          </button>
+                        </div>
+                        {isTypographyOpen && (
+                          <div className="table-col-typography-panel">
+                            <div className="table-col-typography-heading">
+                              <span>Column Typography</span>
+                              <small>{col.label || 'Column'}</small>
+                            </div>
+                            <TypographyControls
+                              value={columnTypography}
+                              onChange={(patch) => void handleUpdateColumnTypography(col.id, patch)}
+                              onReset={() => void handleUpdateColumnTypography(col.id, null)}
+                            />
+                            <button
+                              type="button"
+                              className="typography-apply-all-btn"
+                              onClick={() => void handleApplyColumnTypographyToAll(col.id)}
+                            >
+                              Apply size &amp; weight to all columns
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )
+                  })}
                 </div>
 
                 <div className="table-col-actions">

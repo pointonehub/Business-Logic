@@ -149,6 +149,7 @@ export default function InvoiceEditor({
   const [isTableEnlarged, setIsTableEnlarged] = useState(false)
   const [tableMeasurement, setTableMeasurement] = useState<TableHeightMeasurement | null>(null)
   const [tableCapacityMessage, setTableCapacityMessage] = useState('')
+  const [showAlignmentGuides, setShowAlignmentGuides] = useState(false)
   const pendingTableEditRef = useRef<{
     signature: string
     rollbackItems: LineItem[]
@@ -1749,10 +1750,23 @@ export default function InvoiceEditor({
             {/* Preview column */}
             <aside className="preview-column">
               <div className="preview-toolbar">
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                   <span className={`draft-badge status-${documentStatus}`}>
                     {documentStatus.toUpperCase()}
                   </span>
+                  {previewMode === 'template' && matchingTemplate?.layoutPlan?.tableLayout && (
+                    <label
+                      className="alignment-guide-toggle"
+                      title={showAlignmentGuides ? 'Hide the table boundary and column alignment guides' : 'Show the table boundary and column alignment guides'}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={showAlignmentGuides}
+                        onChange={(event) => setShowAlignmentGuides(event.target.checked)}
+                      />
+                      <span>Alignment guides</span>
+                    </label>
+                  )}
                 </div>
                 <div className="preview-actions">
                   {documentStatus === 'draft' && (
@@ -2259,6 +2273,7 @@ export default function InvoiceEditor({
                 onNavigateTemplates={onNavigateTemplates}
                 companyLogo={companyLogo}
                 companyLogoScale={companyLogoScale}
+                showAlignmentGuides={showAlignmentGuides}
                 onTableMeasurementsChange={setTableMeasurement}
               />
 
