@@ -2,7 +2,7 @@ import type { LineItem, TaxBreakdownEntry } from './invoice'
 
 export const MONEY_STORAGE_SCALE = 10_000
 export const MONEY_STORAGE_SCALE_BIGINT = 10_000n
-export const MAX_AMOUNT_WHOLE = 999_999_999n
+export const MAX_AMOUNT_WHOLE = 999_999_999_999n // 999 Billion
 export const MAX_AMOUNT_UNITS = MAX_AMOUNT_WHOLE * MONEY_STORAGE_SCALE_BIGINT + 9_999n
 export const MAX_AMOUNT = Number(MAX_AMOUNT_UNITS) / MONEY_STORAGE_SCALE
 export const QUANTITY_SCALE = 1_000_000n

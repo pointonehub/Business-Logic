@@ -36,9 +36,14 @@ export default function HistoryPreviewDialog({
 
   const isTemplateEntry = Boolean(historyPreview.templateId)
   const currency = historyPreview.details.currency || 'USD'
+  const showSymbol = historyPreview.details.showCurrencySymbol !== false
   let currencyFormat: Intl.NumberFormat
   try {
-    currencyFormat = new Intl.NumberFormat(undefined, { style: 'currency', currency: currency.toUpperCase().trim() })
+    if (!showSymbol) {
+      currencyFormat = new Intl.NumberFormat(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+    } else {
+      currencyFormat = new Intl.NumberFormat(undefined, { style: 'currency', currency: currency.toUpperCase().trim() })
+    }
   } catch {
     currencyFormat = new Intl.NumberFormat(undefined, { style: 'currency', currency: 'USD' })
   }

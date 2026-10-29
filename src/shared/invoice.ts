@@ -245,11 +245,40 @@ function resolveTemplateTypography(
   }
 }
 
-/** Resolve a mapped field's typography, preserving the existing 11px semibold look. */
+/** Numeric and monetary mapped fields default to right alignment (industry standard). */
+export function isNumericTemplateField(
+  slot: Pick<TemplateSlotMapping, 'role' | 'label'>,
+): boolean {
+  const role = slot.role?.toLowerCase() || ''
+  const label = slot.label?.toLowerCase() || ''
+  if (['total', 'subtotal', 'tax', 'tax_rate'].includes(role)) return true
+  const isTaxId = /id|no|num|reg|tin/.test(`${role} ${label}`)
+  if (
+    !isTaxId &&
+    (label.includes('total') ||
+      label.includes('subtotal') ||
+      label.includes('sub total') ||
+      label.includes('tax') ||
+      label.includes('vat') ||
+      label.includes('balance') ||
+      label.includes('amount') ||
+      label.includes('due') ||
+      label.includes('shipping'))
+  ) {
+    return true
+  }
+  return false
+}
+
+/** Resolve a mapped field's typography, defaulting numeric/monetary fields to right alignment. */
 export function resolveTemplateFieldTypography(
   typography?: Partial<TemplateTypography> | null,
+  isNumeric = false,
 ): ResolvedTemplateTypography {
-  return resolveTemplateTypography(typography, DEFAULT_TEMPLATE_FIELD_TYPOGRAPHY)
+  return resolveTemplateTypography(typography, {
+    ...DEFAULT_TEMPLATE_FIELD_TYPOGRAPHY,
+    align: isNumeric ? 'right' : 'left',
+  })
 }
 
 /** Numeric-looking columns default to right alignment; everything else defaults left. */
@@ -483,6 +512,7 @@ export type InvoiceDetails = {
   taxRate: string
   taxLabel: string
   notes: string
+  showCurrencySymbol?: boolean
   customFields?: Record<string, string>
 }
 

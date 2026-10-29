@@ -92,6 +92,7 @@ export function makeInitialDetails(
     taxRate: defaults.applyDefaultTax ? settings.taxRate : '0',
     taxLabel: settings.taxLabel || 'VAT',
     notes: defaults.defaultNotes,
+    showCurrencySymbol: true,
     customFields: {},
   }
 }

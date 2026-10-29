@@ -53,7 +53,7 @@ type InvoiceRow = {
   invoice_metadata?: string | null
 }
 
-type ItemRow = { id: string; description: string; quantity_micros: number; unit_price_units: number; custom_columns?: string | null; tax_treatment?: string | null; tax_rate?: string | null }
+type ItemRow = { id: string; description: string; quantity_micros: number | bigint; unit_price_units: number | bigint; custom_columns?: string | null; tax_treatment?: string | null; tax_rate?: string | null }
 
 function text(value: unknown, field: string, maxLength: number, required = false): string {
   if (typeof value !== 'string') throw new Error(`Invalid ${field}.`)
@@ -168,6 +168,9 @@ function normalizeInput(
     customerPhone: text(details.customerPhone ?? '', 'Customer phone', 40),
     customerAddress: text(details.customerAddress, 'Customer address', 500),
     customerTaxId: text(details.customerTaxId ?? '', 'Customer tax ID', 80),
+    shippingName: text(details.shippingName ?? '', 'Shipping name', 200),
+    shippingPhone: text(details.shippingPhone ?? '', 'Shipping phone', 40),
+    shippingEmail: text(details.shippingEmail ?? '', 'Shipping email', 254),
     shippingAddress: text(details.shippingAddress ?? '', 'Shipping address', 500),
     purchaseOrderNumber: text(details.purchaseOrderNumber ?? '', 'Purchase order number', 100),
     invoiceNumber: text(details.invoiceNumber, 'Document number', 80),
@@ -182,6 +185,7 @@ function normalizeInput(
     taxRate: isPartialTemplateDraft ? String(details.taxRate ?? '') : String(storedTaxRate),
     taxLabel: text(details.taxLabel ?? 'VAT', 'Tax label', 40),
     notes: text(details.notes, 'Notes', 2000),
+    showCurrencySymbol: details.showCurrencySymbol !== false,
     customFields,
   }
   if (!isPartialTemplateDraft) {
@@ -305,6 +309,9 @@ function toSavedInvoice(row: InvoiceRow, itemRows: ItemRow[]): SavedInvoice {
     customerPhone: invoiceMetadata.customerPhone || '',
     customerAddress: row.customer_address,
     customerTaxId: invoiceMetadata.customerTaxId || '',
+    shippingName: invoiceMetadata.shippingName || '',
+    shippingPhone: invoiceMetadata.shippingPhone || '',
+    shippingEmail: invoiceMetadata.shippingEmail || '',
     shippingAddress: invoiceMetadata.shippingAddress || '',
     purchaseOrderNumber: invoiceMetadata.purchaseOrderNumber || '',
     invoiceNumber: row.invoice_number || '',
@@ -321,6 +328,7 @@ function toSavedInvoice(row: InvoiceRow, itemRows: ItemRow[]): SavedInvoice {
       : String(row.tax_rate),
     taxLabel: invoiceMetadata.taxLabel || 'VAT',
     notes: row.notes,
+    showCurrencySymbol: invoiceMetadata.showCurrencySymbol !== false,
     ...(customFields ? { customFields } : {}),
   }
   const storedItems = itemRows.map((item): LineItem => {
@@ -567,6 +575,39 @@ function migrateInvoiceItemMoneyV15(database: Database.Database): void {
   }
 }
 
+function migrateInvoiceItemMaxAmount(database: Database.Database): void {
+  const row = database.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='invoice_items'").get() as { sql: string } | undefined
+  if (!row?.sql || row.sql.includes(`${MAX_AMOUNT_UNITS}`)) return
+
+  database.exec('BEGIN IMMEDIATE')
+  try {
+    database.exec(`
+      DROP INDEX IF EXISTS invoice_items_invoice_idx;
+      ALTER TABLE invoice_items RENAME TO invoice_items_prev_limit;
+      CREATE TABLE invoice_items (
+        id TEXT NOT NULL,
+        invoice_id TEXT NOT NULL REFERENCES invoices(id) ON DELETE CASCADE,
+        position INTEGER NOT NULL CHECK (position >= 0),
+        description TEXT NOT NULL,
+        quantity_micros INTEGER NOT NULL CHECK (typeof(quantity_micros) = 'integer' AND quantity_micros > 0 AND quantity_micros <= ${MAX_QUANTITY_MICROS}),
+        unit_price_units INTEGER NOT NULL CHECK (typeof(unit_price_units) = 'integer' AND unit_price_units >= 0 AND unit_price_units <= ${MAX_AMOUNT_UNITS}),
+        custom_columns TEXT,
+        tax_treatment TEXT NOT NULL DEFAULT 'invoice_rate' CHECK (tax_treatment IN ('invoice_rate', 'custom_rate', 'zero_rated', 'exempt')),
+        tax_rate TEXT,
+        PRIMARY KEY (invoice_id, id),
+        UNIQUE(invoice_id, position)
+      );
+      CREATE INDEX IF NOT EXISTS invoice_items_invoice_idx ON invoice_items(invoice_id, position);
+      INSERT INTO invoice_items SELECT * FROM invoice_items_prev_limit;
+      DROP TABLE invoice_items_prev_limit;
+    `)
+    database.exec('COMMIT')
+  } catch (error) {
+    database.exec('ROLLBACK')
+    throw error
+  }
+}
+
 function createTemplateVersionSnapshot(database: Database.Database, templateId: string, now: string): string {
   const template = database.prepare(`
     SELECT kind, name, file_name, mime_type, content, ocr_data, layout_plan, is_preset
@@ -790,6 +831,7 @@ function initialize(database: Database.Database): void {
   }
   migrateTemplateVersions(database)
   migrateInvoiceItemMoneyV15(database)
+  migrateInvoiceItemMaxAmount(database)
   const violations = database.pragma('foreign_key_check') as unknown[]
   if (violations.length) throw new Error('The local invoice database contains invalid linked records.')
 }
@@ -929,8 +971,8 @@ export function createDocumentStore(getUserDataPath: () => string) {
         invoiceId,
         position,
         item.description,
-        Number(quantityMicros),
-        Number(unitPriceUnits),
+        BigInt(quantityMicros),
+        BigInt(unitPriceUnits),
         item.customColumns ? JSON.stringify(item.customColumns) : null,
         item.taxTreatment || 'invoice_rate',
         item.taxTreatment === 'custom_rate' ? item.taxRate || '0' : null,
@@ -988,6 +1030,9 @@ export function createDocumentStore(getUserDataPath: () => string) {
         companyRegistrationNumber: details.companyRegistrationNumber,
         customerPhone: details.customerPhone,
         customerTaxId: details.customerTaxId,
+        shippingName: details.shippingName,
+        shippingPhone: details.shippingPhone,
+        shippingEmail: details.shippingEmail,
         shippingAddress: details.shippingAddress,
         purchaseOrderNumber: details.purchaseOrderNumber,
         supplyDate: details.supplyDate,
@@ -995,6 +1040,7 @@ export function createDocumentStore(getUserDataPath: () => string) {
         paymentInstructions: details.paymentInstructions,
         deliveryTerms: details.deliveryTerms,
         taxLabel: details.taxLabel,
+        showCurrencySymbol: details.showCurrencySymbol !== false,
         ...(status === 'draft' && input.templateId
           ? { draftItems: input.items, draftTaxRate: details.taxRate }
           : {}),

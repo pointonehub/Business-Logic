@@ -34,6 +34,40 @@ const APP_FILLED_SLOT_ROLES = new Set([
   'payment_instructions', 'delivery_terms', 'notes',
 ])
 
+/**
+ * Friendly labels for the document field form. Template slot labels are kept
+ * untouched so the stationery mapping still matches the uploaded artwork.
+ */
+function getSlotDisplayLabel(slot: TemplateSlotMapping): string {
+  const role = slot.role?.toLowerCase() || ''
+  const label = slot.label?.trim() || ''
+  const labelLower = label.toLowerCase()
+
+  if (role === 'customer_address') return 'Customer address'
+  if (role === 'shipping_phone') return 'Ship to phone'
+  if (role === 'shipping_address') return 'Shipping address'
+  if (role === 'shipping_name') return 'Ship to name'
+  if (role === 'shipping_email') return 'Ship to email'
+
+  const isShipTo = labelLower.includes('ship') || role.includes('ship')
+  if (isShipTo) {
+    if (labelLower === 'phone') return 'Ship to phone'
+    if (labelLower === 'email' || labelLower === 'ship to email') return 'Ship to email'
+    if (labelLower === 'address' || labelLower === 'shipping address') return 'Shipping address'
+    if (labelLower === 'name' || labelLower === 'ship to name') return 'Ship to name'
+  }
+
+  // Older/custom mappings can have a generic "Address" label without a role.
+  if (
+    (role === '' || role === 'custom' || role === 'manual_value') &&
+    /^(customer\s+|billing\s+|bill\s*to\s+)?address$/i.test(label)
+  ) {
+    return 'Customer address'
+  }
+
+  return slot.label
+}
+
 type Props = {
   // Document state
   documentKind: DocumentKind
@@ -410,13 +444,21 @@ export default function InvoiceEditor({
   const getSlotValue = (slot: TemplateSlotMapping): string => {
     const role = slot.role?.toLowerCase() || ''
     const label = slot.label?.toLowerCase() || ''
+    const isShipTo = label.includes('ship') || role.includes('ship')
+
+    // 1. Direct 1:1 individual slot value stored strictly by unique slot.id
+    if (details.customFields?.[slot.id] !== undefined) {
+      return details.customFields[slot.id]
+    }
+
+    if (role === 'manual_value') {
+      return details.customFields?.[slot.label] ?? ''
+    }
+
     const canInferFromLabel =
       !APP_FILLED_SLOT_ROLES.has(role) &&
       !['manual_value', 'subtotal', 'tax', 'tax_rate', 'total'].includes(role)
 
-    if (role === 'manual_value') {
-      return details.customFields?.[slot.id] ?? details.customFields?.[slot.label] ?? ''
-    }
     if (role === 'subtotal') return currencyFormat.format(totals.subtotal)
     if (role === 'tax') return currencyFormat.format(totals.tax)
     if (role === 'tax_rate') return `${details.taxRate || '0'}%`
@@ -424,13 +466,29 @@ export default function InvoiceEditor({
     if (
       canInferFromLabel &&
       (
-      label.includes('tax rate') ||
-      label.includes('vat rate') ||
-      label.includes('tax (%)') ||
-      label.includes('vat (%)')
+        label.includes('tax rate') ||
+        label.includes('vat rate') ||
+        label.includes('tax (%)') ||
+        label.includes('vat (%)')
       )
     ) {
       return `${details.taxRate || '0'}%`
+    }
+
+    // Ship-to fields fallback to shipping details, preventing bleed from customer fields
+    if (isShipTo) {
+      if (role === 'shipping_name' || role === 'customer_name' || label.includes('name')) {
+        return details.shippingName || ''
+      }
+      if (role === 'shipping_address' || role === 'customer_address' || label.includes('address')) {
+        return details.shippingAddress || ''
+      }
+      if (role === 'shipping_phone' || role === 'customer_phone' || label.includes('phone')) {
+        return details.shippingPhone || ''
+      }
+      if (role === 'shipping_email' || role === 'customer_email' || label.includes('email')) {
+        return details.shippingEmail || ''
+      }
     }
 
     const appFilledValues: Record<string, string> = {
@@ -460,11 +518,8 @@ export default function InvoiceEditor({
       delivery_terms: details.deliveryTerms,
       notes: details.notes,
     }
-    if (appFilledValues[role] !== undefined) return appFilledValues[role]
-
-    // 1. Direct 1:1 individual slot value stored strictly by unique slot.id
-    if (details.customFields?.[slot.id] !== undefined) {
-      return details.customFields[slot.id]
+    if (appFilledValues[role] !== undefined) {
+      return appFilledValues[role]
     }
 
     // 2. System auto-calculated fields
@@ -517,7 +572,6 @@ export default function InvoiceEditor({
     }
 
     // 3. Sensible defaults on first open if not explicitly modified
-    const isShipTo = label.includes('ship') || role.includes('ship')
     if (
       !isShipTo &&
       (role === 'issue_date' || (label.includes('date') && !label.includes('due') && !label.includes('valid')))
@@ -535,6 +589,7 @@ export default function InvoiceEditor({
   const updateSlotValue = (slot: TemplateSlotMapping, value: string) => {
     const role = slot.role?.toLowerCase() || ''
     const label = slot.label?.toLowerCase() || ''
+    const isShipTo = label.includes('ship') || role.includes('ship')
 
     setDetails((curr) => {
       if (!curr) return curr
@@ -547,61 +602,67 @@ export default function InvoiceEditor({
       }
 
       // Sync primary customer / bill-to name to details.customerName for DB listing / history
-      const isShipTo = label.includes('ship') || role.includes('ship')
-      if (
-        !isShipTo &&
-        (role === 'customer_name' ||
+      if (isShipTo) {
+        if (role === 'shipping_name' || role === 'customer_name' || label.includes('name')) {
+          next.shippingName = value
+        } else if (role === 'shipping_address' || role === 'customer_address' || label.includes('address')) {
+          next.shippingAddress = value
+        } else if (role === 'shipping_phone' || role === 'customer_phone' || label.includes('phone')) {
+          next.shippingPhone = value
+        } else if (role === 'shipping_email' || role === 'customer_email' || label.includes('email')) {
+          next.shippingEmail = value
+        }
+      } else {
+        if (
+          role === 'customer_name' ||
           label.includes('customer name') ||
           label.includes('client name') ||
-          label.includes('bill to'))
-      ) {
-        next.customerName = value
-      } else if (!isShipTo && (role === 'customer_email' || label.includes('customer email'))) {
-        next.customerEmail = value
-      } else if (!isShipTo && (role === 'customer_address' || label.includes('customer address'))) {
-        next.customerAddress = value
-      } else if (!isShipTo && role === 'customer_phone') {
-        next.customerPhone = value
-      } else if (!isShipTo && role === 'customer_tax_id') {
-        next.customerTaxId = value
-      } else if (role === 'company_name' || label.includes('company name')) {
-        next.companyName = value
-      } else if (role === 'company_email') {
-        next.companyEmail = value
-      } else if (role === 'company_phone') {
-        next.companyPhone = value
-      } else if (role === 'company_address') {
-        next.companyAddress = value
-      } else if (role === 'company_tax_id') {
-        next.companyTaxId = value
-      } else if (role === 'company_registration_number') {
-        next.companyRegistrationNumber = value
-      } else if (role === 'po_number') {
-        next.purchaseOrderNumber = value
-      } else if (role === 'shipping_name') {
-        next.shippingName = value
-      } else if (role === 'shipping_address') {
-        next.shippingAddress = value
-      } else if (role === 'shipping_phone') {
-        next.shippingPhone = value
-      } else if (role === 'shipping_email') {
-        next.shippingEmail = value
-      } else if (role === 'issue_date' || (label.includes('date') && !label.includes('due'))) {
-        next.issueDate = value
-      } else if (role === 'due_date' || label.includes('due date')) {
-        next.dueDate = value
-      } else if (role === 'supply_date') {
-        next.supplyDate = value
-      } else if (role === 'valid_until_date') {
-        next.validUntilDate = value
-      } else if (role === 'payment_terms') {
-        next.paymentTerms = value
-      } else if (role === 'payment_instructions') {
-        next.paymentInstructions = value
-      } else if (role === 'delivery_terms') {
-        next.deliveryTerms = value
-      } else if (role === 'notes' || label.includes('notes') || label.includes('terms')) {
-        next.notes = value
+          label.includes('bill to')
+        ) {
+          next.customerName = value
+        } else if (role === 'customer_email' || label.includes('customer email')) {
+          next.customerEmail = value
+        } else if (
+          role === 'customer_address' ||
+          label.includes('customer address') ||
+          label === 'address'
+        ) {
+          next.customerAddress = value
+        } else if (role === 'customer_phone' || label.includes('customer phone')) {
+          next.customerPhone = value
+        } else if (role === 'customer_tax_id') {
+          next.customerTaxId = value
+        } else if (role === 'company_name' || label.includes('company name')) {
+          next.companyName = value
+        } else if (role === 'company_email') {
+          next.companyEmail = value
+        } else if (role === 'company_phone') {
+          next.companyPhone = value
+        } else if (role === 'company_address') {
+          next.companyAddress = value
+        } else if (role === 'company_tax_id') {
+          next.companyTaxId = value
+        } else if (role === 'company_registration_number') {
+          next.companyRegistrationNumber = value
+        } else if (role === 'po_number') {
+          next.purchaseOrderNumber = value
+        } else if (role === 'issue_date' || (label.includes('date') && !label.includes('due') && !label.includes('valid'))) {
+          next.issueDate = value
+        } else if (role === 'due_date' || label.includes('due date')) {
+          next.dueDate = value
+        } else if (role === 'supply_date') {
+          next.supplyDate = value
+        } else if (role === 'valid_until_date') {
+          next.validUntilDate = value
+        } else if (role === 'payment_terms') {
+          next.paymentTerms = value
+        } else if (role === 'payment_instructions') {
+          next.paymentInstructions = value
+        } else if (role === 'delivery_terms') {
+          next.deliveryTerms = value
+        } else if (role === 'notes' || label.includes('notes') || label.includes('terms')) {
+          next.notes = value
+        }
       }
 
       return next
@@ -749,6 +810,7 @@ export default function InvoiceEditor({
                       {matchingTemplate!.layoutPlan!.slots.map((slot) => {
                         const role = slot.role?.toLowerCase() || ''
                         const label = slot.label?.toLowerCase() || ''
+                        const displayLabel = getSlotDisplayLabel(slot)
 
                         if (role === 'checkbox') {
                           return (
@@ -777,7 +839,7 @@ export default function InvoiceEditor({
                                 }}
                               />
                               <span>
-                                <strong>{slot.label}</strong>
+                                <strong>{displayLabel}</strong>
                               </span>
                             </label>
                           )
@@ -839,7 +901,7 @@ export default function InvoiceEditor({
                         if (isTotalRole || isSubtotalRole || isTaxRole || isTaxRateRole) {
                           return (
                             <label className="field" key={slot.id}>
-                              {slot.label} (Auto-calculated)
+                              {displayLabel} (Auto-calculated)
                               <input
                                 readOnly
                                 value={
@@ -864,7 +926,7 @@ export default function InvoiceEditor({
                         ) {
                           return (
                             <label className="field" key={slot.id}>
-                              {slot.label}
+                              {displayLabel}
                               <input
                                 readOnly
                                 value={details.invoiceNumber || 'Assigned when issued'}
@@ -884,7 +946,7 @@ export default function InvoiceEditor({
                         ) {
                           return (
                             <label className="field" key={slot.id}>
-                              {slot.label}
+                              {displayLabel}
                               <input
                                 type="date"
                                 value={getSlotValue(slot)}
@@ -899,7 +961,6 @@ export default function InvoiceEditor({
                           role === 'payment_terms' ||
                           role === 'payment_instructions' ||
                           role === 'delivery_terms' ||
-                          role === 'shipping_address' ||
                           label.includes('notes') ||
                           label.includes('terms') ||
                           label.includes('instructions')
@@ -910,12 +971,12 @@ export default function InvoiceEditor({
                               key={slot.id}
                               style={{ gridColumn: '1 / -1' }}
                             >
-                              {slot.label}
+                              {displayLabel}
                               <textarea
                                 rows={3}
                                 value={getSlotValue(slot)}
                                 onChange={(e) => updateSlotValue(slot, e.target.value)}
-                                placeholder={`Enter ${slot.label}`}
+                                placeholder={`Enter ${displayLabel}`}
                               />
                             </label>
                           )
@@ -923,12 +984,12 @@ export default function InvoiceEditor({
 
                         return (
                           <label className="field" key={slot.id}>
-                            {slot.label}
+                            {displayLabel}
                             <input
                               type="text"
                               value={getSlotValue(slot)}
                               onChange={(e) => updateSlotValue(slot, e.target.value)}
-                              placeholder={`Enter ${slot.label}`}
+                              placeholder={`Enter ${displayLabel}`}
                             />
                           </label>
                         )
@@ -1299,6 +1360,37 @@ export default function InvoiceEditor({
                           placeholder="VAT, GST, sales tax"
                         />
                       </label>
+                      <label
+                        className="field-checkbox"
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '10px',
+                          cursor: 'pointer',
+                          alignSelf: 'center',
+                          marginTop: '16px',
+                          fontSize: '13px',
+                          color: 'var(--brand-ink)',
+                        }}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={details.showCurrencySymbol !== false}
+                          style={{
+                            accentColor: 'var(--brand-accent)',
+                            width: '16px',
+                            height: '16px',
+                            cursor: 'pointer',
+                            margin: 0,
+                          }}
+                          onChange={(e) => {
+                            const checked = e.target.checked
+                            setDetails((curr) => (curr ? { ...curr, showCurrencySymbol: checked } : curr))
+                            setIsDirty(true)
+                          }}
+                        />
+                        <span style={{ fontWeight: 600 }}>Show currency symbol</span>
+                      </label>
                     </div>
                   </section>
                 </>
@@ -1580,6 +1672,37 @@ export default function InvoiceEditor({
                           onChange={updateDetails}
                           placeholder="VAT, GST, sales tax"
                         />
+                      </label>
+                      <label
+                        className="field-checkbox"
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '10px',
+                          cursor: 'pointer',
+                          alignSelf: 'center',
+                          marginTop: '16px',
+                          fontSize: '13px',
+                          color: 'var(--brand-ink)',
+                        }}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={details.showCurrencySymbol !== false}
+                          style={{
+                            accentColor: 'var(--brand-accent)',
+                            width: '16px',
+                            height: '16px',
+                            cursor: 'pointer',
+                            margin: 0,
+                          }}
+                          onChange={(e) => {
+                            const checked = e.target.checked
+                            setDetails((curr) => (curr ? { ...curr, showCurrencySymbol: checked } : curr))
+                            setIsDirty(true)
+                          }}
+                        />
+                        <span style={{ fontWeight: 600 }}>Show currency symbol</span>
                       </label>
                     </div>
                   </section>

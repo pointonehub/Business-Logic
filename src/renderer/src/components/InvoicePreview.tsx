@@ -10,6 +10,7 @@ import {
   type TableColumnMapping,
   type TemplateSlotMapping,
   inferTableColumnRole,
+  isNumericTemplateField,
   resolveTemplateColumnTypography,
   resolveTemplateFieldTypography,
   resolveTemplateTableGrid,
@@ -45,14 +46,54 @@ export function getSlotPreviewValue(
 ): string {
   const role = slot.role?.toLowerCase() || ''
   const label = slot.label?.toLowerCase() || ''
+  const isShipTo = label.includes('ship') || role.includes('ship')
+
+  // 1. Direct 1:1 individual slot value stored strictly by unique slot.id
+  if (details.customFields?.[slot.id] !== undefined) {
+    const val = details.customFields[slot.id]
+    if (slot.role === 'checkbox') {
+      return val === 'true' ? '✓' : ''
+    }
+    return val
+  }
+
+  if (role === 'checkbox') {
+    return details.customFields?.[slot.id] === 'true' ? '✓' : ''
+  }
 
   if (role === 'manual_value') {
-    return details.customFields?.[slot.id] ?? details.customFields?.[slot.label] ?? ''
+    return details.customFields?.[slot.label] ?? ''
   }
   if (role === 'subtotal') return currencyFormat.format(totals.subtotal)
   if (role === 'tax') return currencyFormat.format(totals.tax)
   if (role === 'tax_rate') return taxRateSummary(totals, details.taxRate)
   if (role === 'total') return currencyFormat.format(totals.total)
+
+  if (
+    label.includes('tax rate') ||
+    label.includes('vat rate') ||
+    label.includes('tax (%)') ||
+    label.includes('vat (%)')
+  ) {
+    return taxRateSummary(totals, details.taxRate)
+  }
+
+  // Ship-to fields fallback to shipping details, preventing bleed from customer fields
+  if (isShipTo) {
+    if (role === 'shipping_name' || role === 'customer_name' || label.includes('name')) {
+      return details.shippingName || ''
+    }
+    if (role === 'shipping_address' || role === 'customer_address' || label.includes('address')) {
+      return details.shippingAddress || ''
+    }
+    if (role === 'shipping_phone' || role === 'customer_phone' || label.includes('phone')) {
+      return details.shippingPhone || ''
+    }
+    if (role === 'shipping_email' || role === 'customer_email' || label.includes('email')) {
+      return details.shippingEmail || ''
+    }
+  }
+
   const appFilledValues: Record<string, string> = {
     invoice_number: details.invoiceNumber || 'INV-DRAFT',
     issue_date: details.issueDate,
@@ -81,24 +122,6 @@ export function getSlotPreviewValue(
     notes: details.notes,
   }
   if (appFilledValues[role] !== undefined) return appFilledValues[role]
-
-  if (
-    label.includes('tax rate') ||
-    label.includes('vat rate') ||
-    label.includes('tax (%)') ||
-    label.includes('vat (%)')
-  ) {
-    return taxRateSummary(totals, details.taxRate)
-  }
-
-  // 1. Direct 1:1 individual slot value stored strictly by unique slot.id
-  if (details.customFields?.[slot.id] !== undefined) {
-    const val = details.customFields[slot.id]
-    if (slot.role === 'checkbox') {
-      return val === 'true' ? '✓' : ''
-    }
-    return val
-  }
 
   // 2. System auto-calculated slots
   if (
@@ -206,7 +229,6 @@ export function getSlotPreviewValue(
   }
 
   // 3. Fallbacks for default values on first open
-  const isShipTo = label.includes('ship') || role.includes('ship')
   if (
     !isShipTo &&
     (role === 'issue_date' || (label.includes('date') && !label.includes('due') && !label.includes('valid')))
@@ -264,6 +286,120 @@ export function getColumnPreviewValue(
     catch { return '0' }
   }
   return item.customColumns?.[col.key] || item.customColumns?.[col.id] || ''
+}
+
+const LEGIBILITY_FLOOR_SCALE = 0.75
+
+function AutoFitTemplateField({
+  slot,
+  val,
+  templatePreviewScale,
+  templateTextColor,
+}: {
+  slot: TemplateSlotMapping
+  val: string
+  templatePreviewScale: number
+  templateTextColor: string
+}) {
+  const containerRef = useRef<HTMLDivElement | null>(null)
+  const textRef = useRef<HTMLSpanElement | null>(null)
+  const [scale, setScale] = useState(1)
+  const [isFloorHit, setIsFloorHit] = useState(false)
+
+  const isNumeric = isNumericTemplateField(slot)
+  const typography = resolveTemplateFieldTypography(slot.typography, isNumeric)
+
+  useLayoutEffect(() => {
+    const container = containerRef.current
+    const textEl = textRef.current
+    if (!container || !textEl) return
+
+    textEl.style.transform = 'none'
+    const availableWidth = container.clientWidth
+    const contentWidth = textEl.scrollWidth
+
+    if (availableWidth > 0 && contentWidth > availableWidth) {
+      const idealScale = (availableWidth - 2) / contentWidth
+      if (idealScale < LEGIBILITY_FLOOR_SCALE) {
+        // Legibility floor reached: lock scale at floor and allow expansion to the right
+        setScale(LEGIBILITY_FLOOR_SCALE)
+        setIsFloorHit(true)
+        textEl.style.transform = `scale(${LEGIBILITY_FLOOR_SCALE})`
+      } else {
+        // Fits between floor and 1.0: fit cleanly inside box
+        setScale(idealScale)
+        setIsFloorHit(false)
+        textEl.style.transform = `scale(${idealScale})`
+      }
+    } else {
+      setScale(1)
+      setIsFloorHit(false)
+      textEl.style.transform = 'none'
+    }
+  }, [
+    val,
+    typography.fontSize,
+    typography.fontWeight,
+    typography.align,
+    templatePreviewScale,
+    slot.targetBox.width,
+  ])
+
+  // When floor is hit, anchor to the left of the slot box so excess text expands rightward
+  const transformOrigin = isFloorHit
+    ? 'left center'
+    : typography.align === 'center'
+      ? 'center center'
+      : typography.align === 'right'
+        ? 'right center'
+        : 'left center'
+
+  const justifyContent = isFloorHit
+    ? 'flex-start'
+    : typography.align === 'center'
+      ? 'center'
+      : typography.align === 'right'
+        ? 'flex-end'
+        : 'flex-start'
+
+  return (
+    <div
+      ref={containerRef}
+      key={slot.id}
+      className="template-live-field-overlay"
+      style={{
+        position: 'absolute',
+        left: `${slot.targetBox.x}%`,
+        top: `${slot.targetBox.y}%`,
+        width: `${slot.targetBox.width}%`,
+        height: `${slot.targetBox.height}%`,
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent,
+        overflow: isFloorHit ? 'visible' : 'hidden',
+        whiteSpace: 'nowrap',
+        fontFamily: 'var(--app-font-family, sans-serif)',
+        fontSize: `${typography.fontSize * templatePreviewScale}px`,
+        fontWeight: typography.fontWeight,
+        '--template-field-font-size': `${typography.fontSize}px`,
+        color: templateTextColor,
+        pointerEvents: 'none',
+        zIndex: 15,
+      } as CSSProperties}
+    >
+      <span
+        ref={textRef}
+        style={{
+          display: 'inline-block',
+          whiteSpace: 'nowrap',
+          transform: scale < 1 ? `scale(${scale})` : undefined,
+          transformOrigin,
+        }}
+      >
+        {val}
+      </span>
+    </div>
+  )
 }
 
 type Props = {
@@ -587,39 +723,14 @@ export default function InvoicePreview({
                   {matchingTemplate?.layoutPlan?.slots?.map((slot) => {
                     const val = getSlotPreviewValue(slot, details, totals, currencyFormat)
                     if (!val) return null
-                    const typography = resolveTemplateFieldTypography(slot.typography)
                     return (
-                      <div
+                      <AutoFitTemplateField
                         key={slot.id}
-                        className="template-live-field-overlay"
-                        style={{
-                          position: 'absolute',
-                          left: `${slot.targetBox.x}%`,
-                          top: `${slot.targetBox.y}%`,
-                          width: `${slot.targetBox.width}%`,
-                          height: `${slot.targetBox.height}%`,
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent:
-                            typography.align === 'center'
-                              ? 'center'
-                              : typography.align === 'right'
-                                ? 'flex-end'
-                                : 'flex-start',
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                          whiteSpace: 'nowrap',
-                          fontFamily: 'var(--app-font-family, sans-serif)',
-                          fontSize: `${typography.fontSize * templatePreviewScale}px`,
-                          fontWeight: typography.fontWeight,
-                          '--template-field-font-size': `${typography.fontSize}px`,
-                          color: templateTextColor,
-                          pointerEvents: 'none',
-                          zIndex: 15,
-                        } as CSSProperties}
-                      >
-                        {val}
-                      </div>
+                        slot={slot}
+                        val={val}
+                        templatePreviewScale={templatePreviewScale}
+                        templateTextColor={templateTextColor}
+                      />
                     )
                   })}
 

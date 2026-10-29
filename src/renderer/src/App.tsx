@@ -336,10 +336,18 @@ export default function App() {
   }, [details, items])
 
   const currencyFormat = useMemo(() => {
+    const showSymbol = details?.showCurrencySymbol !== false
+    const currency = (details?.currency || 'USD').toUpperCase().trim()
     try {
+      if (!showSymbol) {
+        return new Intl.NumberFormat(undefined, {
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 2,
+        })
+      }
       return new Intl.NumberFormat(undefined, {
         style: 'currency',
-        currency: (details?.currency || 'USD').toUpperCase().trim(),
+        currency,
       })
     } catch {
       return new Intl.NumberFormat(undefined, {
@@ -347,7 +355,7 @@ export default function App() {
         currency: 'USD',
       })
     }
-  }, [details?.currency])
+  }, [details?.currency, details?.showCurrencySymbol])
 
   const openDocument = (
     kind: DocumentKind,

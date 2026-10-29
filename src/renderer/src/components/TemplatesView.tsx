@@ -19,6 +19,7 @@ import {
   type TemplateTypography,
   type ResolvedTemplateTypography,
   inferTableColumnRole,
+  isNumericTemplateField,
   resolveTemplateColumnTypography,
   resolveTemplateFieldTypography,
   resolveTemplateTableGrid,
@@ -867,7 +868,7 @@ export default function TemplatesView({
 
   const templateTextColor = resolveTemplateTextColor(activeLayoutPlan?.textColor)
   const editingSlotTypography = editingSlot
-    ? resolveTemplateFieldTypography(editingSlot.typography)
+    ? resolveTemplateFieldTypography(editingSlot.typography, isNumericTemplateField(editingSlot))
     : null
 
   const activeGridSettings = activeLayoutPlan?.tableLayout
