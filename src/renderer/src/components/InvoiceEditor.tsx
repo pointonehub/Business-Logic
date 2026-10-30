@@ -23,7 +23,17 @@ import Sidebar, { type ActiveView } from './Sidebar'
 import InvoicePreview, { getTableItemsSignature, type TableHeightMeasurement } from './InvoicePreview'
 import VoidDialog from './VoidDialog'
 
-type Totals = { subtotal: number; tax: number; total: number; taxBreakdown?: TaxBreakdownEntry[] }
+type Totals = {
+  subtotal: number
+  discountAmount?: number
+  discountedSubtotal?: number
+  shippingAmount?: number
+  tax: number
+  total: number
+  amountPaid?: number
+  balanceDue?: number
+  taxBreakdown?: TaxBreakdownEntry[]
+}
 
 const APP_FILLED_SLOT_ROLES = new Set([
   'invoice_number', 'issue_date', 'due_date', 'supply_date', 'valid_until_date',
@@ -463,9 +473,13 @@ export default function InvoiceEditor({
       !['manual_value', 'subtotal', 'tax', 'tax_rate', 'total'].includes(role)
 
     if (role === 'subtotal') return currencyFormat.format(totals.subtotal)
+    if (role === 'discount') return totals.discountAmount ? `-${currencyFormat.format(totals.discountAmount)}` : ''
+    if (role === 'shipping') return totals.shippingAmount ? currencyFormat.format(totals.shippingAmount) : ''
     if (role === 'tax') return currencyFormat.format(totals.tax)
     if (role === 'tax_rate') return `${details.taxRate || '0'}%`
     if (role === 'total') return currencyFormat.format(totals.total)
+    if (role === 'amount_paid' || role === 'deposit') return totals.amountPaid ? currencyFormat.format(totals.amountPaid) : ''
+    if (role === 'balance_due' || role === 'balance') return totals.balanceDue !== undefined ? currencyFormat.format(totals.balanceDue) : currencyFormat.format(totals.total)
     if (
       canInferFromLabel &&
       (
@@ -538,6 +552,18 @@ export default function InvoiceEditor({
       label.includes('net total')
     ) {
       return currencyFormat.format(totals.subtotal)
+    }
+    if (role === 'discount' || label.includes('discount') || label.includes('rebate')) {
+      return totals.discountAmount ? `-${currencyFormat.format(totals.discountAmount)}` : ''
+    }
+    if (role === 'shipping' || label.includes('shipping') || label.includes('freight') || label.includes('delivery fee')) {
+      return totals.shippingAmount ? currencyFormat.format(totals.shippingAmount) : ''
+    }
+    if (role === 'amount_paid' || role === 'deposit' || label.includes('amount paid') || label.includes('deposit paid') || label.includes('payment received')) {
+      return totals.amountPaid ? currencyFormat.format(totals.amountPaid) : ''
+    }
+    if (role === 'balance_due' || label.includes('balance due') || label.includes('remaining balance')) {
+      return totals.balanceDue !== undefined ? currencyFormat.format(totals.balanceDue) : currencyFormat.format(totals.total)
     }
     const isTaxIdentifier =
       label.includes('id') ||
@@ -853,7 +879,7 @@ export default function InvoiceEditor({
 
                         const canInferFromLabel =
                           !APP_FILLED_SLOT_ROLES.has(role) &&
-                          !['manual_value', 'subtotal', 'tax', 'tax_rate', 'total'].includes(role)
+                          !['manual_value', 'subtotal', 'tax', 'tax_rate', 'total', 'discount', 'shipping', 'amount_paid', 'balance_due'].includes(role)
                         const isTaxRateRole =
                           role === 'tax_rate' ||
                           (canInferFromLabel &&
@@ -862,13 +888,29 @@ export default function InvoiceEditor({
                               label.includes('tax (%)') ||
                               label.includes('vat (%)')))
 
+                        const isDiscountRole =
+                          role === 'discount' ||
+                          (canInferFromLabel && (label.includes('discount') || label.includes('rebate')))
+
+                        const isShippingRole =
+                          role === 'shipping' ||
+                          (canInferFromLabel && (label.includes('shipping') || label.includes('freight') || label.includes('delivery fee')))
+
+                        const isPaidRole =
+                          role === 'amount_paid' ||
+                          (canInferFromLabel && (label.includes('amount paid') || label.includes('deposit paid') || label.includes('payment received')))
+
+                        const isBalanceRole =
+                          role === 'balance_due' ||
+                          (canInferFromLabel && (label.includes('balance due') || label.includes('remaining balance')))
+
                         const isTotalRole =
                           role === 'total' ||
                           (canInferFromLabel &&
+                            !isBalanceRole &&
                             (label.includes('total due') ||
                               label.includes('grand total') ||
                               label.includes('gross total') ||
-                              label.includes('balance due') ||
                               label.includes('amount payable') ||
                               label.includes('amount due') ||
                               (label.includes('total') && !label.includes('sub') && !label.includes('item'))))
@@ -904,7 +946,7 @@ export default function InvoiceEditor({
                                 label === 'tax' ||
                                 label === 'vat')))
 
-                        if (isTotalRole || isSubtotalRole || isTaxRole || isTaxRateRole) {
+                        if (isTotalRole || isSubtotalRole || isTaxRole || isTaxRateRole || isDiscountRole || isShippingRole || isPaidRole || isBalanceRole) {
                           return (
                             <label className="field" key={slot.id}>
                               {displayLabel} (Auto-calculated)
@@ -913,6 +955,14 @@ export default function InvoiceEditor({
                                 value={
                                   isSubtotalRole
                                     ? currencyFormat.format(totals.subtotal)
+                                    : isDiscountRole
+                                      ? (totals.discountAmount ? `-${currencyFormat.format(totals.discountAmount)}` : '')
+                                    : isShippingRole
+                                      ? (totals.shippingAmount ? currencyFormat.format(totals.shippingAmount) : '')
+                                    : isPaidRole
+                                      ? (totals.amountPaid ? currencyFormat.format(totals.amountPaid) : '')
+                                    : isBalanceRole
+                                      ? currencyFormat.format(totals.balanceDue ?? totals.total)
                                     : isTaxRateRole
                                       ? `${details.taxRate || '0'}%`
                                     : isTaxRole
@@ -1163,6 +1213,21 @@ export default function InvoiceEditor({
                                         updateTemplateCustomColumn(item.id, col.key, col.id, e.target.value)
                                       }}
                                       placeholder={col.label || 'pcs, kg...'}
+                                      style={{ textAlign: 'center' }}
+                                    />
+                                  )
+                                }
+                                if (role === 'discount') {
+                                  return (
+                                    <input
+                                      key={col.id}
+                                      type="text"
+                                      value={item.discount || item.customColumns?.[col.key] || item.customColumns?.[col.id] || ''}
+                                      onChange={(e) => {
+                                        updateTemplateItem(item.id, 'discount', e.target.value)
+                                        updateTemplateCustomColumn(item.id, col.key, col.id, e.target.value)
+                                      }}
+                                      placeholder={col.label || '%'}
                                       style={{ textAlign: 'center' }}
                                     />
                                   )
@@ -1465,6 +1530,113 @@ export default function InvoiceEditor({
                         <span style={{ fontWeight: 600 }}>Show Unit of Measure (UOM) column</span>
                       </label>
                     </div>
+                    <div style={{ marginTop: '16px', borderTop: '1px solid #e2e8f0', paddingTop: '14px' }}>
+                      <div style={{ marginBottom: '10px' }}>
+                        <span style={{ fontSize: '13px', fontWeight: 700, color: 'var(--brand-ink)' }}>
+                          Discounts, Shipping & Payments (Optional)
+                        </span>
+                      </div>
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '12px' }}>
+                        <label className="field">
+                          Discount
+                          <div style={{ display: 'flex', gap: '6px' }}>
+                            <input
+                              name="discountValue"
+                              type="number"
+                              min="0"
+                              step="any"
+                              value={details.discountValue || ''}
+                              onChange={updateDetails}
+                              placeholder={details.discountType === 'percent' ? 'e.g. 10' : '0.00'}
+                              style={{ flex: 1 }}
+                            />
+                            <select
+                              name="discountType"
+                              value={details.discountType || 'fixed'}
+                              onChange={updateDetails}
+                              style={{ width: '80px' }}
+                            >
+                              <option value="fixed">{details.currency || 'Fixed'}</option>
+                              <option value="percent">%</option>
+                            </select>
+                          </div>
+                        </label>
+                        <label className="field">
+                          Shipping / Handling
+                          <input
+                            name="shippingAmount"
+                            type="number"
+                            min="0"
+                            step="any"
+                            value={details.shippingAmount || ''}
+                            onChange={updateDetails}
+                            placeholder="0.00"
+                          />
+                        </label>
+                        <label className="field">
+                          Amount Paid / Deposit
+                          <input
+                            name="amountPaid"
+                            type="number"
+                            min="0"
+                            step="any"
+                            value={details.amountPaid || ''}
+                            onChange={updateDetails}
+                            placeholder="0.00"
+                          />
+                        </label>
+                      </div>
+
+                      {/* Live Calculation Summary */}
+                      <div style={{
+                        marginTop: '12px',
+                        padding: '12px 14px',
+                        background: '#f8fafc',
+                        borderRadius: '6px',
+                        border: '1px solid #e2e8f0',
+                        fontSize: '12px',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '6px',
+                      }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                          <span style={{ color: '#64748b' }}>Subtotal:</span>
+                          <span style={{ fontWeight: 600 }}>{currencyFormat.format(totals.subtotal)}</span>
+                        </div>
+                        {Boolean(totals.discountAmount && totals.discountAmount > 0) && (
+                          <div style={{ display: 'flex', justifyContent: 'space-between', color: '#059669' }}>
+                            <span>Discount {details.discountType === 'percent' && details.discountValue ? `(${details.discountValue}%)` : ''}:</span>
+                            <span style={{ fontWeight: 600 }}>−{currencyFormat.format(totals.discountAmount)}</span>
+                          </div>
+                        )}
+                        {Boolean(totals.shippingAmount && totals.shippingAmount > 0) && (
+                          <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                            <span style={{ color: '#64748b' }}>Shipping / Handling:</span>
+                            <span style={{ fontWeight: 600 }}>+{currencyFormat.format(totals.shippingAmount)}</span>
+                          </div>
+                        )}
+                        <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                          <span style={{ color: '#64748b' }}>{details.taxLabel || 'Tax'} ({details.taxRate || '0'}%):</span>
+                          <span style={{ fontWeight: 600 }}>+{currencyFormat.format(totals.tax)}</span>
+                        </div>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', borderTop: '1px solid #cbd5e1', paddingTop: '6px', fontSize: '13px' }}>
+                          <span style={{ fontWeight: 700 }}>Total:</span>
+                          <span style={{ fontWeight: 700 }}>{currencyFormat.format(totals.total)}</span>
+                        </div>
+                        {Boolean(totals.amountPaid && totals.amountPaid > 0) && (
+                          <>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', color: '#2563eb' }}>
+                              <span>Amount Paid / Deposit:</span>
+                              <span style={{ fontWeight: 600 }}>−{currencyFormat.format(totals.amountPaid)}</span>
+                            </div>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', borderTop: '1px solid #cbd5e1', paddingTop: '6px', fontSize: '13px', color: '#dc2626' }}>
+                              <span style={{ fontWeight: 800 }}>Balance Due:</span>
+                              <span style={{ fontWeight: 800 }}>{currencyFormat.format(totals.balanceDue ?? (totals.total - totals.amountPaid))}</span>
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    </div>
                   </section>
                 </>
               ) : (
@@ -1628,59 +1800,101 @@ export default function InvoiceEditor({
                           <p>Amounts are calculated by the app.</p>
                         </div>
                       </div>
-                      <label
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '8px',
-                          cursor: 'pointer',
-                          fontSize: '12.5px',
-                          color: 'var(--brand-ink)',
-                          userSelect: 'none',
-                        }}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={details.showUnitColumn === true}
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
+                        <label
                           style={{
-                            accentColor: 'var(--brand-accent)',
-                            width: '16px',
-                            height: '16px',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '8px',
                             cursor: 'pointer',
-                            margin: 0,
+                            fontSize: '12.5px',
+                            color: 'var(--brand-ink)',
+                            userSelect: 'none',
                           }}
-                          onChange={(e) => {
-                            const checked = e.target.checked
-                            setDetails((curr) => (curr ? { ...curr, showUnitColumn: checked } : curr))
-                            setIsDirty(true)
+                        >
+                          <input
+                            type="checkbox"
+                            checked={details.showUnitColumn === true}
+                            style={{
+                              accentColor: 'var(--brand-accent)',
+                              width: '16px',
+                              height: '16px',
+                              cursor: 'pointer',
+                              margin: 0,
+                            }}
+                            onChange={(e) => {
+                              const checked = e.target.checked
+                              setDetails((curr) => (curr ? { ...curr, showUnitColumn: checked } : curr))
+                              setIsDirty(true)
+                            }}
+                          />
+                          <span style={{ fontWeight: 600 }}>Show Unit (UOM)</span>
+                        </label>
+                        <label
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '8px',
+                            cursor: 'pointer',
+                            fontSize: '12.5px',
+                            color: 'var(--brand-ink)',
+                            userSelect: 'none',
                           }}
-                        />
-                        <span style={{ fontWeight: 600 }}>Show Unit of Measure (UOM)</span>
-                      </label>
+                        >
+                          <input
+                            type="checkbox"
+                            checked={details.showDiscountColumn === true}
+                            style={{
+                              accentColor: 'var(--brand-accent)',
+                              width: '16px',
+                              height: '16px',
+                              cursor: 'pointer',
+                              margin: 0,
+                            }}
+                            onChange={(e) => {
+                              const checked = e.target.checked
+                              setDetails((curr) => (curr ? { ...curr, showDiscountColumn: checked } : curr))
+                              setIsDirty(true)
+                            }}
+                          />
+                          <span style={{ fontWeight: 600 }}>Show Line Discounts</span>
+                        </label>
+                      </div>
                     </div>
                     <div
-                      className={`items-label-row ${details.showUnitColumn ? 'has-unit-col' : ''}`}
+                      className={`items-label-row ${details.showUnitColumn ? 'has-unit-col' : ''} ${details.showDiscountColumn ? 'has-disc-col' : ''}`}
                       style={{
-                        gridTemplateColumns: details.showUnitColumn
-                          ? 'minmax(120px, 1fr) 54px 54px 88px 24px'
-                          : 'minmax(120px, 1fr) 54px 88px 24px',
+                        gridTemplateColumns:
+                          details.showUnitColumn && details.showDiscountColumn
+                            ? 'minmax(120px, 1fr) 54px 54px 88px 54px 24px'
+                            : details.showUnitColumn
+                              ? 'minmax(120px, 1fr) 54px 54px 88px 24px'
+                              : details.showDiscountColumn
+                                ? 'minmax(120px, 1fr) 54px 88px 54px 24px'
+                                : 'minmax(120px, 1fr) 54px 88px 24px',
                       }}
                     >
                       <span style={{ textAlign: 'center' }}>Description</span>
                       <span style={{ textAlign: 'center' }}>Qty</span>
                       {details.showUnitColumn && <span style={{ textAlign: 'center' }}>Unit</span>}
                       <span style={{ textAlign: 'center' }}>Unit price</span>
+                      {details.showDiscountColumn && <span style={{ textAlign: 'center' }}>Disc %</span>}
                       <span />
                     </div>
                     <div className="line-item-list">
                       {items.map((item) => (
                         <div
-                          className={`line-item-input ${details.showUnitColumn ? 'has-unit-col' : ''}`}
+                          className={`line-item-input ${details.showUnitColumn ? 'has-unit-col' : ''} ${details.showDiscountColumn ? 'has-disc-col' : ''}`}
                           key={item.id}
                           style={{
-                            gridTemplateColumns: details.showUnitColumn
-                              ? 'minmax(120px, 1fr) 54px 54px 88px 24px'
-                              : 'minmax(120px, 1fr) 54px 88px 24px',
+                            gridTemplateColumns:
+                              details.showUnitColumn && details.showDiscountColumn
+                                ? 'minmax(120px, 1fr) 54px 54px 88px 54px 24px'
+                                : details.showUnitColumn
+                                  ? 'minmax(120px, 1fr) 54px 54px 88px 24px'
+                                  : details.showDiscountColumn
+                                    ? 'minmax(120px, 1fr) 54px 88px 54px 24px'
+                                    : 'minmax(120px, 1fr) 54px 88px 24px',
                           }}
                         >
                           <textarea
@@ -1720,6 +1934,16 @@ export default function InvoiceEditor({
                             onChange={(event) => updateTemplateItem(item.id, 'unitPrice', event.target.value)}
                             placeholder="0.00"
                           />
+                          {details.showDiscountColumn && (
+                            <input
+                              aria-label="Line item discount percentage"
+                              type="text"
+                              value={item.discount || ''}
+                              onChange={(event) => updateTemplateItem(item.id, 'discount', event.target.value)}
+                              placeholder="%"
+                              style={{ textAlign: 'center' }}
+                            />
+                          )}
                           <button
                             className="remove-item"
                             type="button"
@@ -1843,6 +2067,114 @@ export default function InvoiceEditor({
                         />
                         <span style={{ fontWeight: 600 }}>Show currency symbol</span>
                       </label>
+                    </div>
+
+                    <div style={{ marginTop: '16px', borderTop: '1px solid #e2e8f0', paddingTop: '14px' }}>
+                      <div style={{ marginBottom: '10px' }}>
+                        <span style={{ fontSize: '13px', fontWeight: 700, color: 'var(--brand-ink)' }}>
+                          Discounts, Shipping & Payments (Optional)
+                        </span>
+                      </div>
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '12px' }}>
+                        <label className="field">
+                          Discount
+                          <div style={{ display: 'flex', gap: '6px' }}>
+                            <input
+                              name="discountValue"
+                              type="number"
+                              min="0"
+                              step="any"
+                              value={details.discountValue || ''}
+                              onChange={updateDetails}
+                              placeholder={details.discountType === 'percent' ? 'e.g. 10' : '0.00'}
+                              style={{ flex: 1 }}
+                            />
+                            <select
+                              name="discountType"
+                              value={details.discountType || 'fixed'}
+                              onChange={updateDetails}
+                              style={{ width: '80px' }}
+                            >
+                              <option value="fixed">{details.currency || 'Fixed'}</option>
+                              <option value="percent">%</option>
+                            </select>
+                          </div>
+                        </label>
+                        <label className="field">
+                          Shipping / Handling
+                          <input
+                            name="shippingAmount"
+                            type="number"
+                            min="0"
+                            step="any"
+                            value={details.shippingAmount || ''}
+                            onChange={updateDetails}
+                            placeholder="0.00"
+                          />
+                        </label>
+                        <label className="field">
+                          Amount Paid / Deposit
+                          <input
+                            name="amountPaid"
+                            type="number"
+                            min="0"
+                            step="any"
+                            value={details.amountPaid || ''}
+                            onChange={updateDetails}
+                            placeholder="0.00"
+                          />
+                        </label>
+                      </div>
+
+                      {/* Live Calculation Summary */}
+                      <div style={{
+                        marginTop: '12px',
+                        padding: '12px 14px',
+                        background: '#f8fafc',
+                        borderRadius: '6px',
+                        border: '1px solid #e2e8f0',
+                        fontSize: '12px',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '6px',
+                      }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                          <span style={{ color: '#64748b' }}>Subtotal:</span>
+                          <span style={{ fontWeight: 600 }}>{currencyFormat.format(totals.subtotal)}</span>
+                        </div>
+                        {Boolean(totals.discountAmount && totals.discountAmount > 0) && (
+                          <div style={{ display: 'flex', justifyContent: 'space-between', color: '#059669' }}>
+                            <span>Discount {details.discountType === 'percent' && details.discountValue ? `(${details.discountValue}%)` : ''}:</span>
+                            <span style={{ fontWeight: 600 }}>−{currencyFormat.format(totals.discountAmount)}</span>
+                          </div>
+                        )}
+                        {Boolean(totals.shippingAmount && totals.shippingAmount > 0) && (
+                          <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                            <span style={{ color: '#64748b' }}>Shipping / Handling:</span>
+                            <span style={{ fontWeight: 600 }}>+{currencyFormat.format(totals.shippingAmount)}</span>
+                          </div>
+                        )}
+                        <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                          <span style={{ color: '#64748b' }}>{details.taxLabel || 'Tax'} ({details.taxRate || '0'}%):</span>
+                          <span style={{ fontWeight: 600 }}>+{currencyFormat.format(totals.tax)}</span>
+                        </div>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', borderTop: '1px solid #cbd5e1', paddingTop: '6px', fontSize: '13px' }}>
+                          <span style={{ fontWeight: 700 }}>Total:</span>
+                          <span style={{ fontWeight: 700 }}>{currencyFormat.format(totals.total)}</span>
+                        </div>
+                        {Boolean(totals.amountPaid && totals.amountPaid > 0) && (
+                          <>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', color: '#2563eb' }}>
+                              <span>Amount Paid / Deposit:</span>
+                              <span style={{ fontWeight: 600 }}>−{currencyFormat.format(totals.amountPaid)}</span>
+                            </div>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', borderTop: '1px solid #cbd5e1', paddingTop: '6px', fontSize: '13px', color: '#dc2626' }}>
+                              <span style={{ fontWeight: 800 }}>Balance Due:</span>
+                              <span style={{ fontWeight: 800 }}>{currencyFormat.format(totals.balanceDue ?? (totals.total - totals.amountPaid))}</span>
+                            </div>
+                          </>
+                        )}
+                      </div>
                     </div>
                   </section>
 
@@ -2243,6 +2575,21 @@ export default function InvoiceEditor({
                                             updateTemplateCustomColumn(item.id, col.key, col.id, e.target.value)
                                           }}
                                           placeholder={col.label || 'pcs, kg...'}
+                                          style={{ textAlign: 'center' }}
+                                        />
+                                      )
+                                    }
+                                    if (role === 'discount') {
+                                      return (
+                                        <input
+                                          key={`enlarged-${col.id}`}
+                                          type="text"
+                                          value={item.discount || item.customColumns?.[col.key] || item.customColumns?.[col.id] || ''}
+                                          onChange={(e) => {
+                                            updateTemplateItem(item.id, 'discount', e.target.value)
+                                            updateTemplateCustomColumn(item.id, col.key, col.id, e.target.value)
+                                          }}
+                                          placeholder={col.label || '%'}
                                           style={{ textAlign: 'center' }}
                                         />
                                       )

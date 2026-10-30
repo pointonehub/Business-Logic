@@ -55,9 +55,13 @@ export type SemanticSlotRole =
   | 'payment_instructions'
   | 'delivery_terms'
   | 'subtotal'
+  | 'discount'
+  | 'shipping'
   | 'tax'
   | 'tax_rate'
   | 'total'
+  | 'amount_paid'
+  | 'balance_due'
   | 'notes'
   | 'payment_method'
   | 'checkbox'
@@ -100,6 +104,7 @@ export type TableColumnRole =
   | 'quantity'
   | 'unit'
   | 'unit_price'
+  | 'discount'
   | 'total'
   | 'tax_rate'
   | 'tax_amount'
@@ -121,6 +126,8 @@ export function inferTableColumnRole(label: string, key?: string): TableColumnRo
   const l = (label || '').toLowerCase().trim()
   const k = (key || '').toLowerCase().trim()
   const text = `${l} ${k}`
+
+  if (/\b(discount|disc|rebate)\b/.test(text)) return 'discount'
 
   if (/\b(vat|tax)\b/.test(text)) {
     if (/\b(rate|percent|percentage)\b|%/.test(text)) return 'tax_rate'
@@ -260,7 +267,7 @@ export function isNumericTemplateField(
 ): boolean {
   const role = slot.role?.toLowerCase() || ''
   const label = slot.label?.toLowerCase() || ''
-  if (['total', 'subtotal', 'tax', 'tax_rate'].includes(role)) return true
+  if (['total', 'subtotal', 'tax', 'tax_rate', 'discount', 'shipping', 'amount_paid', 'balance_due'].includes(role)) return true
   const isTaxId = /id|no|num|reg|tin/.test(`${role} ${label}`)
   if (
     !isTaxId &&
@@ -298,6 +305,7 @@ export function isNumericTemplateColumn(
   return (
     role === 'quantity' ||
     role === 'unit_price' ||
+    role === 'discount' ||
     role === 'total' ||
     role === 'tax_amount' ||
     role === 'item_no'
@@ -446,6 +454,50 @@ export type AppearanceSettings = {
   fontSize: number
 }
 
+export type DocumentNumberingSettings = {
+  standardInvoicePrefix: string
+  templatedInvoicePrefix: string
+  standardProformaPrefix: string
+  templatedProformaPrefix: string
+  separator: string
+  includeYear: boolean
+  paddingDigits: number
+  standardInvoiceNext?: number
+  templatedInvoiceNext?: number
+  standardProformaNext?: number
+  templatedProformaNext?: number
+}
+
+export const DEFAULT_NUMBERING_SETTINGS: DocumentNumberingSettings = {
+  standardInvoicePrefix: 'INV',
+  templatedInvoicePrefix: 'T-INV',
+  standardProformaPrefix: 'PF',
+  templatedProformaPrefix: 'T-PF',
+  separator: '-',
+  includeYear: true,
+  paddingDigits: 4,
+}
+
+export function formatDocumentNumber(
+  prefix: string,
+  year: number,
+  sequenceNumber: number,
+  config: Partial<DocumentNumberingSettings> = {},
+): string {
+  const separator = config.separator !== undefined ? config.separator : '-'
+  const includeYear = config.includeYear !== false
+  const padding = config.paddingDigits ?? 4
+  const numStr = padding > 0 ? String(sequenceNumber).padStart(padding, '0') : String(sequenceNumber)
+
+  const parts: string[] = []
+  const cleanPrefix = (prefix || '').trim()
+  if (cleanPrefix) parts.push(cleanPrefix)
+  if (includeYear) parts.push(String(year))
+  parts.push(numStr)
+
+  return parts.join(separator)
+}
+
 export type BusinessSettings = {
   companyName: string
   companyEmail: string
@@ -458,6 +510,7 @@ export type BusinessSettings = {
   taxLabel: string
   companyLogo?: string
   companyLogoScale?: number
+  numbering?: DocumentNumberingSettings
 }
 
 export type DocumentDefaults = {
@@ -481,6 +534,7 @@ export type LineItem = {
   quantity: string
   unit?: string
   unitPrice: string
+  discount?: string
   taxTreatment?: 'invoice_rate' | 'custom_rate' | 'zero_rated' | 'exempt'
   taxRate?: string
   customColumns?: Record<string, string>
@@ -527,6 +581,11 @@ export type InvoiceDetails = {
   notes: string
   showCurrencySymbol?: boolean
   showUnitColumn?: boolean
+  showDiscountColumn?: boolean
+  discountType?: 'percent' | 'fixed'
+  discountValue?: string
+  shippingAmount?: string
+  amountPaid?: string
   customFields?: Record<string, string>
 }
 
@@ -615,8 +674,13 @@ export type SavedInvoice = InvoiceDraftInput & {
   voidReason: string | null
   pdfPath: string | null
   subtotal: number
+  discountAmount?: number
+  discountedSubtotal?: number
+  shippingAmount?: number
   tax: number
   total: number
+  amountPaid?: number
+  balanceDue?: number
   taxBreakdown: TaxBreakdownEntry[]
   createdAt: string
   updatedAt: string

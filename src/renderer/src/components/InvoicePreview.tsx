@@ -18,7 +18,17 @@ import {
 } from '../../../shared/invoice'
 import { calculateLineAmount, calculateLineTaxAmount, getLineTaxRateLabel, getCurrencyFractionDigits } from '../../../shared/money'
 
-export type Totals = { subtotal: number; tax: number; total: number; taxBreakdown?: TaxBreakdownEntry[] }
+export type Totals = {
+  subtotal: number
+  discountAmount?: number
+  discountedSubtotal?: number
+  shippingAmount?: number
+  tax: number
+  total: number
+  amountPaid?: number
+  balanceDue?: number
+  taxBreakdown?: TaxBreakdownEntry[]
+}
 
 function taxRateSummary(totals: Totals, invoiceRate: string): string {
   const entries = totals.taxBreakdown || []
@@ -65,9 +75,13 @@ export function getSlotPreviewValue(
     return details.customFields?.[slot.label] ?? ''
   }
   if (role === 'subtotal') return currencyFormat.format(totals.subtotal)
+  if (role === 'discount') return totals.discountAmount ? `-${currencyFormat.format(totals.discountAmount)}` : ''
+  if (role === 'shipping') return totals.shippingAmount ? currencyFormat.format(totals.shippingAmount) : ''
   if (role === 'tax') return currencyFormat.format(totals.tax)
   if (role === 'tax_rate') return taxRateSummary(totals, details.taxRate)
   if (role === 'total') return currencyFormat.format(totals.total)
+  if (role === 'amount_paid' || role === 'deposit') return totals.amountPaid ? currencyFormat.format(totals.amountPaid) : ''
+  if (role === 'balance_due' || role === 'balance') return totals.balanceDue !== undefined ? currencyFormat.format(totals.balanceDue) : currencyFormat.format(totals.total)
 
   if (
     label.includes('tax rate') ||
@@ -190,6 +204,18 @@ export function getSlotPreviewValue(
   ) {
     return currencyFormat.format(totals.subtotal)
   }
+  if (role === 'discount' || label.includes('discount') || label.includes('rebate')) {
+    return totals.discountAmount ? `-${currencyFormat.format(totals.discountAmount)}` : ''
+  }
+  if (role === 'shipping' || label.includes('shipping') || label.includes('freight') || label.includes('delivery fee')) {
+    return totals.shippingAmount ? currencyFormat.format(totals.shippingAmount) : ''
+  }
+  if (role === 'amount_paid' || role === 'deposit' || label.includes('amount paid') || label.includes('deposit paid') || label.includes('payment received')) {
+    return totals.amountPaid ? currencyFormat.format(totals.amountPaid) : ''
+  }
+  if (role === 'balance_due' || label.includes('balance due') || label.includes('remaining balance')) {
+    return totals.balanceDue !== undefined ? currencyFormat.format(totals.balanceDue) : currencyFormat.format(totals.total)
+  }
   const isTaxIdentifier =
     label.includes('id') ||
     label.includes('no') ||
@@ -279,6 +305,12 @@ export function getColumnPreviewValue(
     const p = Number(item.unitPrice)
     try { return Number.isFinite(p) ? p.toFixed(getCurrencyFractionDigits(_currency)) : item.unitPrice }
     catch { return item.unitPrice }
+  }
+  if (role === 'discount') {
+    if (item.discount) {
+      return item.discount.endsWith('%') ? item.discount : `${item.discount}%`
+    }
+    return item.customColumns?.[col.key] || item.customColumns?.[col.id] || ''
   }
   if (role === 'total') {
     try { return calculateLineAmount(item, _currency).toFixed(getCurrencyFractionDigits(_currency)) }
@@ -1266,6 +1298,7 @@ export default function InvoicePreview({
             <th style={{ textAlign: 'center' }}>QTY</th>
             {details.showUnitColumn && <th style={{ textAlign: 'center' }}>UNIT</th>}
             <th style={{ textAlign: 'center' }}>UNIT PRICE</th>
+            {details.showDiscountColumn && <th style={{ textAlign: 'center' }}>DISC %</th>}
             <th style={{ textAlign: 'center' }}>TAX</th>
             <th style={{ textAlign: 'center' }}>AMOUNT</th>
           </tr>
@@ -1277,6 +1310,11 @@ export default function InvoicePreview({
               <td>{item.quantity || '0'}</td>
               {details.showUnitColumn && <td style={{ textAlign: 'center' }}>{item.unit || '—'}</td>}
               <td>{currencyFormat.format(Number(item.unitPrice) || 0)}</td>
+              {details.showDiscountColumn && (
+                <td style={{ textAlign: 'center', color: item.discount ? '#059669' : 'inherit' }}>
+                  {item.discount ? (item.discount.endsWith('%') ? item.discount : `${item.discount}%`) : '—'}
+                </td>
+              )}
               <td>{getLineTaxRateLabel(item, details.taxRate)}</td>
               <td>
                 {currencyFormat.format(calculateLineAmount(item, details.currency))}
@@ -1292,6 +1330,18 @@ export default function InvoicePreview({
           <span>Subtotal</span>
           <strong>{currencyFormat.format(totals.subtotal)}</strong>
         </div>
+        {Boolean(totals.discountAmount && totals.discountAmount > 0) && (
+          <div>
+            <span>Discount {details.discountType === 'percent' && details.discountValue ? `(${details.discountValue}%)` : ''}</span>
+            <strong style={{ color: '#059669' }}>−{currencyFormat.format(totals.discountAmount)}</strong>
+          </div>
+        )}
+        {Boolean(totals.shippingAmount && totals.shippingAmount > 0) && (
+          <div>
+            <span>Shipping / Handling</span>
+            <strong>+{currencyFormat.format(totals.shippingAmount)}</strong>
+          </div>
+        )}
         {(totals.taxBreakdown?.length ? totals.taxBreakdown : [{ category: 'taxable' as const, rate: details.taxRate || '0', base: totals.subtotal, tax: totals.tax }]).map((entry, index) => {
           const label = entry.category === 'exempt'
             ? `Exempt supplies · ${currencyFormat.format(entry.base)}`
@@ -1306,9 +1356,21 @@ export default function InvoicePreview({
           )
         })}
         <div className="grand-total">
-          <span>Total due</span>
+          <span>{documentKind === 'proforma' ? 'Estimated total' : 'Total'}</span>
           <strong>{currencyFormat.format(totals.total)}</strong>
         </div>
+        {Boolean(totals.amountPaid && totals.amountPaid > 0) && (
+          <>
+            <div>
+              <span>Amount paid / Deposit</span>
+              <strong style={{ color: '#2563eb' }}>−{currencyFormat.format(totals.amountPaid)}</strong>
+            </div>
+            <div className="grand-total" style={{ borderTop: '2px solid #0284c7', marginTop: '6px', paddingTop: '6px' }}>
+              <span style={{ fontWeight: 700, color: '#dc2626' }}>Balance due</span>
+              <strong style={{ color: '#dc2626' }}>{currencyFormat.format(totals.balanceDue ?? (totals.total - totals.amountPaid))}</strong>
+            </div>
+          </>
+        )}
       </div>
       {(details.paymentTerms || details.paymentInstructions || details.deliveryTerms) && (
         <div className="invoice-payment-details">

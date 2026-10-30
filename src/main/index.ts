@@ -83,16 +83,20 @@ function removeEmptyDirectories(directory: string): void {
 
 function migrateLegacyPdfFolders(): void {
   const root = join(app.getPath('documents'), 'Business Logic')
-  mkdirSync(join(root, 'Invoice'), { recursive: true })
-  mkdirSync(join(root, 'Proforma Invoice'), { recursive: true })
+  mkdirSync(join(root, 'Invoice', 'Standard'), { recursive: true })
+  mkdirSync(join(root, 'Invoice', 'Templated'), { recursive: true })
+  mkdirSync(join(root, 'Proforma Invoice', 'Standard'), { recursive: true })
+  mkdirSync(join(root, 'Proforma Invoice', 'Templated'), { recursive: true })
   const savedDocuments = documents.list()
   const documentIdsByOldPath = new Map(
     savedDocuments.filter((document) => document.pdfPath).map((document) => [resolve(document.pdfPath!).toLowerCase(), document.id]),
   )
-  const documentIdsByNumber = new Map(savedDocuments.map((document) => [`${document.kind}:${document.details.invoiceNumber.toLowerCase()}`, document.id]))
+  const documentsByNumber = new Map(
+    savedDocuments.map((doc) => [`${doc.kind}:${(doc.details.invoiceNumber || '').toLowerCase()}`, doc])
+  )
   const migrations = [
-    { kind: 'commercial', source: join(root, 'Invoice', 'Invoice'), destination: join(root, 'Invoice') },
-    { kind: 'proforma', source: join(root, 'Invoice', 'Proforma Invoice'), destination: join(root, 'Proforma Invoice') },
+    { kind: 'commercial', source: join(root, 'Invoice', 'Invoice'), destination: join(root, 'Invoice', 'Standard') },
+    { kind: 'proforma', source: join(root, 'Invoice', 'Proforma Invoice'), destination: join(root, 'Proforma Invoice', 'Standard') },
   ]
 
   for (const migration of migrations) {
@@ -116,11 +120,39 @@ function migrateLegacyPdfFolders(): void {
         newPath = join(migration.destination, `${name} (${copyIndex++}).pdf`)
       }
       renameSync(oldPath, newPath)
-      const documentId = documentIdsByOldPath.get(resolve(oldPath).toLowerCase()) || documentIdsByNumber.get(`${migration.kind}:${name.toLowerCase()}`)
+      const doc = documentsByNumber.get(`${migration.kind}:${name.toLowerCase()}`)
+      const documentId = documentIdsByOldPath.get(resolve(oldPath).toLowerCase()) || doc?.id
       if (documentId) documents.setPdfPath(documentId, newPath)
     }
 
     removeEmptyDirectories(migration.source)
+  }
+
+  // Migrate any PDFs directly in root/Invoice or root/Proforma Invoice to Standard or Templated
+  for (const kind of ['commercial', 'proforma'] as const) {
+    const parentFolder = join(root, kind === 'proforma' ? 'Proforma Invoice' : 'Invoice')
+    if (!existsSync(parentFolder)) continue
+    for (const entry of readdirSync(parentFolder, { withFileTypes: true })) {
+      if (entry.isFile() && extname(entry.name).toLowerCase() === '.pdf') {
+        const oldPath = join(parentFolder, entry.name)
+        const name = parse(entry.name).name
+        const doc = documentsByNumber.get(`${kind}:${name.toLowerCase()}`)
+        const subfolder = doc?.templateId ? 'Templated' : 'Standard'
+        const targetDir = join(parentFolder, subfolder)
+        mkdirSync(targetDir, { recursive: true })
+        let newPath = join(targetDir, entry.name)
+        let copyIndex = 2
+        while (existsSync(newPath) && resolve(newPath).toLowerCase() !== resolve(oldPath).toLowerCase()) {
+          newPath = join(targetDir, `${name} (${copyIndex++}).pdf`)
+        }
+        if (resolve(newPath).toLowerCase() !== resolve(oldPath).toLowerCase()) {
+          renameSync(oldPath, newPath)
+        }
+        if (doc) {
+          documents.setPdfPath(doc.id, newPath)
+        }
+      }
+    }
   }
 }
 
@@ -373,6 +405,10 @@ app.whenReady().then(async () => {
     const allowedFolders = new Set([
       resolve(businessFolder, 'Invoice').toLowerCase(),
       resolve(businessFolder, 'Proforma Invoice').toLowerCase(),
+      resolve(businessFolder, 'Invoice', 'Standard').toLowerCase(),
+      resolve(businessFolder, 'Invoice', 'Templated').toLowerCase(),
+      resolve(businessFolder, 'Proforma Invoice', 'Standard').toLowerCase(),
+      resolve(businessFolder, 'Proforma Invoice', 'Templated').toLowerCase(),
     ])
     for (const path of pdfPaths) {
       const absolutePath = resolve(path)
@@ -409,7 +445,8 @@ app.whenReady().then(async () => {
     const window = BrowserWindow.fromWebContents(event.sender)
     if (!window) throw new Error('The application window is unavailable.')
     const typeFolder = document.kind === 'proforma' ? 'Proforma Invoice' : 'Invoice'
-    const documentFolder = join(app.getPath('documents'), 'Business Logic', typeFolder)
+    const modeFolder = document.templateId ? 'Templated' : 'Standard'
+    const documentFolder = join(app.getPath('documents'), 'Business Logic', typeFolder, modeFolder)
     const safeName = (document.details.invoiceNumber || document.id).replace(/[<>:"/\\|?*\x00-\x1F]/g, '-').replace(/[. ]+$/g, '')
     mkdirSync(documentFolder, { recursive: true })
     const filePath = join(documentFolder, `${safeName}.pdf`)

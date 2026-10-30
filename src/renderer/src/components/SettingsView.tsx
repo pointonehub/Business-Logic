@@ -1,5 +1,5 @@
 import { useState, useRef, type ChangeEvent, type DragEvent } from 'react'
-import type { BusinessSettings, DocumentDefaults } from '../../../shared/invoice'
+import { DEFAULT_NUMBERING_SETTINGS, formatDocumentNumber, type BusinessSettings, type DocumentDefaults, type DocumentNumberingSettings } from '../../../shared/invoice'
 import { POPULAR_CURRENCIES, WORLD_CURRENCIES } from '../../../shared/currencies'
 
 type Props = {
@@ -28,6 +28,21 @@ export default function SettingsView({
   const [logoError, setLogoError] = useState('')
   const [isDraggingLogo, setIsDraggingLogo] = useState(false)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
+
+  const currentYear = new Date().getFullYear()
+  const numbering: DocumentNumberingSettings = {
+    ...DEFAULT_NUMBERING_SETTINGS,
+    ...(settingsForm.numbering || {}),
+  }
+  const updateNumbering = (patch: Partial<DocumentNumberingSettings>) => {
+    onChangeSettingsForm({
+      ...settingsForm,
+      numbering: {
+        ...numbering,
+        ...patch,
+      },
+    })
+  }
 
   const handleLogoFile = (file: File) => {
     setLogoError('')
@@ -437,6 +452,172 @@ export default function SettingsView({
             placeholder="e.g. Payment is due within 30 days."
           />
         </label>
+      </section>
+
+      {/* Section 04 — Document numbering & sequences */}
+      <section className="settings-card">
+        <div className="form-section-heading">
+          <span className="step-number">04</span>
+          <div>
+            <h2>Document numbering & sequence</h2>
+            <p>
+              Match your existing invoice numbering. Customize prefixes, separators, year display, and starting sequence counters.
+            </p>
+          </div>
+        </div>
+
+        {/* Global Formatting Rules */}
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '16px', gridColumn: '1 / -1' }}>
+          <label className="field">
+            Separator
+            <select
+              value={numbering.separator}
+              onChange={(e) => updateNumbering({ separator: e.target.value })}
+            >
+              <option value="-">- (Hyphen, e.g. INV-2026-0001)</option>
+              <option value="/">/ (Slash, e.g. INV/2026/0001)</option>
+              <option value=".">. (Dot, e.g. INV.2026.0001)</option>
+              <option value="_">_ (Underscore, e.g. INV_2026_0001)</option>
+              <option value="">None (e.g. INV20260001)</option>
+            </select>
+          </label>
+
+          <label className="field">
+            Number padding (digits)
+            <select
+              value={numbering.paddingDigits}
+              onChange={(e) => updateNumbering({ paddingDigits: Number(e.target.value) })}
+            >
+              <option value={4}>4 digits (e.g. 0001)</option>
+              <option value={3}>3 digits (e.g. 001)</option>
+              <option value={5}>5 digits (e.g. 00001)</option>
+              <option value={0}>No padding (e.g. 1, 42, 843)</option>
+            </select>
+          </label>
+        </div>
+
+        <label className="settings-checkbox full-field" style={{ marginTop: '8px' }}>
+          <input
+            type="checkbox"
+            checked={numbering.includeYear}
+            onChange={(e) => updateNumbering({ includeYear: e.target.checked })}
+          />
+          <span>
+            <strong>Include Year ({currentYear}) in document numbers</strong>
+            <small>When enabled, includes the 4-digit year. Turn off if your business uses continuous numbers without years.</small>
+          </span>
+        </label>
+
+        {/* 4 Cards for Sequences */}
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '14px', gridColumn: '1 / -1', marginTop: '12px' }}>
+          {/* Standard Invoices */}
+          <div style={{ border: '1px solid var(--brand-text, #cbd5e1)', borderRadius: '6px', padding: '14px', background: '#fff' }}>
+            <div style={{ fontWeight: 700, fontSize: '13px', color: 'var(--brand-ink)', marginBottom: '8px' }}>
+              Standard Invoices
+            </div>
+            <label className="field" style={{ marginBottom: '8px' }}>
+              Prefix (optional)
+              <input
+                value={numbering.standardInvoicePrefix}
+                onChange={(e) => updateNumbering({ standardInvoicePrefix: e.target.value })}
+                placeholder="e.g. INV or blank"
+              />
+            </label>
+            <label className="field" style={{ marginBottom: '8px' }}>
+              Next sequence number
+              <input
+                type="number"
+                min="1"
+                value={numbering.standardInvoiceNext ?? 1}
+                onChange={(e) => updateNumbering({ standardInvoiceNext: Math.max(1, parseInt(e.target.value, 10) || 1) })}
+              />
+            </label>
+            <div style={{ fontSize: '12px', color: '#64748b' }}>
+              Next issued preview: <strong style={{ color: 'var(--brand-ink)' }}>{formatDocumentNumber(numbering.standardInvoicePrefix, currentYear, numbering.standardInvoiceNext ?? 1, numbering)}</strong>
+            </div>
+          </div>
+
+          {/* Templated Invoices */}
+          <div style={{ border: '1px solid var(--brand-text, #cbd5e1)', borderRadius: '6px', padding: '14px', background: '#fff' }}>
+            <div style={{ fontWeight: 700, fontSize: '13px', color: 'var(--brand-ink)', marginBottom: '8px' }}>
+              Templated Invoices
+            </div>
+            <label className="field" style={{ marginBottom: '8px' }}>
+              Prefix (optional)
+              <input
+                value={numbering.templatedInvoicePrefix}
+                onChange={(e) => updateNumbering({ templatedInvoicePrefix: e.target.value })}
+                placeholder="e.g. T-INV or blank"
+              />
+            </label>
+            <label className="field" style={{ marginBottom: '8px' }}>
+              Next sequence number
+              <input
+                type="number"
+                min="1"
+                value={numbering.templatedInvoiceNext ?? 1}
+                onChange={(e) => updateNumbering({ templatedInvoiceNext: Math.max(1, parseInt(e.target.value, 10) || 1) })}
+              />
+            </label>
+            <div style={{ fontSize: '12px', color: '#64748b' }}>
+              Next issued preview: <strong style={{ color: 'var(--brand-ink)' }}>{formatDocumentNumber(numbering.templatedInvoicePrefix, currentYear, numbering.templatedInvoiceNext ?? 1, numbering)}</strong>
+            </div>
+          </div>
+
+          {/* Standard Proforma */}
+          <div style={{ border: '1px solid var(--brand-text, #cbd5e1)', borderRadius: '6px', padding: '14px', background: '#fff' }}>
+            <div style={{ fontWeight: 700, fontSize: '13px', color: 'var(--brand-ink)', marginBottom: '8px' }}>
+              Standard Proforma
+            </div>
+            <label className="field" style={{ marginBottom: '8px' }}>
+              Prefix (optional)
+              <input
+                value={numbering.standardProformaPrefix}
+                onChange={(e) => updateNumbering({ standardProformaPrefix: e.target.value })}
+                placeholder="e.g. PF or blank"
+              />
+            </label>
+            <label className="field" style={{ marginBottom: '8px' }}>
+              Next sequence number
+              <input
+                type="number"
+                min="1"
+                value={numbering.standardProformaNext ?? 1}
+                onChange={(e) => updateNumbering({ standardProformaNext: Math.max(1, parseInt(e.target.value, 10) || 1) })}
+              />
+            </label>
+            <div style={{ fontSize: '12px', color: '#64748b' }}>
+              Next issued preview: <strong style={{ color: 'var(--brand-ink)' }}>{formatDocumentNumber(numbering.standardProformaPrefix, currentYear, numbering.standardProformaNext ?? 1, numbering)}</strong>
+            </div>
+          </div>
+
+          {/* Templated Proforma */}
+          <div style={{ border: '1px solid var(--brand-text, #cbd5e1)', borderRadius: '6px', padding: '14px', background: '#fff' }}>
+            <div style={{ fontWeight: 700, fontSize: '13px', color: 'var(--brand-ink)', marginBottom: '8px' }}>
+              Templated Proforma
+            </div>
+            <label className="field" style={{ marginBottom: '8px' }}>
+              Prefix (optional)
+              <input
+                value={numbering.templatedProformaPrefix}
+                onChange={(e) => updateNumbering({ templatedProformaPrefix: e.target.value })}
+                placeholder="e.g. T-PF or blank"
+              />
+            </label>
+            <label className="field" style={{ marginBottom: '8px' }}>
+              Next sequence number
+              <input
+                type="number"
+                min="1"
+                value={numbering.templatedProformaNext ?? 1}
+                onChange={(e) => updateNumbering({ templatedProformaNext: Math.max(1, parseInt(e.target.value, 10) || 1) })}
+              />
+            </label>
+            <div style={{ fontSize: '12px', color: '#64748b' }}>
+              Next issued preview: <strong style={{ color: 'var(--brand-ink)' }}>{formatDocumentNumber(numbering.templatedProformaPrefix, currentYear, numbering.templatedProformaNext ?? 1, numbering)}</strong>
+            </div>
+          </div>
+        </div>
       </section>
 
       <div className="settings-actions">

@@ -2720,9 +2720,13 @@ export default function TemplatesView({
                   </optgroup>
                   <optgroup label="Calculations">
                     <option value="subtotal">Subtotal</option>
+                    <option value="discount">Discount</option>
+                    <option value="shipping">Shipping / Handling</option>
                     <option value="tax">Tax amount</option>
                     <option value="tax_rate">Tax rate</option>
-                    <option value="total">Total due</option>
+                    <option value="total">Total</option>
+                    <option value="amount_paid">Amount paid / Deposit</option>
+                    <option value="balance_due">Balance due</option>
                   </optgroup>
                 </select>
               </label>
@@ -3825,6 +3829,7 @@ export default function TemplatesView({
                             <option value="quantity">Quantity (Qty)</option>
                             <option value="unit">Unit of Measure (UOM)</option>
                             <option value="unit_price">Unit Price / Rate</option>
+                            <option value="discount">Line Discount (Disc %)</option>
                             <option value="total">Line Total (Net Value)</option>
                             <option value="tax_rate">Line Tax Rate / Treatment</option>
                             <option value="tax_amount">Line Tax Amount</option>

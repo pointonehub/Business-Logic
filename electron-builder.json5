@@ -1,0 +1,70 @@
+/**
+ * Electron Builder Configuration for "Business Logic"
+ * Proprietary software of Point One.
+ *
+ * @see https://www.electron.build/configuration/configuration
+ */
+{
+  "$schema": "https://raw.githubusercontent.com/electron-userland/electron-builder/master/packages/app-builder-lib/scheme.json",
+  "appId": "com.pointone.businesslogic",
+  "productName": "Business Logic",
+  "copyright": "Copyright © 2026 Point One. All rights reserved. Proprietary software.",
+
+  "directories": {
+    "output": "dist",
+    "buildResources": "resources"
+  },
+
+  "files": [
+    "out/**/*",
+    "!out/**/*.map",
+    "resources/**/*",
+    "package.json"
+  ],
+
+  "extraResources": [
+    {
+      "from": "resources",
+      "to": "resources",
+      "filter": ["**/*"]
+    }
+  ],
+
+  // Required for better-sqlite3-multiple-ciphers: native .node binaries
+  // cannot be executed from inside an asar archive.
+  "asar": true,
+  "asarUnpack": [
+    "**/*.node",
+    "**/better-sqlite3-multiple-ciphers/**/*"
+  ],
+
+  "win": {
+    "target": [
+      {
+        "target": "nsis",
+        "arch": ["x64"]
+      },
+      {
+        "target": "portable",
+        "arch": ["x64"]
+      }
+    ],
+    "icon": "resources/icon.ico",
+    "publisherName": "Point One",
+    "executableName": "Business Logic"
+  },
+
+  "nsis": {
+    "oneClick": false,
+    "allowToChangeInstallationDirectory": true,
+    "createDesktopShortcut": "always",
+    "createStartMenuShortcut": true,
+    "shortcutName": "Business Logic",
+    "artifactName": "${productName} Setup ${version}.${ext}",
+    "uninstallDisplayName": "${productName}"
+  },
+
+  "portable": {
+    "artifactName": "${productName} Portable ${version}.${ext}"
+  }
+}

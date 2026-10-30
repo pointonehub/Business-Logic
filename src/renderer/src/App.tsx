@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ChangeEvent, type Dispatch, type SetStateAction } from 'react'
-import { appearanceThemes, resolveTemplateIssueIdentity, templateHasDescriptionColumn } from '../../shared/invoice'
+import { appearanceThemes, DEFAULT_NUMBERING_SETTINGS, resolveTemplateIssueIdentity, templateHasDescriptionColumn } from '../../shared/invoice'
 import { calculateInvoiceTotals, getAmountValidationError } from '../../shared/money'
 import type {
   AppearanceSettings,
@@ -64,6 +64,7 @@ const emptyBusinessSettings: BusinessSettings = {
   taxLabel: 'VAT',
   companyLogo: '',
   companyLogoScale: 100,
+  numbering: DEFAULT_NUMBERING_SETTINGS,
 }
 
 export default function App() {
@@ -327,8 +328,16 @@ export default function App() {
   }, [dataSuccess])
 
   const totals = useMemo(() => {
-    return calculateInvoiceTotals(items, details?.taxRate || '0', details?.currency || 'USD')
-  }, [details?.currency, details?.taxRate, items])
+    return calculateInvoiceTotals(items, details?.taxRate || '0', details?.currency || 'USD', details)
+  }, [
+    details?.currency,
+    details?.taxRate,
+    items,
+    details?.discountType,
+    details?.discountValue,
+    details?.shippingAmount,
+    details?.amountPaid,
+  ])
 
   const amountValidationError = useMemo(() => {
     if (!details || !items.some((item) => item.unitPrice.trim() || item.quantity.trim() !== '1')) return null
@@ -687,6 +696,7 @@ export default function App() {
     settingsForm.taxLabel !== businessSettings.taxLabel ||
     (settingsForm.companyLogo || '') !== (businessSettings.companyLogo || '') ||
     (settingsForm.companyLogoScale ?? 100) !== (businessSettings.companyLogoScale ?? 100) ||
+    JSON.stringify(settingsForm.numbering) !== JSON.stringify(businessSettings.numbering) ||
     documentDefaultsForm.dueDays !== documentDefaults.dueDays ||
     documentDefaultsForm.useDueDate !== documentDefaults.useDueDate ||
     documentDefaultsForm.useValidUntil !== documentDefaults.useValidUntil ||

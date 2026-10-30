@@ -2,13 +2,17 @@
   "name": "point-one-business-logic",
   "version": "0.1.0",
   "private": true,
-  "description": "Point One Business Logic desktop invoice application",
+  "description": "Business Logic desktop application — Proprietary software of Point One",
   "main": "./out/main/index.js",
   "scripts": {
     "dev": "electron-vite dev",
     "build": "electron-vite build",
     "preview": "electron-vite preview",
-    "rebuild:native": "electron-rebuild -f -w better-sqlite3-multiple-ciphers"
+    "rebuild:native": "electron-rebuild -f -w better-sqlite3-multiple-ciphers",
+    "package:dir": "electron-vite build && electron-builder --win --dir",
+    "package:installer": "electron-vite build && electron-builder --win nsis",
+    "package:portable": "electron-vite build && electron-builder --win portable",
+    "package:all": "electron-vite build && electron-builder --win"
   },
   "dependencies": {
     "@techstark/opencv-js": "5.0.0-release.1",
@@ -24,6 +28,7 @@
     "@types/react-dom": "^19.1.7",
     "@vitejs/plugin-react": "^5.0.2",
     "electron": "^45.0.0",
+    "electron-builder": "^25.1.8",
     "electron-vite": "^4.0.0",
     "typescript": "~5.9.2",
     "vite": "^7.1.5"

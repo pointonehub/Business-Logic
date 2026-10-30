@@ -86,7 +86,22 @@ function roundDivide(numerator: bigint, denominator: bigint): bigint {
 function lineAmountMinor(item: LineItem, currency: string): bigint {
   const priceMinor = parseMoneyMinor(item.unitPrice, currency)
   const quantityMicros = parseQuantityMicros(item.quantity)
-  const amountMinor = roundDivide(priceMinor * quantityMicros, QUANTITY_SCALE)
+  const baseAmountMinor = roundDivide(priceMinor * quantityMicros, QUANTITY_SCALE)
+  let discountMinor = 0n
+  const rawDiscount = (item.discount || '').trim()
+  if (rawDiscount) {
+    try {
+      const cleanRate = rawDiscount.replace(/%/g, '').trim()
+      const rateUnits = parseTaxRateUnits(cleanRate)
+      discountMinor = roundDivide(baseAmountMinor * rateUnits, 100n * TAX_RATE_SCALE)
+    } catch {
+      // In progress typing
+    }
+  }
+  if (discountMinor < 0n) discountMinor = 0n
+  if (discountMinor > baseAmountMinor) discountMinor = baseAmountMinor
+  const amountMinor = baseAmountMinor - discountMinor
+
   const digits = getCurrencyFractionDigits(currency)
   const maximum = MAX_AMOUNT_WHOLE * powerOfTen(digits) + (powerOfTen(digits) - 1n)
   if (amountMinor > maximum) throw new Error('A line amount exceeds the maximum supported value.')
@@ -131,10 +146,27 @@ export function getAmountValidationError(
   }
 }
 
-export function calculateInvoiceTotals(items: LineItem[], taxRate: string, currency: string): {
+export type InvoiceTotalsModifiers = {
+  discountType?: 'percent' | 'fixed'
+  discountValue?: string
+  shippingAmount?: string
+  amountPaid?: string
+}
+
+export function calculateInvoiceTotals(
+  items: LineItem[],
+  taxRate: string,
+  currency: string,
+  modifiers?: InvoiceTotalsModifiers,
+): {
   subtotal: number
+  discountAmount: number
+  discountedSubtotal: number
+  shippingAmount: number
   tax: number
   total: number
+  amountPaid: number
+  balanceDue: number
   taxBreakdown: TaxBreakdownEntry[]
 } {
   const digits = getCurrencyFractionDigits(currency)
@@ -147,7 +179,28 @@ export function calculateInvoiceTotals(items: LineItem[], taxRate: string, curre
       // Incomplete/invalid draft input stays visible and is reported separately by validation.
     }
   }
-  let tax = 0n
+
+  // 1. Calculate discount
+  let discountMinor = 0n
+  const rawDiscount = (modifiers?.discountValue || '').trim()
+  if (rawDiscount) {
+    try {
+      if (modifiers?.discountType === 'percent') {
+        const percentUnits = parseTaxRateUnits(rawDiscount)
+        discountMinor = roundDivide(subtotal * percentUnits, 100n * TAX_RATE_SCALE)
+      } else {
+        discountMinor = parseMoneyMinor(rawDiscount, currency)
+      }
+    } catch {
+      // Incomplete/invalid draft input
+    }
+  }
+  if (discountMinor < 0n) discountMinor = 0n
+  if (discountMinor > subtotal) discountMinor = subtotal
+  const discountedSubtotal = subtotal - discountMinor
+
+  // 2. Calculate tax across items
+  let rawTax = 0n
   const breakdown = new Map<string, { category: TaxBreakdownEntry['category']; rate: string; base: bigint; tax: bigint }>()
   for (const item of items) {
     try {
@@ -159,22 +212,62 @@ export function calculateInvoiceTotals(items: LineItem[], taxRate: string, curre
       current.base += amount
       current.tax += itemTax
       breakdown.set(key, current)
-      tax += itemTax
+      rawTax += itemTax
     } catch {
       // Incomplete/invalid draft input stays visible and is reported separately by validation.
     }
   }
+
+  // If there's a document-level discount, scale tax proportionally
+  let effectiveTax = rawTax
+  if (discountMinor > 0n && subtotal > 0n) {
+    effectiveTax = roundDivide(rawTax * discountedSubtotal, subtotal)
+  }
+
+  // 3. Shipping / Handling
+  let shippingMinor = 0n
+  const rawShipping = (modifiers?.shippingAmount || '').trim()
+  if (rawShipping) {
+    try {
+      shippingMinor = parseMoneyMinor(rawShipping, currency)
+    } catch {}
+  }
+  if (shippingMinor < 0n) shippingMinor = 0n
+
+  // 4. Total
+  const totalMinor = discountedSubtotal + effectiveTax + shippingMinor
+
+  // 5. Amount Paid / Deposit & Balance Due
+  let amountPaidMinor = 0n
+  const rawPaid = (modifiers?.amountPaid || '').trim()
+  if (rawPaid) {
+    try {
+      amountPaidMinor = parseMoneyMinor(rawPaid, currency)
+    } catch {}
+  }
+  if (amountPaidMinor < 0n) amountPaidMinor = 0n
+  const balanceDueMinor = totalMinor > amountPaidMinor ? totalMinor - amountPaidMinor : 0n
+
   const scaleNumber = Number(scale)
   return {
-    subtotal: Number(subtotal) / Number(scale),
-    tax: Number(tax) / Number(scale),
-    total: Number(subtotal + tax) / Number(scale),
-    taxBreakdown: [...breakdown.values()].map((entry) => ({
-      category: entry.category,
-      rate: entry.rate,
-      base: Number(entry.base) / scaleNumber,
-      tax: Number(entry.tax) / scaleNumber,
-    })),
+    subtotal: Number(subtotal) / scaleNumber,
+    discountAmount: Number(discountMinor) / scaleNumber,
+    discountedSubtotal: Number(discountedSubtotal) / scaleNumber,
+    shippingAmount: Number(shippingMinor) / scaleNumber,
+    tax: Number(effectiveTax) / scaleNumber,
+    total: Number(totalMinor) / scaleNumber,
+    amountPaid: Number(amountPaidMinor) / scaleNumber,
+    balanceDue: Number(balanceDueMinor) / scaleNumber,
+    taxBreakdown: [...breakdown.values()].map((entry) => {
+      const scaledBase = discountMinor > 0n && subtotal > 0n ? roundDivide(entry.base * discountedSubtotal, subtotal) : entry.base
+      const scaledTax = discountMinor > 0n && subtotal > 0n ? roundDivide(entry.tax * discountedSubtotal, subtotal) : entry.tax
+      return {
+        category: entry.category,
+        rate: entry.rate,
+        base: Number(scaledBase) / scaleNumber,
+        tax: Number(scaledTax) / scaleNumber,
+      }
+    }),
   }
 }
 

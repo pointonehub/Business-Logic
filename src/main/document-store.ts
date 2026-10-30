@@ -2,7 +2,7 @@ import Database from 'better-sqlite3-multiple-ciphers'
 import { randomUUID } from 'node:crypto'
 import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readSync, realpathSync, renameSync, rmSync, statSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
-import { appearanceThemes, inferTableColumnRole, resolveTemplateIssueIdentity, templateHasDescriptionColumn, type AppearanceSettings, type BusinessSettings, type DocumentDefaults, type DocumentKind, type DocumentStatus, type DocumentTemplate, type DocumentTemplateContent, type InvoiceDetails, type InvoiceDraftInput, type LineItem, type SavedInvoice, type TemplateKind, type TemplateLayoutPlan, type TemplateOcrResult } from '../shared/invoice'
+import { appearanceThemes, DEFAULT_NUMBERING_SETTINGS, formatDocumentNumber, inferTableColumnRole, resolveTemplateIssueIdentity, templateHasDescriptionColumn, type AppearanceSettings, type BusinessSettings, type DocumentDefaults, type DocumentKind, type DocumentNumberingSettings, type DocumentStatus, type DocumentTemplate, type DocumentTemplateContent, type InvoiceDetails, type InvoiceDraftInput, type LineItem, type SavedInvoice, type TemplateKind, type TemplateLayoutPlan, type TemplateOcrResult } from '../shared/invoice'
 import { generateAdaptiveLayoutPlan } from '../shared/spatial-mapper'
 import { isValidCurrency } from '../shared/currencies'
 import {
@@ -188,6 +188,11 @@ function normalizeInput(
     notes: text(details.notes, 'Notes', 2000),
     showCurrencySymbol: details.showCurrencySymbol !== false,
     showUnitColumn: details.showUnitColumn === true,
+    showDiscountColumn: details.showDiscountColumn === true,
+    discountType: details.discountType === 'percent' ? 'percent' : 'fixed',
+    discountValue: text(details.discountValue ?? '', 'Discount value', 40),
+    shippingAmount: text(details.shippingAmount ?? '', 'Shipping amount', 40),
+    amountPaid: text(details.amountPaid ?? '', 'Amount paid', 40),
     customFields,
   }
   if (!isPartialTemplateDraft) {
@@ -333,6 +338,11 @@ function toSavedInvoice(row: InvoiceRow, itemRows: ItemRow[]): SavedInvoice {
     notes: row.notes,
     showCurrencySymbol: invoiceMetadata.showCurrencySymbol !== false,
     showUnitColumn: invoiceMetadata.showUnitColumn === true,
+    showDiscountColumn: invoiceMetadata.showDiscountColumn === true,
+    discountType: invoiceMetadata.discountType === 'percent' ? 'percent' : 'fixed',
+    discountValue: typeof invoiceMetadata.discountValue === 'string' ? invoiceMetadata.discountValue : '',
+    shippingAmount: typeof invoiceMetadata.shippingAmount === 'string' ? invoiceMetadata.shippingAmount : '',
+    amountPaid: typeof invoiceMetadata.amountPaid === 'string' ? invoiceMetadata.amountPaid : '',
     ...(customFields ? { customFields } : {}),
   }
   const storedItems = itemRows.map((item): LineItem => {
@@ -345,11 +355,13 @@ function toSavedInvoice(row: InvoiceRow, itemRows: ItemRow[]): SavedInvoice {
       }
     }
     const unit = customColumns?.__unit || customColumns?.unit || customColumns?.uom || undefined
+    const discount = customColumns?.__discount || customColumns?.discount || undefined
     return {
       id: item.id,
       description: item.description,
       quantity: quantityMicrosToString(item.quantity_micros),
       ...(unit ? { unit } : {}),
+      ...(discount ? { discount } : {}),
       unitPrice: moneyUnitsToString(item.unit_price_units, row.currency),
       taxTreatment: (item.tax_treatment || 'invoice_rate') as LineItem['taxTreatment'],
       ...(item.tax_rate !== null && item.tax_rate !== undefined ? { taxRate: item.tax_rate } : {}),
@@ -359,7 +371,7 @@ function toSavedInvoice(row: InvoiceRow, itemRows: ItemRow[]): SavedInvoice {
   const items = row.status === 'draft' && row.template_id && Array.isArray(invoiceMetadata.draftItems)
     ? invoiceMetadata.draftItems as LineItem[]
     : storedItems
-  const totals = calculateInvoiceTotals(items, String(row.tax_rate), row.currency)
+  const totals = calculateInvoiceTotals(items, String(row.tax_rate), row.currency, details)
   return {
     id: row.id,
     kind: row.kind,
@@ -440,6 +452,13 @@ function createCurrentTables(database: Database.Database): void {
       current_value INTEGER NOT NULL CHECK (current_value >= 0),
       PRIMARY KEY (kind, year)
     );
+    CREATE TABLE IF NOT EXISTS mode_sequences (
+      mode TEXT NOT NULL CHECK (mode IN ('standard', 'templated')),
+      kind TEXT NOT NULL CHECK (kind IN ('proforma', 'commercial')),
+      year INTEGER NOT NULL,
+      current_value INTEGER NOT NULL CHECK (current_value >= 0),
+      PRIMARY KEY (mode, kind, year)
+    );
     CREATE TABLE IF NOT EXISTS business_settings (
       id INTEGER PRIMARY KEY CHECK (id = 1),
       company_name TEXT NOT NULL DEFAULT '',
@@ -452,7 +471,8 @@ function createCurrentTables(database: Database.Database): void {
       tax_rate REAL NOT NULL DEFAULT 0 CHECK (tax_rate >= 0 AND tax_rate <= 100),
       tax_label TEXT NOT NULL DEFAULT 'VAT',
       company_logo TEXT NOT NULL DEFAULT '',
-      company_logo_scale INTEGER NOT NULL DEFAULT 100 CHECK (company_logo_scale BETWEEN 30 AND 300)
+      company_logo_scale INTEGER NOT NULL DEFAULT 100 CHECK (company_logo_scale BETWEEN 30 AND 300),
+      numbering_settings TEXT
     );
     INSERT OR IGNORE INTO business_settings (id) VALUES (1);
     CREATE TABLE IF NOT EXISTS document_defaults (id INTEGER PRIMARY KEY CHECK (id = 1), use_due_date INTEGER NOT NULL DEFAULT 1 CHECK (use_due_date IN (0, 1)), due_days INTEGER NOT NULL DEFAULT 30 CHECK (due_days BETWEEN 0 AND 365), use_valid_until INTEGER NOT NULL DEFAULT 1 CHECK (use_valid_until IN (0, 1)), valid_until_days INTEGER NOT NULL DEFAULT 30 CHECK (valid_until_days BETWEEN 0 AND 365), default_notes TEXT NOT NULL DEFAULT '', apply_default_tax INTEGER NOT NULL DEFAULT 1 CHECK (apply_default_tax IN (0, 1)));
@@ -725,6 +745,7 @@ function initialize(database: Database.Database): void {
     const businessColumns = database.pragma('table_info(business_settings)') as { name: string }[]
     if (!businessColumns.some((column) => column.name === 'company_logo')) database.exec("ALTER TABLE business_settings ADD COLUMN company_logo TEXT NOT NULL DEFAULT ''")
     if (!businessColumns.some((column) => column.name === 'company_logo_scale')) database.exec("ALTER TABLE business_settings ADD COLUMN company_logo_scale INTEGER NOT NULL DEFAULT 100")
+    if (!businessColumns.some((column) => column.name === 'numbering_settings')) database.exec("ALTER TABLE business_settings ADD COLUMN numbering_settings TEXT")
     if (!businessColumns.some((column) => column.name === 'company_phone')) database.exec("ALTER TABLE business_settings ADD COLUMN company_phone TEXT NOT NULL DEFAULT ''")
     if (!businessColumns.some((column) => column.name === 'company_tax_id')) database.exec("ALTER TABLE business_settings ADD COLUMN company_tax_id TEXT NOT NULL DEFAULT ''")
     if (!businessColumns.some((column) => column.name === 'company_registration_number')) database.exec("ALTER TABLE business_settings ADD COLUMN company_registration_number TEXT NOT NULL DEFAULT ''")
@@ -834,6 +855,28 @@ function initialize(database: Database.Database): void {
     }
 
     database.pragma(`user_version = ${schemaVersion}`)
+  }
+  database.exec(`
+    CREATE TABLE IF NOT EXISTS mode_sequences (
+      mode TEXT NOT NULL CHECK (mode IN ('standard', 'templated')),
+      kind TEXT NOT NULL CHECK (kind IN ('proforma', 'commercial')),
+      year INTEGER NOT NULL,
+      current_value INTEGER NOT NULL CHECK (current_value >= 0),
+      PRIMARY KEY (mode, kind, year)
+    );
+  `)
+  const hasModeSeq = database.prepare('SELECT COUNT(*) AS count FROM mode_sequences').get() as { count: number }
+  if (hasModeSeq.count === 0) {
+    const issuedRows = database.prepare('SELECT kind, template_id, invoice_number, issue_date FROM invoices WHERE invoice_number IS NOT NULL').all() as { kind: string; template_id: string | null; invoice_number: string; issue_date: string }[]
+    for (const row of issuedRows) {
+      const mode = row.template_id ? 'templated' : 'standard'
+      const match = /(?:T-)?(?:INV|PF)-(\d{4})-(\d+)/i.exec(row.invoice_number)
+      const year = match ? parseInt(match[1], 10) : new Date(row.issue_date || Date.now()).getFullYear()
+      const num = match ? parseInt(match[2], 10) : 0
+      if (num > 0) {
+        database.prepare('INSERT INTO mode_sequences (mode, kind, year, current_value) VALUES (?, ?, ?, ?) ON CONFLICT(mode, kind, year) DO UPDATE SET current_value = MAX(current_value, excluded.current_value)').run(mode, row.kind, year, num)
+      }
+    }
   }
   migrateTemplateVersions(database)
   migrateInvoiceItemMoneyV15(database)
@@ -979,8 +1022,12 @@ export function createDocumentStore(getUserDataPath: () => string) {
         item.description,
         BigInt(quantityMicros),
         BigInt(unitPriceUnits),
-        item.customColumns || item.unit
-          ? JSON.stringify({ ...(item.customColumns || {}), ...(item.unit ? { __unit: item.unit } : {}) })
+        item.customColumns || item.unit || item.discount
+          ? JSON.stringify({
+              ...(item.customColumns || {}),
+              ...(item.unit ? { __unit: item.unit } : {}),
+              ...(item.discount ? { __discount: item.discount } : {}),
+            })
           : null,
         item.taxTreatment || 'invoice_rate',
         item.taxTreatment === 'custom_rate' ? item.taxRate || '0' : null,
@@ -1050,7 +1097,12 @@ export function createDocumentStore(getUserDataPath: () => string) {
         deliveryTerms: details.deliveryTerms,
         taxLabel: details.taxLabel,
         showCurrencySymbol: details.showCurrencySymbol !== false,
-    showUnitColumn: details.showUnitColumn === true,
+        showUnitColumn: details.showUnitColumn === true,
+        showDiscountColumn: details.showDiscountColumn === true,
+        discountType: details.discountType === 'percent' ? 'percent' : 'fixed',
+        discountValue: details.discountValue || '',
+        shippingAmount: details.shippingAmount || '',
+        amountPaid: details.amountPaid || '',
         ...(status === 'draft' && input.templateId
           ? { draftItems: input.items, draftTaxRate: details.taxRate }
           : {}),
@@ -1075,6 +1127,7 @@ export function createDocumentStore(getUserDataPath: () => string) {
         db.prepare('DELETE FROM invoice_items').run()
         db.prepare('DELETE FROM invoices').run()
         db.prepare('DELETE FROM sequences').run()
+        db.prepare('DELETE FROM mode_sequences').run()
         db.prepare('DELETE FROM document_template_versions').run()
         db.prepare('DELETE FROM document_templates').run()
         db.prepare(`UPDATE business_settings SET
@@ -1145,9 +1198,29 @@ export function createDocumentStore(getUserDataPath: () => string) {
       return { useDueDate: input.useDueDate, dueDays, useValidUntil: input.useValidUntil, validUntilDays, defaultNotes, applyDefaultTax: input.applyDefaultTax }
     },
     getBusinessSettings(): BusinessSettings {
-      const row = getDatabase().prepare('SELECT company_name, company_email, company_phone, company_address, company_tax_id, company_registration_number, currency, tax_rate, tax_label, company_logo, company_logo_scale FROM business_settings WHERE id = 1').get() as {
-        company_name: string; company_email: string; company_phone: string; company_address: string; company_tax_id: string; company_registration_number: string; currency: string; tax_rate: number; tax_label: string; company_logo?: string; company_logo_scale?: number
+      const db = getDatabase()
+      const row = db.prepare('SELECT company_name, company_email, company_phone, company_address, company_tax_id, company_registration_number, currency, tax_rate, tax_label, company_logo, company_logo_scale, numbering_settings FROM business_settings WHERE id = 1').get() as {
+        company_name: string; company_email: string; company_phone: string; company_address: string; company_tax_id: string; company_registration_number: string; currency: string; tax_rate: number; tax_label: string; company_logo?: string; company_logo_scale?: number; numbering_settings?: string | null
       }
+      let numbering: DocumentNumberingSettings = { ...DEFAULT_NUMBERING_SETTINGS }
+      if (row.numbering_settings) {
+        try {
+          const parsed = JSON.parse(row.numbering_settings)
+          if (parsed && typeof parsed === 'object') numbering = { ...numbering, ...parsed }
+        } catch {}
+      }
+
+      const currentYear = new Date().getFullYear()
+      const yearKey = numbering.includeYear ? currentYear : 0
+      const getSeq = (mode: string, kind: string): number => {
+        const seqRow = db.prepare('SELECT current_value FROM mode_sequences WHERE mode = ? AND kind = ? AND year = ?').get(mode, kind, yearKey) as { current_value: number } | undefined
+        return (seqRow?.current_value ?? 0) + 1
+      }
+      numbering.standardInvoiceNext = getSeq('standard', 'commercial')
+      numbering.templatedInvoiceNext = getSeq('templated', 'commercial')
+      numbering.standardProformaNext = getSeq('standard', 'proforma')
+      numbering.templatedProformaNext = getSeq('templated', 'proforma')
+
       return {
         companyName: row.company_name,
         companyEmail: row.company_email,
@@ -1160,6 +1233,7 @@ export function createDocumentStore(getUserDataPath: () => string) {
         taxLabel: row.tax_label || 'VAT',
         companyLogo: row.company_logo || '',
         companyLogoScale: row.company_logo_scale ?? 100,
+        numbering,
       }
     },
 
@@ -1186,8 +1260,36 @@ export function createDocumentStore(getUserDataPath: () => string) {
       if (typeof input.companyLogoScale === 'number' && Number.isFinite(input.companyLogoScale)) {
         companyLogoScale = Math.max(30, Math.min(300, Math.round(input.companyLogoScale)))
       }
-      getDatabase().prepare('UPDATE business_settings SET company_name = ?, company_email = ?, company_phone = ?, company_address = ?, company_tax_id = ?, company_registration_number = ?, currency = ?, tax_rate = ?, tax_label = ?, company_logo = ?, company_logo_scale = ? WHERE id = 1').run(companyName, companyEmail, companyPhone, companyAddress, companyTaxId, companyRegistrationNumber, currency, taxRate, taxLabel, companyLogo, companyLogoScale)
-      return { companyName, companyEmail, companyPhone, companyAddress, companyTaxId, companyRegistrationNumber, currency, taxRate: String(taxRate), taxLabel, companyLogo, companyLogoScale }
+
+      const db = getDatabase()
+      let numbering: DocumentNumberingSettings = { ...DEFAULT_NUMBERING_SETTINGS }
+      if (input.numbering && typeof input.numbering === 'object') {
+        numbering = {
+          standardInvoicePrefix: text(input.numbering.standardInvoicePrefix ?? 'INV', 'Standard invoice prefix', 30),
+          templatedInvoicePrefix: text(input.numbering.templatedInvoicePrefix ?? 'T-INV', 'Templated invoice prefix', 30),
+          standardProformaPrefix: text(input.numbering.standardProformaPrefix ?? 'PF', 'Standard proforma prefix', 30),
+          templatedProformaPrefix: text(input.numbering.templatedProformaPrefix ?? 'T-PF', 'Templated proforma prefix', 30),
+          separator: typeof input.numbering.separator === 'string' ? input.numbering.separator : '-',
+          includeYear: input.numbering.includeYear !== false,
+          paddingDigits: typeof input.numbering.paddingDigits === 'number' ? Math.max(0, Math.min(8, input.numbering.paddingDigits)) : 4,
+        }
+        const currentYear = new Date().getFullYear()
+        const yearKey = numbering.includeYear ? currentYear : 0
+
+        const setNext = (mode: 'standard' | 'templated', kind: 'commercial' | 'proforma', nextVal?: number) => {
+          if (typeof nextVal === 'number' && Number.isInteger(nextVal) && nextVal >= 1) {
+            const targetVal = nextVal - 1
+            db.prepare('INSERT INTO mode_sequences (mode, kind, year, current_value) VALUES (?, ?, ?, ?) ON CONFLICT(mode, kind, year) DO UPDATE SET current_value = ?').run(mode, kind, yearKey, targetVal, targetVal)
+          }
+        }
+        setNext('standard', 'commercial', input.numbering.standardInvoiceNext)
+        setNext('templated', 'commercial', input.numbering.templatedInvoiceNext)
+        setNext('standard', 'proforma', input.numbering.standardProformaNext)
+        setNext('templated', 'proforma', input.numbering.templatedProformaNext)
+      }
+
+      db.prepare('UPDATE business_settings SET company_name = ?, company_email = ?, company_phone = ?, company_address = ?, company_tax_id = ?, company_registration_number = ?, currency = ?, tax_rate = ?, tax_label = ?, company_logo = ?, company_logo_scale = ?, numbering_settings = ? WHERE id = 1').run(companyName, companyEmail, companyPhone, companyAddress, companyTaxId, companyRegistrationNumber, currency, taxRate, taxLabel, companyLogo, companyLogoScale, JSON.stringify(numbering))
+      return { companyName, companyEmail, companyPhone, companyAddress, companyTaxId, companyRegistrationNumber, currency, taxRate: String(taxRate), taxLabel, companyLogo, companyLogoScale, numbering }
     },
 
     async backupTo(destination: string): Promise<void> {
@@ -1463,12 +1565,38 @@ export function createDocumentStore(getUserDataPath: () => string) {
         input.details.issueDate = issueDate
 
         const year = now.getFullYear()
-        db.prepare('INSERT INTO sequences (kind, year, current_value) VALUES (?, ?, 0) ON CONFLICT(kind, year) DO NOTHING').run(input.kind, year)
-        const sequence = db.prepare('SELECT current_value FROM sequences WHERE kind = ? AND year = ?').get(input.kind, year) as { current_value: number }
+        const mode = input.templateId ? 'templated' : 'standard'
+        const bsRow = db.prepare('SELECT numbering_settings FROM business_settings WHERE id = 1').get() as { numbering_settings?: string | null } | undefined
+        let numbering: DocumentNumberingSettings = { ...DEFAULT_NUMBERING_SETTINGS }
+        if (bsRow?.numbering_settings) {
+          try {
+            const parsed = JSON.parse(bsRow.numbering_settings)
+            if (parsed && typeof parsed === 'object') numbering = { ...numbering, ...parsed }
+          } catch {}
+        }
+        const yearKey = numbering.includeYear ? year : 0
+
+        db.prepare('INSERT INTO mode_sequences (mode, kind, year, current_value) VALUES (?, ?, ?, 0) ON CONFLICT(mode, kind, year) DO NOTHING').run(mode, input.kind, yearKey)
+        const sequence = db.prepare('SELECT current_value FROM mode_sequences WHERE mode = ? AND kind = ? AND year = ?').get(mode, input.kind, yearKey) as { current_value: number }
         const next = sequence.current_value + 1
+        db.prepare('UPDATE mode_sequences SET current_value = ? WHERE mode = ? AND kind = ? AND year = ?').run(next, mode, input.kind, yearKey)
+
+        // Keep legacy sequences table updated for backup integrity checks
+        db.prepare('INSERT INTO sequences (kind, year, current_value) VALUES (?, ?, 0) ON CONFLICT(kind, year) DO NOTHING').run(input.kind, year)
         db.prepare('UPDATE sequences SET current_value = ? WHERE kind = ? AND year = ?').run(next, input.kind, year)
-        const prefix = input.kind === 'proforma' ? 'PF' : 'INV'
-        const invoiceNumber = `${prefix}-${year}-${String(next).padStart(4, '0')}`
+
+        let prefix = ''
+        if (input.kind === 'proforma') {
+          prefix = mode === 'templated'
+            ? (numbering.templatedProformaPrefix ?? 'T-PF')
+            : (numbering.standardProformaPrefix ?? 'PF')
+        } else {
+          prefix = mode === 'templated'
+            ? (numbering.templatedInvoicePrefix ?? 'T-INV')
+            : (numbering.standardInvoicePrefix ?? 'INV')
+        }
+
+        const invoiceNumber = formatDocumentNumber(prefix, year, next, numbering)
         return persistInvoice(db, input, 'issued', now, invoiceNumber, now.toISOString())
       })()
     },
