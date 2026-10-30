@@ -1,0 +1,50 @@
+BUSINESS LOGIC — END USER LICENSE AGREEMENT (EULA)
+Copyright © 2026 Point One. All rights reserved.
+
+IMPORTANT: PLEASE READ THIS PROPRIETARY SOFTWARE LICENSE AGREEMENT CAREFULLY 
+BEFORE INSTALLING OR USING "BUSINESS LOGIC" ("THE SOFTWARE"). 
+
+BY INSTALLING, COPYING, OR USING THE SOFTWARE, YOU AGREE TO BE BOUND BY 
+THE TERMS OF THIS AGREEMENT.
+
+1. PROPRIETARY RIGHTS & OWNERSHIP
+Business Logic is proprietary software developed and owned exclusively by Point One. 
+All copyright, trade secrets, intellectual property, source code, visual designs, 
+and detection algorithms are and remain the exclusive property of Point One. 
+This software is licensed, not sold.
+
+2. GRANT OF LICENSE
+Subject to the terms of this Agreement, Point One grants you a non-exclusive, 
+non-transferable, revocable license to install and use the Software solely for your 
+internal business billing, invoicing, and record-keeping operations.
+
+3. RESTRICTIONS
+You may not:
+a. Copy, distribute, rent, lease, sub-license, loan, or resell the Software to any third party.
+b. Reverse engineer, decompile, disassemble, or attempt to extract the source code or 
+   algorithms of the Software.
+c. Remove, alter, or obscure any proprietary notices, labels, or trademarks of Point One.
+d. Use the Software to build a competing invoice or template parsing application.
+
+4. CUSTOMER DATA PRIVACY & OWNERSHIP
+Point One respects your privacy. All invoices, customer records, pricing, and 
+databases created with the Software are stored 100% locally on your computer and 
+belong entirely to you. Point One does not access, transmit, or monetize your customer data.
+
+5. DISCLAIMER OF WARRANTIES
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, 
+INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A 
+PARTICULAR PURPOSE, AND NONINFRINGEMENT.
+
+6. LIMITATION OF LIABILITY
+TO THE MAXIMUM EXTENT PERMITTED BY LAW, IN NO EVENT SHALL POINT ONE BE LIABLE FOR ANY 
+SPECIAL, INCIDENTAL, INDIRECT, OR CONSEQUENTIAL DAMAGES WHATSOEVER (INCLUDING DAMAGES 
+FOR LOSS OF BUSINESS PROFITS, BUSINESS INTERRUPTION, OR LOSS OF BUSINESS INFORMATION) 
+ARISING OUT OF THE USE OF OR INABILITY TO USE THE SOFTWARE.
+
+7. GOVERNING LAW & INQUIRIES
+This Agreement is governed by the laws of your business jurisdiction.
+
+Point One — Proprietary & Confidential
+Website: www.pointonehub.com
+Inquiries & Support: inquiries@pointonehub.com

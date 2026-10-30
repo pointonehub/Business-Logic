@@ -2,6 +2,7 @@
   "name": "point-one-business-logic",
   "version": "0.1.0",
   "private": true,
+  "author": "Point One",
   "description": "Business Logic desktop application — Proprietary software of Point One",
   "main": "./out/main/index.js",
   "scripts": {

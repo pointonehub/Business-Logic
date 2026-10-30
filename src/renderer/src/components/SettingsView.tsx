@@ -27,6 +27,7 @@ export default function SettingsView({
 }: Props) {
   const [logoError, setLogoError] = useState('')
   const [isDraggingLogo, setIsDraggingLogo] = useState(false)
+  const [showFullLicense, setShowFullLicense] = useState(false)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
 
   const currentYear = new Date().getFullYear()
@@ -617,6 +618,105 @@ export default function SettingsView({
               Next issued preview: <strong style={{ color: 'var(--brand-ink)' }}>{formatDocumentNumber(numbering.templatedProformaPrefix, currentYear, numbering.templatedProformaNext ?? 1, numbering)}</strong>
             </div>
           </div>
+        </div>
+      </section>
+
+      {/* Section 05 — Software license & legal notices */}
+      <section className="settings-card">
+        <div className="form-section-heading">
+          <span className="step-number">05</span>
+          <div>
+            <h2>Software license & ownership</h2>
+            <p>Proprietary software license agreement and publisher information.</p>
+          </div>
+        </div>
+
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '14px', gridColumn: '1 / -1' }}>
+          <div style={{ background: '#f8fafc', padding: '12px 14px', borderRadius: '6px', border: '1px solid #e2e8f0' }}>
+            <div style={{ fontSize: '11px', textTransform: 'uppercase', color: '#64748b', fontWeight: 700, letterSpacing: '0.05em' }}>Application</div>
+            <div style={{ fontSize: '14px', fontWeight: 700, color: 'var(--brand-ink)', marginTop: '2px' }}>Business Logic <span style={{ fontSize: '12px', fontWeight: 400, color: '#64748b' }}>(v0.1.0)</span></div>
+          </div>
+
+          <div style={{ background: '#f8fafc', padding: '12px 14px', borderRadius: '6px', border: '1px solid #e2e8f0' }}>
+            <div style={{ fontSize: '11px', textTransform: 'uppercase', color: '#64748b', fontWeight: 700, letterSpacing: '0.05em' }}>Publisher & Owner</div>
+            <div style={{ fontSize: '14px', fontWeight: 700, color: 'var(--brand-ink)', marginTop: '2px' }}>Point One</div>
+          </div>
+
+          <div style={{ background: '#f8fafc', padding: '12px 14px', borderRadius: '6px', border: '1px solid #e2e8f0' }}>
+            <div style={{ fontSize: '11px', textTransform: 'uppercase', color: '#64748b', fontWeight: 700, letterSpacing: '0.05em' }}>Official Website</div>
+            <div style={{ fontSize: '13px', fontWeight: 600, color: 'var(--brand-ink)', marginTop: '2px' }}>www.pointonehub.com</div>
+          </div>
+
+          <div style={{ background: '#f8fafc', padding: '12px 14px', borderRadius: '6px', border: '1px solid #e2e8f0' }}>
+            <div style={{ fontSize: '11px', textTransform: 'uppercase', color: '#64748b', fontWeight: 700, letterSpacing: '0.05em' }}>Inquiries & Support</div>
+            <div style={{ fontSize: '13px', fontWeight: 600, color: 'var(--brand-ink)', marginTop: '2px' }}>inquiries@pointonehub.com</div>
+          </div>
+        </div>
+
+        <div style={{ gridColumn: '1 / -1', marginTop: '12px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+            <span style={{ fontSize: '13px', fontWeight: 600, color: 'var(--brand-ink)' }}>End User License Agreement (EULA)</span>
+            <button
+              type="button"
+              className="ghost-button"
+              style={{ fontSize: '12px', padding: '4px 8px' }}
+              onClick={() => setShowFullLicense(!showFullLicense)}
+            >
+              {showFullLicense ? 'Hide agreement terms ▲' : 'View full agreement terms ▼'}
+            </button>
+          </div>
+
+          {showFullLicense && (
+            <div style={{
+              background: '#f8fafc',
+              border: '1px solid #cbd5e1',
+              borderRadius: '6px',
+              padding: '14px',
+              maxHeight: '260px',
+              overflowY: 'auto',
+              fontSize: '11px',
+              lineHeight: '1.6',
+              fontFamily: 'monospace',
+              color: '#334155',
+              whiteSpace: 'pre-wrap',
+            }}>
+              {`BUSINESS LOGIC — END USER LICENSE AGREEMENT (EULA)
+Copyright © 2026 Point One. All rights reserved.
+
+IMPORTANT: PLEASE READ THIS PROPRIETARY SOFTWARE LICENSE AGREEMENT CAREFULLY BEFORE INSTALLING OR USING "BUSINESS LOGIC" ("THE SOFTWARE").
+
+BY INSTALLING, COPYING, OR USING THE SOFTWARE, YOU AGREE TO BE BOUND BY THE TERMS OF THIS AGREEMENT.
+
+1. PROPRIETARY RIGHTS & OWNERSHIP
+Business Logic is proprietary software developed and owned exclusively by Point One. All copyright, trade secrets, intellectual property, source code, visual designs, and detection algorithms are and remain the exclusive property of Point One. This software is licensed, not sold.
+
+2. GRANT OF LICENSE
+Subject to the terms of this Agreement, Point One grants you a non-exclusive, non-transferable, revocable license to install and use the Software solely for your internal business billing, invoicing, and record-keeping operations.
+
+3. RESTRICTIONS
+You may not:
+a. Copy, distribute, rent, lease, sub-license, loan, or resell the Software to any third party.
+b. Reverse engineer, decompile, disassemble, or attempt to extract the source code or algorithms of the Software.
+c. Remove, alter, or obscure any proprietary notices, labels, or trademarks of Point One.
+d. Use the Software to build a competing invoice or template parsing application.
+
+4. CUSTOMER DATA PRIVACY & OWNERSHIP
+Point One respects your privacy. All invoices, customer records, pricing, and databases created with the Software are stored 100% locally on your computer and belong entirely to you. Point One does not access, transmit, or monetize your customer data.
+
+5. DISCLAIMER OF WARRANTIES
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT.
+
+6. LIMITATION OF LIABILITY
+TO THE MAXIMUM EXTENT PERMITTED BY LAW, IN NO EVENT SHALL POINT ONE BE LIABLE FOR ANY SPECIAL, INCIDENTAL, INDIRECT, OR CONSEQUENTIAL DAMAGES WHATSOEVER (INCLUDING DAMAGES FOR LOSS OF BUSINESS PROFITS, BUSINESS INTERRUPTION, OR LOSS OF BUSINESS INFORMATION) ARISING OUT OF THE USE OF OR INABILITY TO USE THE SOFTWARE.
+
+7. GOVERNING LAW & INQUIRIES
+This Agreement is governed by the laws of your business jurisdiction.
+
+Point One — Proprietary & Confidential
+Website: www.pointonehub.com
+Inquiries & Support: inquiries@pointonehub.com`}
+            </div>
+          )}
         </div>
       </section>
 

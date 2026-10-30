@@ -9,6 +9,7 @@
   "appId": "com.pointone.businesslogic",
   "productName": "Business Logic",
   "copyright": "Copyright © 2026 Point One. All rights reserved. Proprietary software.",
+  "npmRebuild": false,
 
   "directories": {
     "output": "dist",
@@ -50,8 +51,10 @@
       }
     ],
     "icon": "resources/icon.ico",
-    "publisherName": "Point One",
-    "executableName": "Business Logic"
+    "executableName": "Business Logic",
+    "signtoolOptions": {
+      "publisherName": "Point One"
+    }
   },
 
   "nsis": {
@@ -61,7 +64,8 @@
     "createStartMenuShortcut": true,
     "shortcutName": "Business Logic",
     "artifactName": "${productName} Setup ${version}.${ext}",
-    "uninstallDisplayName": "${productName}"
+    "uninstallDisplayName": "${productName}",
+    "license": "resources/license.txt"
   },
 
   "portable": {

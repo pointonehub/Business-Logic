@@ -931,6 +931,7 @@ function hasPlainSqliteHeader(path: string): boolean {
 }
 
 function configureSqlCipher(database: Database.Database, key: string, applyKey: boolean): void {
+  database.pragma('busy_timeout = 5000')
   database.pragma("cipher='sqlcipher'")
   database.pragma('legacy=4')
   if (applyKey) database.pragma(`key=\"x'${key}'\"`)

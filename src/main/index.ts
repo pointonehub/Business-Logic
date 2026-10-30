@@ -249,19 +249,31 @@ async function startLocalRendererServer(): Promise<string> {
   return `http://localhost:${address.port}/`
 }
 
-app.whenReady().then(async () => {
-  if (process.platform === 'win32') {
-    app.setAppUserModelId('com.pointone.businesslogic')
-  }
-  try {
-    const databaseKey = loadOrCreateDatabaseKey(safeStorage, app.getPath('userData'))
-    documents.configureEncryptionKey(databaseKey)
-    documents.initialize()
-  } catch (error) {
-    dialog.showErrorBox('Point One could not protect its database', error instanceof Error ? error.message : 'Secure database initialization failed.')
-    app.quit()
-    return
-  }
+const gotSingleInstanceLock = app.requestSingleInstanceLock()
+
+if (!gotSingleInstanceLock) {
+  app.quit()
+} else {
+  app.on('second-instance', () => {
+    if (mainWindow) {
+      if (mainWindow.isMinimized()) mainWindow.restore()
+      mainWindow.focus()
+    }
+  })
+
+  app.whenReady().then(async () => {
+    if (process.platform === 'win32') {
+      app.setAppUserModelId('com.pointone.businesslogic')
+    }
+    try {
+      const databaseKey = loadOrCreateDatabaseKey(safeStorage, app.getPath('userData'))
+      documents.configureEncryptionKey(databaseKey)
+      documents.initialize()
+    } catch (error) {
+      dialog.showErrorBox('Business Logic could not protect its database', error instanceof Error ? error.message : 'Secure database initialization failed.')
+      app.quit()
+      return
+    }
   try {
     migrateLegacyPdfFolders()
   } catch (error) {
@@ -655,6 +667,7 @@ app.whenReady().then(async () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow(rendererUrl)
   })
 })
+}
 
 app.on('before-quit', () => { rendererServer?.close(); documents.close() })
 
