@@ -33,6 +33,7 @@ export const createLineItem = (): LineItem => ({
   id: `${Date.now()}-${Math.random()}`,
   description: '',
   quantity: '1',
+  unit: '',
   unitPrice: '',
   customColumns: {},
 })
@@ -78,6 +79,7 @@ export function makeInitialDetails(
     customerPhone: '',
     customerAddress: '',
     customerTaxId: '',
+    customerId: '',
     shippingAddress: '',
     purchaseOrderNumber: '',
     invoiceNumber: '',
@@ -91,6 +93,7 @@ export function makeInitialDetails(
     currency: settings.currency,
     taxRate: defaults.applyDefaultTax ? settings.taxRate : '0',
     taxLabel: settings.taxLabel || 'VAT',
+    showUnitColumn: false,
     notes: defaults.defaultNotes,
     showCurrencySymbol: true,
     customFields: {},

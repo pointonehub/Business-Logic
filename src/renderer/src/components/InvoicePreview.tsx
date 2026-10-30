@@ -107,6 +107,7 @@ export function getSlotPreviewValue(
     company_tax_id: details.companyTaxId,
     company_registration_number: details.companyRegistrationNumber,
     customer_name: details.customerName,
+    customer_id: details.customerId || '',
     customer_address: details.customerAddress,
     customer_email: details.customerEmail,
     customer_phone: details.customerPhone,
@@ -271,6 +272,9 @@ export function getColumnPreviewValue(
   if (role === 'quantity') {
     return item.quantity
   }
+  if (role === 'unit') {
+    return item.unit || item.customColumns?.[col.key] || item.customColumns?.[col.id] || ''
+  }
   if (role === 'unit_price') {
     const p = Number(item.unitPrice)
     try { return Number.isFinite(p) ? p.toFixed(getCurrencyFractionDigits(_currency)) : item.unitPrice }
@@ -288,8 +292,6 @@ export function getColumnPreviewValue(
   return item.customColumns?.[col.key] || item.customColumns?.[col.id] || ''
 }
 
-const LEGIBILITY_FLOOR_SCALE = 0.75
-
 function AutoFitTemplateField({
   slot,
   val,
@@ -303,8 +305,7 @@ function AutoFitTemplateField({
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const textRef = useRef<HTMLSpanElement | null>(null)
-  const [scale, setScale] = useState(1)
-  const [isFloorHit, setIsFloorHit] = useState(false)
+  const [isOverflowing, setIsOverflowing] = useState(false)
 
   const isNumeric = isNumericTemplateField(slot)
   const typography = resolveTemplateFieldTypography(slot.typography, isNumeric)
@@ -314,27 +315,14 @@ function AutoFitTemplateField({
     const textEl = textRef.current
     if (!container || !textEl) return
 
-    textEl.style.transform = 'none'
     const availableWidth = container.clientWidth
     const contentWidth = textEl.scrollWidth
 
     if (availableWidth > 0 && contentWidth > availableWidth) {
-      const idealScale = (availableWidth - 2) / contentWidth
-      if (idealScale < LEGIBILITY_FLOOR_SCALE) {
-        // Legibility floor reached: lock scale at floor and allow expansion to the right
-        setScale(LEGIBILITY_FLOOR_SCALE)
-        setIsFloorHit(true)
-        textEl.style.transform = `scale(${LEGIBILITY_FLOOR_SCALE})`
-      } else {
-        // Fits between floor and 1.0: fit cleanly inside box
-        setScale(idealScale)
-        setIsFloorHit(false)
-        textEl.style.transform = `scale(${idealScale})`
-      }
+      // Content exceeds box: expand strictly rightward at full font size without scaling
+      setIsOverflowing(true)
     } else {
-      setScale(1)
-      setIsFloorHit(false)
-      textEl.style.transform = 'none'
+      setIsOverflowing(false)
     }
   }, [
     val,
@@ -345,16 +333,8 @@ function AutoFitTemplateField({
     slot.targetBox.width,
   ])
 
-  // When floor is hit, anchor to the left of the slot box so excess text expands rightward
-  const transformOrigin = isFloorHit
-    ? 'left center'
-    : typography.align === 'center'
-      ? 'center center'
-      : typography.align === 'right'
-        ? 'right center'
-        : 'left center'
-
-  const justifyContent = isFloorHit
+  // When overflowing, anchor to left so excess text extends rightward into margins without scaling down
+  const justifyContent = isOverflowing
     ? 'flex-start'
     : typography.align === 'center'
       ? 'center'
@@ -376,7 +356,7 @@ function AutoFitTemplateField({
         display: 'flex',
         alignItems: 'center',
         justifyContent,
-        overflow: isFloorHit ? 'visible' : 'hidden',
+        overflow: isOverflowing ? 'visible' : 'hidden',
         whiteSpace: 'nowrap',
         fontFamily: 'var(--app-font-family, sans-serif)',
         fontSize: `${typography.fontSize * templatePreviewScale}px`,
@@ -392,8 +372,6 @@ function AutoFitTemplateField({
         style={{
           display: 'inline-block',
           whiteSpace: 'nowrap',
-          transform: scale < 1 ? `scale(${scale})` : undefined,
-          transformOrigin,
         }}
       >
         {val}
@@ -424,6 +402,8 @@ type Props = {
   showAlignmentGuides?: boolean
   interactive?: boolean
 }
+
+const A4_BASE_WIDTH_PX = 794
 
 export default function InvoicePreview({
   details,
@@ -462,11 +442,9 @@ export default function InvoicePreview({
   const templateImageRef = useRef<HTMLImageElement | null>(null)
   const standardPreviewBaseWidthRef = useRef(0)
   const [expandedTemplateSize, setExpandedTemplateSize] = useState<{ width: number; height: number } | null>(null)
-  const [templatePreviewBaseWidth, setTemplatePreviewBaseWidth] = useState(0)
+  const [templateCanvasWidth, setTemplateCanvasWidth] = useState<number>(0)
   const templatePreviewScale =
-    isPreviewExpanded && expandedTemplateSize && templatePreviewBaseWidth > 0
-      ? expandedTemplateSize.width / templatePreviewBaseWidth
-      : 1
+    templateCanvasWidth > 0 ? templateCanvasWidth / A4_BASE_WIDTH_PX : 1
 
   const measureExpandedTemplate = (image: HTMLImageElement) => {
     if (!image.naturalWidth || !image.naturalHeight) return
@@ -514,23 +492,24 @@ export default function InvoicePreview({
   }, [isPreviewExpanded, previewMode])
 
   useLayoutEffect(() => {
-    if (previewMode !== 'template' || isPreviewExpanded) return
+    if (previewMode !== 'template') return
     const image = templateImageRef.current
-    const content = image?.parentElement?.parentElement
-    if (!image || !content) return
+    const canvas = image?.parentElement
+    if (!image || !canvas) return
     const measure = () => {
-      const width = image.getBoundingClientRect().width
-      if (width > 0) setTemplatePreviewBaseWidth((previous) => (previous === width ? previous : width))
+      const width = image.getBoundingClientRect().width || canvas.getBoundingClientRect().width
+      if (width > 0) setTemplateCanvasWidth((previous) => (Math.abs(previous - width) > 1 ? width : previous))
     }
     measure()
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure)
-    observer?.observe(content)
+    observer?.observe(image)
+    observer?.observe(canvas)
     window.addEventListener('resize', measure)
     return () => {
       observer?.disconnect()
       window.removeEventListener('resize', measure)
     }
-  }, [isPreviewExpanded, matchingTemplate?.id, previewMode, templateContent?.id])
+  }, [expandedTemplateSize, isPreviewExpanded, matchingTemplate?.id, previewMode, templateContent?.id])
 
   useLayoutEffect(() => {
     if (previewMode !== 'template' || !isPreviewExpanded) {
@@ -557,10 +536,11 @@ export default function InvoicePreview({
       tableBodyHeight: number,
       rowElements: HTMLElement[],
     ) => {
+      const scale = mode === 'template' && templatePreviewScale > 0 ? templatePreviewScale : 1
       onTableMeasurementsChange?.({
         mode,
-        tableBodyHeight,
-        rowHeights: rowElements.map((row) => row.getBoundingClientRect().height),
+        tableBodyHeight: tableBodyHeight / scale,
+        rowHeights: rowElements.map((row) => row.getBoundingClientRect().height / scale),
         itemsSignature: getTableItemsSignature(items),
       })
     }
@@ -570,6 +550,8 @@ export default function InvoicePreview({
 
     if (previewMode === 'template' && matchingTemplate?.layoutPlan?.tableLayout) {
       const overlay = tableOverlayRef.current
+      const img = templateImageRef.current
+      if (img) observedElements.push(img)
       if (overlay) {
         const rows = Array.from(
           overlay.querySelectorAll<HTMLElement>('.template-live-table-row'),
@@ -620,6 +602,9 @@ export default function InvoicePreview({
     matchingTemplate?.layoutPlan,
     onTableMeasurementsChange,
     previewMode,
+    templateContent,
+    templateLoading,
+    templatePreviewScale,
     totals,
     voidReason,
   ])
@@ -710,6 +695,23 @@ export default function InvoicePreview({
                     className="template-img-view"
                     onLoad={(event) => {
                       if (isPreviewExpanded) measureExpandedTemplate(event.currentTarget)
+                      const imgWidth = event.currentTarget.getBoundingClientRect().width
+                      if (imgWidth > 0) {
+                        setTemplateCanvasWidth(imgWidth)
+                      }
+                      const overlay = tableOverlayRef.current
+                      if (overlay && previewMode === 'template') {
+                        const rows = Array.from(
+                          overlay.querySelectorAll<HTMLElement>('.template-live-table-row'),
+                        )
+                        const scale = imgWidth > 0 ? imgWidth / A4_BASE_WIDTH_PX : 1
+                        onTableMeasurementsChange?.({
+                          mode: 'template',
+                          tableBodyHeight: overlay.clientHeight / scale,
+                          rowHeights: rows.map((r) => r.getBoundingClientRect().height / scale),
+                          itemsSignature: getTableItemsSignature(items),
+                        })
+                      }
                     }}
                     style={{
                       width: '100%',
@@ -903,7 +905,8 @@ export default function InvoicePreview({
                                       overflow: 'hidden',
                                       whiteSpace: 'nowrap',
                                       textOverflow: 'ellipsis',
-                                      textAlign: typography.align,
+                                      textAlign: 'center',
+                                      color: templateTextColor,
                                       fontSize: `${typography.fontSize * templatePreviewScale}px`,
                                       fontWeight: typography.fontWeight,
                                       lineHeight: 1.1,
@@ -1242,6 +1245,7 @@ export default function InvoicePreview({
       <div className="bill-to">
         <span>BILL TO</span>
         <strong>{details.customerName || 'Customer name'}</strong>
+        {details.customerId && <p>Customer ID: {details.customerId}</p>}
         {details.customerAddress && <p>{details.customerAddress}</p>}
         {details.customerEmail && <p>{details.customerEmail}</p>}
         {details.customerPhone && <p>{details.customerPhone}</p>}
@@ -1255,14 +1259,15 @@ export default function InvoicePreview({
       </div>
       </div>
       <div className="invoice-paper-table-area" ref={standardTableAreaRef}>
-      <table className="preview-items" ref={standardTableRef}>
+      <table className={`preview-items ${details.showUnitColumn ? 'has-unit-col' : ''}`} ref={standardTableRef}>
         <thead>
           <tr>
-            <th>DESCRIPTION</th>
-            <th>QTY</th>
-            <th>UNIT PRICE</th>
-            <th>TAX</th>
-            <th>AMOUNT</th>
+            <th style={{ textAlign: 'center' }}>DESCRIPTION</th>
+            <th style={{ textAlign: 'center' }}>QTY</th>
+            {details.showUnitColumn && <th style={{ textAlign: 'center' }}>UNIT</th>}
+            <th style={{ textAlign: 'center' }}>UNIT PRICE</th>
+            <th style={{ textAlign: 'center' }}>TAX</th>
+            <th style={{ textAlign: 'center' }}>AMOUNT</th>
           </tr>
         </thead>
         <tbody>
@@ -1270,6 +1275,7 @@ export default function InvoicePreview({
             <tr key={item.id}>
               <td>{item.description || 'Item description'}</td>
               <td>{item.quantity || '0'}</td>
+              {details.showUnitColumn && <td style={{ textAlign: 'center' }}>{item.unit || '—'}</td>}
               <td>{currencyFormat.format(Number(item.unitPrice) || 0)}</td>
               <td>{getLineTaxRateLabel(item, details.taxRate)}</td>
               <td>

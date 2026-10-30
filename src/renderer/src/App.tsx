@@ -1194,7 +1194,7 @@ export default function App() {
     : null
   const persistedTemplateLayoutPlan = documentMatchingTemplate?.layoutPlan || matchingTemplate?.layoutPlan || null
   const templateIssueIdentity = details
-    ? resolveTemplateIssueIdentity(details, persistedTemplateLayoutPlan)
+    ? resolveTemplateIssueIdentity(details, persistedTemplateLayoutPlan, businessSettings.companyName)
     : null
   const requiresLineItemDescription =
     previewMode !== 'template' || templateHasDescriptionColumn(persistedTemplateLayoutPlan)
@@ -1257,16 +1257,17 @@ export default function App() {
     if (
       previewMode === 'template' &&
       (!templateIssueIdentity ||
-        !templateIssueIdentity.hasCompanyNameSlot ||
         !templateIssueIdentity.hasCustomerNameSlot ||
         templateIssueIdentity.missingCompanyName ||
         templateIssueIdentity.missingCustomerName)
     ) {
-      setStorageError(
-        templateIssueIdentity && (!templateIssueIdentity.hasCompanyNameSlot || !templateIssueIdentity.hasCustomerNameSlot)
-          ? 'Complete the business name and customer name mappings in Templates before issuing this document.'
-          : 'Enter valid business and customer names in the mapped fields before issuing this document.',
-      )
+      if (!templateIssueIdentity?.hasCustomerNameSlot) {
+        setStorageError('Complete the customer name mapping in Templates before issuing this document.')
+      } else if (templateIssueIdentity?.requiresBusinessSettingsSetup) {
+        setStorageError('Set your business name in Settings to issue invoices.')
+      } else {
+        setStorageError('Enter valid business and customer names before issuing this document.')
+      }
       return
     }
     if (
@@ -1281,7 +1282,7 @@ export default function App() {
       const ensuredDetails: InvoiceDetails = {
         ...details,
         companyName: previewMode === 'template'
-          ? templateIssueIdentity!.companyName
+          ? (templateIssueIdentity!.companyName || details.companyName.trim() || businessSettings.companyName.trim() || 'Business')
           : details.companyName.trim() || businessSettings.companyName.trim() || 'Business',
         customerName: previewMode === 'template'
           ? templateIssueIdentity!.customerName
@@ -1373,7 +1374,7 @@ export default function App() {
 
   const canExport = Boolean(
     (previewMode === 'template'
-      ? templateIssueIdentity && templateIssueIdentity.hasCompanyNameSlot && !templateIssueIdentity.missingCompanyName
+      ? templateIssueIdentity && !templateIssueIdentity.missingCompanyName
       : details?.companyName?.trim() || businessSettings.companyName.trim()) &&
       (previewMode === 'template'
         ? templateIssueIdentity && templateIssueIdentity.hasCustomerNameSlot && !templateIssueIdentity.missingCustomerName
@@ -1403,6 +1404,7 @@ export default function App() {
       Object.values(details.customFields || {}).some((value) => value.trim()) ||
       [
         details.customerName,
+        details.customerId || '',
         details.customerEmail,
         details.customerPhone,
         details.customerAddress,
@@ -1486,6 +1488,7 @@ export default function App() {
         }}
         companyLogo={businessSettings.companyLogo}
         companyLogoScale={businessSettings.companyLogoScale}
+        businessCompanyName={businessSettings.companyName}
         onNavigateTemplates={() =>
           void navigateWithSettingsGuard(() => {
             setDocumentKind(null)

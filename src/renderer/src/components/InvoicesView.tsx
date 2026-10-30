@@ -226,8 +226,7 @@ export default function InvoicesView({
       </div>
 
       <footer>
-        POINT ONE - BUSINESS LOGIC <span></span>{' '}
-        <span className="build-label">FOUNDATION BUILD</span>
+        POINT ONE - BUSINESS LOGIC
       </footer>
     </>
   )

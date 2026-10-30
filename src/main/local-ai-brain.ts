@@ -259,12 +259,13 @@ function mapRawRole(raw: string): SemanticSlotRole | null {
 }
 
 function isLikelyTableColumn(text: string): boolean {
-  return /\b(part\s*no|item|description|fitment|qty|quantity|unit\s*price|price|rate|line\s*total|total\s*\(?s\)?)\b/i.test(text)
+  return /\b(part\s*no|item|description|fitment|qty|quantity|uom|unit|unit\s*price|price|rate|line\s*total|total\s*\(?s\)?)\b/i.test(text)
 }
 
 function detectColumnKey(text: string): TableColumnMapping['key'] | null {
   const clean = text.toLowerCase()
   if (/\b(unit\s*price|price|rate|cost)\b/i.test(clean)) return 'unit_price'
+  if (/\b(uom|u\/m|unit\s*of\s*measure|unit|measure)\b/i.test(clean)) return 'unit'
   if (/\b(qty|quantity|hours|hrs)\b/i.test(clean)) return 'quantity'
   if (/\b(part\s*no|item\s*no|sku|code)\b/i.test(clean)) return 'item_no'
   if (/\b(description|fitment|details|service)\b/i.test(clean)) return 'description'

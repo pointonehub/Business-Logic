@@ -123,6 +123,11 @@ const COLUMN_DEFS: ColumnHeaderDef[] = [
     regex: /\b(qty|quantity|hours?|hrs)\b/i,
   },
   {
+    key: 'unit',
+    label: 'Unit',
+    regex: /\b(uom|u\/m|unit\s*of\s*measure|unit|measure)\b/i,
+  },
+  {
     key: 'total',
     label: 'Line Total',
     regex: /\b(total|amount|line\s*total|ext\s*price)\b/i,

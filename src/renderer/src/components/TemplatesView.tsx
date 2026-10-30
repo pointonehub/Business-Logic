@@ -3421,7 +3421,7 @@ export default function TemplatesView({
                       aria-hidden="true"
                     >
                       {gridPreviewLabels && (
-                        <div className="printed-grid-preview-head">
+                        <div className="printed-grid-preview-head" style={{ color: templateTextColor }}>
                           <span>ITEM</span>
                           <span>QTY</span>
                           <span>TOTAL</span>
@@ -3823,6 +3823,7 @@ export default function TemplatesView({
                           >
                             <option value="description">Description</option>
                             <option value="quantity">Quantity (Qty)</option>
+                            <option value="unit">Unit of Measure (UOM)</option>
                             <option value="unit_price">Unit Price / Rate</option>
                             <option value="total">Line Total (Net Value)</option>
                             <option value="tax_rate">Line Tax Rate / Treatment</option>

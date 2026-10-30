@@ -1,7 +1,7 @@
 # Point One Business Logic — Official Application Guide
 
 **Status:** Authoritative product, workflow, architecture, and operating guide  
-**Last reviewed:** 27 October 2026
+**Last reviewed:** 29 October 2026
 
 This guide describes the application as implemented in this repository. It is the source of truth for supported workflows, document behavior, data handling, security boundaries, and known limitations. The repository README is a short entry point; when its summary differs from this guide, follow this guide and update the summary.
 
@@ -44,9 +44,15 @@ Templates whose stationery has no printed table can also add an optional **Print
 
 The template-level **Text color** setting lives in **Builder Tools**. Choose Ink, Black, or Slate; one selection controls mapped field text, table cell text, and the optional printed table lines together.
 
-Each mapped field and table column also has its own typography controls for font size, weight, and horizontal alignment. Select a field to edit them in its popover. For table columns, open **Configure Line Items Table** and use the **Aa** button on a column row. Size ranges from 8 to 18 px in half-step increments; weight offers Regular, Medium, Semibold, and Bold; alignment offers Left, Center, and Right. Defaults preserve the standard appearance: mapped fields use 11 px semibold text, and table columns use 10.5 px medium text with numeric columns right-aligned. Untouched alignment keeps adapting to a column's role, and **Reset** returns a field or column to its default typography. Custom typography is preserved when AI remaps fields or table columns are re-detected, and it appears in the live preview, history preview, and PDF export.
+Each mapped field and table column also has its own typography controls for font size, weight, and horizontal alignment. Select a field to edit them in its popover. For table columns, open **Configure Line Items Table** and use the **Aa** button on a column row. Size ranges from 8 to 18 px in half-step increments; weight offers Regular, Medium, Semibold, and Bold; alignment offers Left, Center, and Right. Defaults preserve standard professional appearance: mapped fields default to 11 px semibold text with numeric and monetary fields right-aligned, and table columns use 10.5 px medium text with numeric columns right-aligned. Untouched alignment keeps adapting to a field or column's role, and **Reset** returns a field or column to its default typography. Custom typography is preserved when AI remaps fields or table columns are re-detected, and it appears in the live preview, history preview, and PDF export.
 
-Before issuing a templated document, the layout must include mapped business-name and bill-to customer-name fields, and those fields must contain usable names. The application does not invent a location for unmapped names. Line descriptions are required when the saved table layout has a semantic Description column; a template without that column may issue without descriptions.
+When text or numbers in a mapped field exceed the width of its drawn stationery box, the application avoids scaling down the text to maintain complete typographic consistency, visual hierarchy, and crisp font rendering. Instead, the field preserves its configured font size and weight (e.g. 11 px semibold) and expands strictly rightward into the open document margin (`overflow: visible`), anchored to the left of the box. This prevents characters from scaling into smaller or mismatched font sizes across adjacent fields while guaranteeing numbers never expand leftward over pre-printed artwork or labels.
+
+Before issuing a templated document, the layout must include a mapped bill-to customer-name field with a usable name. For business branding, the system handles two distinct workflows:
+- **Pre-printed stationery (unmapped business name)**: When uploaded stationery already contains pre-printed company logos, letterhead titles, or contact headers, drawing a separate business-name box on the artwork is unnecessary. The application leaves that area clean (printing nothing over the artwork) and automatically resolves the business name from **Settings > Business Profile** for database records, search indexing, sequential numbering, and document metadata. If the business name has not yet been configured in Settings, an inline warning banner directs the user to **[Open Settings]** to set it before issuing.
+- **Drawn business-name field (plain paper or unbranded stationery)**: If the user draws a text box on the stationery and maps it to the Business Name role, the invoice editor automatically displays an editable **Business Name** field under **Invoice Fields**. The field pre-populates with the company name from Business Profile as a convenient default, can be edited or overridden per invoice, and renders directly onto the document preview and exported PDF at the saved coordinates using its configured typography and auto-fit rules.
+
+Line descriptions are required when the saved table layout has a semantic Description column; a template without that column may issue without descriptions.
 
 The document keeps a snapshot of its template version and layout. Later template edits therefore do not silently remap an existing document. Templated drafts can be saved with partial details when they contain user-entered content, and restored later. Saving a draft does not assign an official number. An overflowing templated draft may be retained, but its content must fit before it can be issued.
 
@@ -63,7 +69,7 @@ The document keeps a snapshot of its template version and layout. Later template
 
 Issuing assigns an official sequential number for the document type and year. Invoice and pro forma sequences are separate. Issuing also locks the document. The main process validates the data again before writing the issued record, rather than relying only on disabled buttons in the screen.
 
-The main issue path checks business and customer names, line-item count and values, numeric limits, tax values, and the template’s saved mapping and fit rules. Commercial invoices require a supply date. Standard documents require descriptions; templated documents require descriptions only when their saved table mapping includes a Description column. Templated documents also require the business-name and bill-to customer-name mappings and meaningful values. Placeholder names such as “Business,” “Customer,” and “Assigned when issued” are not valid issued names.
+The main issue path checks business and customer names, line-item count and values, numeric limits, tax values, and the template’s saved mapping and fit rules. Commercial invoices require a supply date. Standard documents require descriptions; templated documents require descriptions only when their saved table mapping includes a Description column. Templated documents require a bill-to customer-name mapping, and require a valid business name resolved either from a mapped stationery box or from Business Profile settings. Placeholder names such as “Business,” “Customer,” and “Assigned when issued” are not valid issued names.
 
 The issue operation is transactional: the number sequence and issued document are written together. Repeating an issue request for a document already issued returns that document instead of assigning another number. A voided document cannot be re-issued.
 
@@ -81,9 +87,15 @@ The Standard form supports business and customer names, contact information, fre
 
 Template text fields can be mapped to manual values, app-filled business/customer details and dates, invoice references, payment or delivery information, notes, or supported calculations. Calculations include subtotal, tax, tax rate, and total. Table columns can represent descriptions, quantities, unit prices, line totals, tax values, item numbers, or custom text. Calculated table roles are populated by the application; custom text columns remain user-entered.
 
+#### Business Name Resolution in Templates
+- **When Business Name is explicitly mapped as a drawn slot**: An editable input field is generated in the document form under **Invoice Fields**, pre-populated with the company name from **Settings > Business Profile** as a default. Users can edit or customize this name for the specific invoice. The entered text is printed directly onto that drawn stationery box in the live preview and exported PDF.
+- **When Business Name is left unmapped**: Designed for official stationery where company branding or letterhead artwork is already pre-printed. No duplicate text is printed over the artwork, and the system automatically inherits the business name from **Settings** for database persistence, search indexing, and document numbering. If the business name is not set in Settings, an inline banner prompts the user to open Settings.
+
 ### Amounts and tax
 
-Shared calculation code is used by the preview and the main process. Amounts are calculated with fixed-precision integer arithmetic at the currency’s supported decimal precision. Quantity, unit price, line amount, tax rate, and invoice total have explicit supported limits; malformed values and unsupported currencies are rejected. The application currently accepts up to 100 line items per document.
+Shared calculation code is used by the preview and the main process. Amounts are calculated with fixed-precision integer arithmetic at the currency’s supported decimal precision using native high-precision integer math (`BigInt`). Unit prices, line totals, and invoice totals support values up to 999 billion (`999,999,999,999.99`), allowing large multi-billion transactions (e.g. in NGN, JPY) to compute smoothly without overflow or precision loss. Malformed values and unsupported currencies are rejected. The application currently accepts up to 100 line items per document.
+
+In **Pricing options**, users can also toggle **Show currency symbol** on or off. When enabled (default), amounts format with the full currency code or symbol (e.g. `NGN 172,200.00`). When disabled, amounts format as clean numbers only (e.g. `172,200.00`), saving horizontal width on stationery that already contains pre-printed currency column headings.
 
 Each line can use one of four tax treatments:
 

@@ -98,6 +98,7 @@ export type TemplateSlotMapping = {
 export type TableColumnRole =
   | 'description'
   | 'quantity'
+  | 'unit'
   | 'unit_price'
   | 'total'
   | 'tax_rate'
@@ -154,6 +155,14 @@ export function inferTableColumnRole(label: string, key?: string): TableColumnRo
     text.includes('tariff')
   ) {
     return 'unit_price'
+  }
+
+  // Unit of Measure (UOM)
+  if (
+    /\b(uom|u\/m|unit of measure|measure)\b/i.test(text) ||
+    (/\bunit\b/i.test(text) && !text.includes('price') && !text.includes('rate') && !text.includes('cost'))
+  ) {
+    return 'unit'
   }
 
   // Quantity / Hours / Units / Count
@@ -299,9 +308,11 @@ export function isNumericTemplateColumn(
 export function resolveTemplateColumnTypography(
   column: TableColumnMapping,
 ): ResolvedTemplateTypography {
+  const role = column.role || inferTableColumnRole(column.label, column.key)
+  const defaultAlign = role === 'unit' ? 'center' : (isNumericTemplateColumn(column) ? 'right' : 'left')
   return resolveTemplateTypography(column.typography, {
     ...DEFAULT_TEMPLATE_COLUMN_TYPOGRAPHY,
-    align: isNumericTemplateColumn(column) ? 'right' : 'left',
+    align: defaultAlign,
   })
 }
 
@@ -468,6 +479,7 @@ export type LineItem = {
   id: string
   description: string
   quantity: string
+  unit?: string
   unitPrice: string
   taxTreatment?: 'invoice_rate' | 'custom_rate' | 'zero_rated' | 'exempt'
   taxRate?: string
@@ -495,6 +507,7 @@ export type InvoiceDetails = {
   customerPhone: string
   customerAddress: string
   customerTaxId: string
+  customerId?: string
   shippingName?: string
   shippingPhone?: string
   shippingEmail?: string
@@ -513,6 +526,7 @@ export type InvoiceDetails = {
   taxLabel: string
   notes: string
   showCurrencySymbol?: boolean
+  showUnitColumn?: boolean
   customFields?: Record<string, string>
 }
 
@@ -523,12 +537,14 @@ export type TemplateIssueIdentity = {
   hasCustomerNameSlot: boolean
   missingCompanyName: boolean
   missingCustomerName: boolean
+  requiresBusinessSettingsSetup: boolean
 }
 
 /** Resolve the two names required to issue a templated document from its mapped fields. */
 export function resolveTemplateIssueIdentity(
   details: Pick<InvoiceDetails, 'companyName' | 'customerName' | 'customFields'>,
   layoutPlan?: TemplateLayoutPlan | null,
+  businessCompanyNameFallback?: string,
 ): TemplateIssueIdentity {
   const slots = layoutPlan?.slots || []
   const isShipTo = (slot: TemplateSlotMapping) =>
@@ -561,15 +577,23 @@ export function resolveTemplateIssueIdentity(
     }
     return ''
   }
-  const companyName = mappedValue(companySlots, details.companyName)
+  const resolvedFallbackCompanyName = meaningful(details.companyName) || meaningful(businessCompanyNameFallback)
+  const companyName = mappedValue(companySlots, resolvedFallbackCompanyName)
   const customerName = mappedValue(customerSlots, details.customerName)
+  const hasCompanyNameSlot = companySlots.length > 0
+  const hasCustomerNameSlot = customerSlots.length > 0
+  const missingCompanyName = !companyName
+  const missingCustomerName = !customerName
+  const requiresBusinessSettingsSetup = !hasCompanyNameSlot && missingCompanyName
+
   return {
     companyName,
     customerName,
-    hasCompanyNameSlot: companySlots.length > 0,
-    hasCustomerNameSlot: customerSlots.length > 0,
-    missingCompanyName: !companyName,
-    missingCustomerName: !customerName,
+    hasCompanyNameSlot,
+    hasCustomerNameSlot,
+    missingCompanyName,
+    missingCustomerName,
+    requiresBusinessSettingsSetup,
   }
 }
 

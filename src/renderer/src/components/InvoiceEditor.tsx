@@ -108,6 +108,7 @@ type Props = {
   onNavigateTemplates: () => void
   companyLogo?: string
   companyLogoScale?: number
+  businessCompanyName?: string
   // Handlers
   updateDetails: (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => void
   updateItem: (id: string, field: keyof Omit<LineItem, 'id'>, value: string) => void
@@ -163,6 +164,7 @@ export default function InvoiceEditor({
   onNavigateTemplates,
   companyLogo,
   companyLogoScale,
+  businessCompanyName,
   updateDetails,
   updateItem,
   setItems,
@@ -212,6 +214,7 @@ export default function InvoiceEditor({
   const templateIssueIdentity = resolveTemplateIssueIdentity(
     details,
     matchingTemplate?.layoutPlan,
+    businessCompanyName,
   )
   const requiresLineItemDescription =
     previewMode !== 'template' || templateHasDescriptionColumn(matchingTemplate?.layoutPlan)
@@ -504,6 +507,7 @@ export default function InvoiceEditor({
       company_tax_id: details.companyTaxId,
       company_registration_number: details.companyRegistrationNumber,
       customer_name: details.customerName,
+      customer_id: details.customerId || '',
       customer_address: details.customerAddress,
       customer_email: details.customerEmail,
       customer_phone: details.customerPhone,
@@ -632,6 +636,8 @@ export default function InvoiceEditor({
           next.customerPhone = value
         } else if (role === 'customer_tax_id') {
           next.customerTaxId = value
+        } else if (role === 'customer_id' || label.includes('customer id') || label.includes('client id')) {
+          next.customerId = value
         } else if (role === 'company_name' || label.includes('company name')) {
           next.companyName = value
         } else if (role === 'company_email') {
@@ -1081,7 +1087,7 @@ export default function InvoiceEditor({
                                 <span
                                   key={col.id}
                                   style={{
-                                    textAlign: isNumeric ? 'right' : 'left',
+                                    textAlign: 'center',
                                     overflow: 'hidden',
                                     textOverflow: 'ellipsis',
                                     whiteSpace: 'nowrap',
@@ -1143,6 +1149,21 @@ export default function InvoiceEditor({
                                       step="0.000001"
                                       value={item.quantity}
                                       onChange={(e) => updateTemplateItem(item.id, 'quantity', e.target.value)}
+                                    />
+                                  )
+                                }
+                                if (role === 'unit') {
+                                  return (
+                                    <input
+                                      key={col.id}
+                                      type="text"
+                                      value={item.unit || item.customColumns?.[col.key] || item.customColumns?.[col.id] || ''}
+                                      onChange={(e) => {
+                                        updateTemplateItem(item.id, 'unit', e.target.value)
+                                        updateTemplateCustomColumn(item.id, col.key, col.id, e.target.value)
+                                      }}
+                                      placeholder={col.label || 'pcs, kg...'}
+                                      style={{ textAlign: 'center' }}
                                     />
                                   )
                                 }
@@ -1216,19 +1237,33 @@ export default function InvoiceEditor({
                     ) : (
                       <>
                         <div
-                          className="items-label-row"
+                          className={`items-label-row ${details.showUnitColumn ? 'has-unit-col' : ''}`}
                           onClick={() => setIsTableEnlarged(true)}
-                          style={{ cursor: 'pointer' }}
+                          style={{
+                            cursor: 'pointer',
+                            gridTemplateColumns: details.showUnitColumn
+                              ? 'minmax(120px, 1fr) 54px 54px 88px 24px'
+                              : 'minmax(120px, 1fr) 54px 88px 24px',
+                          }}
                           title="Click header to enlarge table view"
                         >
-                          <span>Description</span>
-                          <span>Qty</span>
-                          <span>Unit price</span>
+                          <span style={{ textAlign: 'center' }}>Description</span>
+                          <span style={{ textAlign: 'center' }}>Qty</span>
+                          {details.showUnitColumn && <span style={{ textAlign: 'center' }}>Unit</span>}
+                          <span style={{ textAlign: 'center' }}>Unit price</span>
                           <span />
                         </div>
                         <div className="line-item-list">
                           {items.map((item) => (
-                            <div className="line-item-input" key={item.id}>
+                            <div
+                              className={`line-item-input ${details.showUnitColumn ? 'has-unit-col' : ''}`}
+                              key={item.id}
+                              style={{
+                                gridTemplateColumns: details.showUnitColumn
+                                  ? 'minmax(120px, 1fr) 54px 54px 88px 24px'
+                                  : 'minmax(120px, 1fr) 54px 88px 24px',
+                              }}
+                            >
                               <textarea
                                 aria-label="Item description"
                                 rows={1}
@@ -1252,6 +1287,16 @@ export default function InvoiceEditor({
                                 value={item.quantity}
                                 onChange={(event) => updateTemplateItem(item.id, 'quantity', event.target.value)}
                               />
+                              {details.showUnitColumn && (
+                                <input
+                                  aria-label="Unit of measure"
+                                  type="text"
+                                  value={item.unit || ''}
+                                  onChange={(event) => updateTemplateItem(item.id, 'unit', event.target.value)}
+                                  placeholder="pcs, kg"
+                                  style={{ textAlign: 'center' }}
+                                />
+                              )}
                               <input
                                 aria-label="Unit price"
                                 type="number"
@@ -1391,6 +1436,34 @@ export default function InvoiceEditor({
                         />
                         <span style={{ fontWeight: 600 }}>Show currency symbol</span>
                       </label>
+                      <label
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '8px',
+                          cursor: 'pointer',
+                          fontSize: '12px',
+                          color: 'var(--brand-ink)',
+                        }}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={details.showUnitColumn === true}
+                          style={{
+                            accentColor: 'var(--brand-accent)',
+                            width: '16px',
+                            height: '16px',
+                            cursor: 'pointer',
+                            margin: 0,
+                          }}
+                          onChange={(e) => {
+                            const checked = e.target.checked
+                            setDetails((curr) => (curr ? { ...curr, showUnitColumn: checked } : curr))
+                            setIsDirty(true)
+                          }}
+                        />
+                        <span style={{ fontWeight: 600 }}>Show Unit of Measure (UOM) column</span>
+                      </label>
                     </div>
                   </section>
                 </>
@@ -1524,6 +1597,15 @@ export default function InvoiceEditor({
                         placeholder="Customer tax identification number"
                       />
                     </label>
+                    <label className="field">
+                      Customer ID / Account # (optional)
+                      <input
+                        name="customerId"
+                        value={details.customerId || ''}
+                        onChange={updateDetails}
+                        placeholder="e.g. CUST-104 or leave blank"
+                      />
+                    </label>
                     <label className="field full-field">
                       Ship to address (if different)
                       <textarea
@@ -1538,22 +1620,69 @@ export default function InvoiceEditor({
 
                   {/* Section 03 — Items and pricing */}
                   <section className="form-card">
-                    <div className="form-section-heading">
-                      <span className="step-number">03</span>
-                      <div>
-                        <h2>Items and pricing</h2>
-                        <p>Amounts are calculated by the app.</p>
+                    <div className="form-section-heading" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                        <span className="step-number">03</span>
+                        <div>
+                          <h2>Items and pricing</h2>
+                          <p>Amounts are calculated by the app.</p>
+                        </div>
                       </div>
+                      <label
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '8px',
+                          cursor: 'pointer',
+                          fontSize: '12.5px',
+                          color: 'var(--brand-ink)',
+                          userSelect: 'none',
+                        }}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={details.showUnitColumn === true}
+                          style={{
+                            accentColor: 'var(--brand-accent)',
+                            width: '16px',
+                            height: '16px',
+                            cursor: 'pointer',
+                            margin: 0,
+                          }}
+                          onChange={(e) => {
+                            const checked = e.target.checked
+                            setDetails((curr) => (curr ? { ...curr, showUnitColumn: checked } : curr))
+                            setIsDirty(true)
+                          }}
+                        />
+                        <span style={{ fontWeight: 600 }}>Show Unit of Measure (UOM)</span>
+                      </label>
                     </div>
-                    <div className="items-label-row">
-                      <span>Description</span>
-                      <span>Qty</span>
-                      <span>Unit price</span>
+                    <div
+                      className={`items-label-row ${details.showUnitColumn ? 'has-unit-col' : ''}`}
+                      style={{
+                        gridTemplateColumns: details.showUnitColumn
+                          ? 'minmax(120px, 1fr) 54px 54px 88px 24px'
+                          : 'minmax(120px, 1fr) 54px 88px 24px',
+                      }}
+                    >
+                      <span style={{ textAlign: 'center' }}>Description</span>
+                      <span style={{ textAlign: 'center' }}>Qty</span>
+                      {details.showUnitColumn && <span style={{ textAlign: 'center' }}>Unit</span>}
+                      <span style={{ textAlign: 'center' }}>Unit price</span>
                       <span />
                     </div>
                     <div className="line-item-list">
                       {items.map((item) => (
-                        <div className="line-item-input" key={item.id}>
+                        <div
+                          className={`line-item-input ${details.showUnitColumn ? 'has-unit-col' : ''}`}
+                          key={item.id}
+                          style={{
+                            gridTemplateColumns: details.showUnitColumn
+                              ? 'minmax(120px, 1fr) 54px 54px 88px 24px'
+                              : 'minmax(120px, 1fr) 54px 88px 24px',
+                          }}
+                        >
                           <textarea
                             className="line-item-description"
                             aria-label="Item description"
@@ -1571,6 +1700,16 @@ export default function InvoiceEditor({
                             value={item.quantity}
                             onChange={(event) => updateTemplateItem(item.id, 'quantity', event.target.value)}
                           />
+                          {details.showUnitColumn && (
+                            <input
+                              aria-label="Unit of measure"
+                              type="text"
+                              value={item.unit || ''}
+                              onChange={(event) => updateTemplateItem(item.id, 'unit', event.target.value)}
+                              placeholder="kg, hrs..."
+                              style={{ textAlign: 'center' }}
+                            />
+                          )}
                           <input
                             aria-label="Unit price"
                             type="number"
@@ -2014,7 +2153,7 @@ export default function InvoiceEditor({
                                   <div
                                     key={`enlarged-hdr-${col.id}`}
                                     style={{
-                                      textAlign: isNumeric ? 'right' : 'left',
+                                      textAlign: 'center',
                                       display: 'flex',
                                       flexDirection: 'column',
                                       gap: '2px',
@@ -2093,6 +2232,21 @@ export default function InvoiceEditor({
                                         />
                                       )
                                     }
+                                    if (role === 'unit') {
+                                      return (
+                                        <input
+                                          key={`enlarged-${col.id}`}
+                                          type="text"
+                                          value={item.unit || item.customColumns?.[col.key] || item.customColumns?.[col.id] || ''}
+                                          onChange={(e) => {
+                                            updateTemplateItem(item.id, 'unit', e.target.value)
+                                            updateTemplateCustomColumn(item.id, col.key, col.id, e.target.value)
+                                          }}
+                                          placeholder={col.label || 'pcs, kg...'}
+                                          style={{ textAlign: 'center' }}
+                                        />
+                                      )
+                                    }
                                     if (role === 'unit_price') {
                                       return (
                                         <input
@@ -2165,13 +2319,18 @@ export default function InvoiceEditor({
                             <div
                               className="enlarged-grid-header"
                               style={{
-                                gridTemplateColumns: 'minmax(280px, 3fr) minmax(90px, 1fr) minmax(130px, 1.2fr) minmax(130px, 1.2fr) 44px',
+                                gridTemplateColumns: details.showUnitColumn
+                                  ? 'minmax(240px, 3fr) minmax(80px, 1fr) minmax(80px, 1fr) minmax(110px, 1.2fr) minmax(110px, 1.2fr) 44px'
+                                  : 'minmax(280px, 3fr) minmax(90px, 1fr) minmax(130px, 1.2fr) minmax(130px, 1.2fr) 44px',
                               }}
                             >
-                              <span style={{ fontWeight: 700, fontSize: '12px', color: '#1e293b' }}>DESCRIPTION</span>
-                              <span style={{ fontWeight: 700, fontSize: '12px', color: '#1e293b', textAlign: 'right' }}>QTY</span>
-                              <span style={{ fontWeight: 700, fontSize: '12px', color: '#1e293b', textAlign: 'right' }}>UNIT PRICE</span>
-                              <span style={{ fontWeight: 700, fontSize: '12px', color: '#1e293b', textAlign: 'right' }}>TOTAL</span>
+                              <span style={{ fontWeight: 700, fontSize: '12px', color: '#1e293b', textAlign: 'center' }}>DESCRIPTION</span>
+                              <span style={{ fontWeight: 700, fontSize: '12px', color: '#1e293b', textAlign: 'center' }}>QTY</span>
+                              {details.showUnitColumn && (
+                                <span style={{ fontWeight: 700, fontSize: '12px', color: '#1e293b', textAlign: 'center' }}>UNIT</span>
+                              )}
+                              <span style={{ fontWeight: 700, fontSize: '12px', color: '#1e293b', textAlign: 'center' }}>UNIT PRICE</span>
+                              <span style={{ fontWeight: 700, fontSize: '12px', color: '#1e293b', textAlign: 'center' }}>TOTAL</span>
                               <span style={{ width: '36px' }} />
                             </div>
 
@@ -2183,7 +2342,7 @@ export default function InvoiceEditor({
                                     className="enlarged-grid-row"
                                     key={`enlarged-std-${item.id}`}
                                     style={{
-                                      gridTemplateColumns: 'minmax(280px, 3fr) minmax(90px, 1fr) minmax(130px, 1.2fr) minmax(130px, 1.2fr) 44px',
+                                      gridTemplateColumns: details.showUnitColumn ? 'minmax(240px, 3fr) minmax(80px, 1fr) minmax(80px, 1fr) minmax(110px, 1.2fr) minmax(110px, 1.2fr) 44px' : 'minmax(280px, 3fr) minmax(90px, 1fr) minmax(130px, 1.2fr) minmax(130px, 1.2fr) 44px',
                                     }}
                                   >
                                     <textarea
@@ -2208,6 +2367,15 @@ export default function InvoiceEditor({
                                       onChange={(e) => updateTemplateItem(item.id, 'quantity', e.target.value)}
                                       style={{ textAlign: 'right' }}
                                     />
+                                    {details.showUnitColumn && (
+                                      <input
+                                        type="text"
+                                        value={item.unit || ''}
+                                        onChange={(e) => updateTemplateItem(item.id, 'unit', e.target.value)}
+                                        placeholder="pcs, kg..."
+                                        style={{ textAlign: 'center' }}
+                                      />
+                                    )}
                                     <input
                                       type="number"
                                       min="0"

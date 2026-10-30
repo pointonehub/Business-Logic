@@ -168,6 +168,7 @@ function normalizeInput(
     customerPhone: text(details.customerPhone ?? '', 'Customer phone', 40),
     customerAddress: text(details.customerAddress, 'Customer address', 500),
     customerTaxId: text(details.customerTaxId ?? '', 'Customer tax ID', 80),
+    customerId: text(details.customerId ?? '', 'Customer ID', 80),
     shippingName: text(details.shippingName ?? '', 'Shipping name', 200),
     shippingPhone: text(details.shippingPhone ?? '', 'Shipping phone', 40),
     shippingEmail: text(details.shippingEmail ?? '', 'Shipping email', 254),
@@ -186,6 +187,7 @@ function normalizeInput(
     taxLabel: text(details.taxLabel ?? 'VAT', 'Tax label', 40),
     notes: text(details.notes, 'Notes', 2000),
     showCurrencySymbol: details.showCurrencySymbol !== false,
+    showUnitColumn: details.showUnitColumn === true,
     customFields,
   }
   if (!isPartialTemplateDraft) {
@@ -309,6 +311,7 @@ function toSavedInvoice(row: InvoiceRow, itemRows: ItemRow[]): SavedInvoice {
     customerPhone: invoiceMetadata.customerPhone || '',
     customerAddress: row.customer_address,
     customerTaxId: invoiceMetadata.customerTaxId || '',
+    customerId: invoiceMetadata.customerId || '',
     shippingName: invoiceMetadata.shippingName || '',
     shippingPhone: invoiceMetadata.shippingPhone || '',
     shippingEmail: invoiceMetadata.shippingEmail || '',
@@ -329,6 +332,7 @@ function toSavedInvoice(row: InvoiceRow, itemRows: ItemRow[]): SavedInvoice {
     taxLabel: invoiceMetadata.taxLabel || 'VAT',
     notes: row.notes,
     showCurrencySymbol: invoiceMetadata.showCurrencySymbol !== false,
+    showUnitColumn: invoiceMetadata.showUnitColumn === true,
     ...(customFields ? { customFields } : {}),
   }
   const storedItems = itemRows.map((item): LineItem => {
@@ -340,10 +344,12 @@ function toSavedInvoice(row: InvoiceRow, itemRows: ItemRow[]): SavedInvoice {
         customColumns = undefined
       }
     }
+    const unit = customColumns?.__unit || customColumns?.unit || customColumns?.uom || undefined
     return {
       id: item.id,
       description: item.description,
       quantity: quantityMicrosToString(item.quantity_micros),
+      ...(unit ? { unit } : {}),
       unitPrice: moneyUnitsToString(item.unit_price_units, row.currency),
       taxTreatment: (item.tax_treatment || 'invoice_rate') as LineItem['taxTreatment'],
       ...(item.tax_rate !== null && item.tax_rate !== undefined ? { taxRate: item.tax_rate } : {}),
@@ -973,7 +979,9 @@ export function createDocumentStore(getUserDataPath: () => string) {
         item.description,
         BigInt(quantityMicros),
         BigInt(unitPriceUnits),
-        item.customColumns ? JSON.stringify(item.customColumns) : null,
+        item.customColumns || item.unit
+          ? JSON.stringify({ ...(item.customColumns || {}), ...(item.unit ? { __unit: item.unit } : {}) })
+          : null,
         item.taxTreatment || 'invoice_rate',
         item.taxTreatment === 'custom_rate' ? item.taxRate || '0' : null,
       )
@@ -1030,6 +1038,7 @@ export function createDocumentStore(getUserDataPath: () => string) {
         companyRegistrationNumber: details.companyRegistrationNumber,
         customerPhone: details.customerPhone,
         customerTaxId: details.customerTaxId,
+        customerId: details.customerId || '',
         shippingName: details.shippingName,
         shippingPhone: details.shippingPhone,
         shippingEmail: details.shippingEmail,
@@ -1041,6 +1050,7 @@ export function createDocumentStore(getUserDataPath: () => string) {
         deliveryTerms: details.deliveryTerms,
         taxLabel: details.taxLabel,
         showCurrencySymbol: details.showCurrencySymbol !== false,
+    showUnitColumn: details.showUnitColumn === true,
         ...(status === 'draft' && input.templateId
           ? { draftItems: input.items, draftTaxRate: details.taxRate }
           : {}),
@@ -1398,24 +1408,30 @@ export function createDocumentStore(getUserDataPath: () => string) {
           const rawCustomFields = rawDetails?.customFields && typeof rawDetails.customFields === 'object'
             ? Object.fromEntries(Object.entries(rawDetails.customFields).filter((entry): entry is [string, string] => typeof entry[1] === 'string'))
             : undefined
+
+          let fallbackCompanyName = typeof rawDetails?.companyName === 'string' ? rawDetails.companyName : ''
+          if (!fallbackCompanyName.trim()) {
+            const settings = getDatabase().prepare('SELECT company_name FROM business_settings WHERE id = 1').get() as { company_name?: string } | undefined
+            fallbackCompanyName = settings?.company_name || ''
+          }
+
           const identity = resolveTemplateIssueIdentity({
-            companyName: typeof rawDetails?.companyName === 'string' ? rawDetails.companyName : '',
+            companyName: fallbackCompanyName,
             customerName: typeof rawDetails?.customerName === 'string' ? rawDetails.customerName : '',
             customFields: rawCustomFields,
           }, templateLayoutPlan)
-          const missingMappings = [
-            identity.hasCompanyNameSlot ? '' : 'business name',
-            identity.hasCustomerNameSlot ? '' : 'customer name',
-          ].filter(Boolean)
-          if (missingMappings.length) {
-            throw new Error(`Complete the ${missingMappings.join(' and ')} mapping${missingMappings.length > 1 ? 's' : ''} in Templates before issuing this document.`)
+
+          if (!identity.hasCustomerNameSlot) {
+            throw new Error('Complete the customer name mapping in Templates before issuing this document.')
           }
-          const missingNames = [
-            identity.missingCompanyName ? 'business name' : '',
-            identity.missingCustomerName ? 'customer name' : '',
-          ].filter(Boolean)
-          if (missingNames.length) {
-            throw new Error(`Enter a valid ${missingNames.join(' and ')} in the templated document before issuing.`)
+          if (identity.missingCompanyName) {
+            if (identity.requiresBusinessSettingsSetup) {
+              throw new Error('Set your business name in Settings before issuing this document.')
+            }
+            throw new Error('Enter a valid business name before issuing this document.')
+          }
+          if (identity.missingCustomerName) {
+            throw new Error('Enter a valid customer name in the templated document before issuing.')
           }
           raw = {
             ...rawInput,
