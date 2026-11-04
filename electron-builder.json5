@@ -28,6 +28,12 @@
       "from": "resources",
       "to": "resources",
       "filter": ["**/*"]
+    },
+    {
+      // OCR binaries invoked by the main process at runtime.
+      "from": "scripts",
+      "to": "scripts",
+      "filter": ["**/*"]
     }
   ],
 

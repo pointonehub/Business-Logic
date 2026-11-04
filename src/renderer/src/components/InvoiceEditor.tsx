@@ -15,7 +15,7 @@ import {
   resolveTemplateIssueIdentity,
   templateHasDescriptionColumn,
 } from '../../../shared/invoice'
-import { calculateLineAmount, calculateLineTaxAmount, getLineTaxRateLabel, getCurrencyFractionDigits, MAX_AMOUNT, MAX_QUANTITY_MICROS } from '../../../shared/money'
+import { amountInWords, calculateLineAmount, calculateLineTaxAmount, getLineTaxRateLabel, getCurrencyFractionDigits, MAX_AMOUNT, MAX_QUANTITY_MICROS } from '../../../shared/money'
 import type { DocumentTypeEntry } from '../utils'
 import { localDate } from '../utils'
 import { POPULAR_CURRENCIES, WORLD_CURRENCIES } from '../../../shared/currencies'
@@ -39,10 +39,75 @@ const APP_FILLED_SLOT_ROLES = new Set([
   'invoice_number', 'issue_date', 'due_date', 'supply_date', 'valid_until_date',
   'company_name', 'company_address', 'company_email', 'company_phone', 'company_tax_id',
   'company_registration_number', 'customer_name', 'customer_address', 'customer_email',
-  'customer_phone', 'customer_tax_id', 'po_number', 'shipping_name', 'shipping_address',
-  'shipping_phone', 'shipping_email', 'payment_terms',
-  'payment_instructions', 'delivery_terms', 'notes',
+  'customer_phone', 'customer_tax_id', 'customer_id', 'po_number', 'shipping_name',
+  'shipping_address', 'shipping_phone', 'shipping_email', 'payment_terms',
+  'payment_instructions', 'delivery_terms', 'payment_method', 'currency', 'notes',
+  'amount_in_words',
 ])
+
+// These roles always read live document state. A stale value left in
+// customFields from an earlier mapping must never override them.
+const AUTO_MANAGED_SLOT_ROLES = new Set([
+  ...APP_FILLED_SLOT_ROLES,
+  'subtotal', 'discount', 'shipping', 'tax', 'tax_rate', 'total',
+  'amount_paid', 'balance_due',
+])
+
+function isAmountInWordsSlot(role: string, label: string): boolean {
+  return role === 'amount_in_words' ||
+    label.includes('amount in words') ||
+    label.includes('in words') ||
+    /^sum of\b/.test(label)
+}
+
+function isCurrencySlot(role: string, label: string): boolean {
+  return role === 'currency' ||
+    label === 'currency' ||
+    label === 'curr' ||
+    label.includes('currency code') ||
+    label.includes('currency symbol')
+}
+
+function isPaymentMethodSlot(role: string, label: string): boolean {
+  return role === 'payment_method' ||
+    label.includes('payment method') ||
+    label.includes('mode of payment') ||
+    label.includes('payment mode')
+}
+
+const FINANCIAL_SLOT_ROLES = new Set([
+  'subtotal', 'discount', 'shipping', 'tax', 'tax_rate', 'total',
+  'amount_in_words', 'amount_paid', 'balance_due',
+])
+
+function isFinancialSlot(role: string, label: string): boolean {
+  if (FINANCIAL_SLOT_ROLES.has(role) || isAmountInWordsSlot(role, label)) return true
+  return (
+    label.includes('subtotal') ||
+    label.includes('sub total') ||
+    label.includes('grand total') ||
+    label.includes('gross total') ||
+    label.includes('amount due') ||
+    label.includes('amount payable') ||
+    label.includes('balance due') ||
+    label.includes('discount') ||
+    label.includes('rebate') ||
+    // Match amount-like shipping/freight labels only. A plain "Shipping
+    // Address" is correspondence content, not a price, and must stay visible.
+    label.includes('shipping amount') ||
+    label.includes('shipping cost') ||
+    label.includes('shipping fee') ||
+    label.includes('shipping charge') ||
+    label.includes('shipping total') ||
+    label.includes('freight amount') ||
+    label.includes('freight cost') ||
+    label.includes('freight charge') ||
+    label.includes('freight total') ||
+    label.includes('sales tax') ||
+    label.includes('tax amount') ||
+    label.includes('vat amount')
+  )
+}
 
 /**
  * Friendly labels for the document field form. Template slot labels are kept
@@ -458,9 +523,15 @@ export default function InvoiceEditor({
     const role = slot.role?.toLowerCase() || ''
     const label = slot.label?.toLowerCase() || ''
     const isShipTo = label.includes('ship') || role.includes('ship')
+    const isAutoManaged =
+      AUTO_MANAGED_SLOT_ROLES.has(role) ||
+      isAmountInWordsSlot(role, label) ||
+      isCurrencySlot(role, label) ||
+      isPaymentMethodSlot(role, label)
 
-    // 1. Direct 1:1 individual slot value stored strictly by unique slot.id
-    if (details.customFields?.[slot.id] !== undefined) {
+    // 1. Direct 1:1 individual slot value stored strictly by unique slot.id.
+    // App-managed roles are excluded so their values always stay current.
+    if (details.customFields?.[slot.id] !== undefined && !isAutoManaged) {
       return details.customFields[slot.id]
     }
 
@@ -473,12 +544,12 @@ export default function InvoiceEditor({
       !['manual_value', 'subtotal', 'tax', 'tax_rate', 'total'].includes(role)
 
     if (role === 'subtotal') return currencyFormat.format(totals.subtotal)
-    if (role === 'discount') return totals.discountAmount ? `-${currencyFormat.format(totals.discountAmount)}` : ''
-    if (role === 'shipping') return totals.shippingAmount ? currencyFormat.format(totals.shippingAmount) : ''
+    if (role === 'discount') return totals.discountAmount ? `-${currencyFormat.format(totals.discountAmount ?? 0)}` : ''
+    if (role === 'shipping') return totals.shippingAmount ? currencyFormat.format(totals.shippingAmount ?? 0) : ''
     if (role === 'tax') return currencyFormat.format(totals.tax)
     if (role === 'tax_rate') return `${details.taxRate || '0'}%`
     if (role === 'total') return currencyFormat.format(totals.total)
-    if (role === 'amount_paid' || role === 'deposit') return totals.amountPaid ? currencyFormat.format(totals.amountPaid) : ''
+    if (role === 'amount_paid' || role === 'deposit') return totals.amountPaid ? currencyFormat.format(totals.amountPaid ?? 0) : ''
     if (role === 'balance_due' || role === 'balance') return totals.balanceDue !== undefined ? currencyFormat.format(totals.balanceDue) : currencyFormat.format(totals.total)
     if (
       canInferFromLabel &&
@@ -508,6 +579,16 @@ export default function InvoiceEditor({
       }
     }
 
+    if (isCurrencySlot(role, label)) {
+      return details.currency || ''
+    }
+    if (isAmountInWordsSlot(role, label)) {
+      return amountInWords(totals.total, details.currency)
+    }
+    if (isPaymentMethodSlot(role, label)) {
+      return details.paymentMethod || ''
+    }
+
     const appFilledValues: Record<string, string> = {
       invoice_number: details.invoiceNumber || 'Assigned when issued',
       issue_date: details.issueDate,
@@ -534,6 +615,9 @@ export default function InvoiceEditor({
       payment_terms: details.paymentTerms,
       payment_instructions: details.paymentInstructions,
       delivery_terms: details.deliveryTerms,
+      payment_method: details.paymentMethod || '',
+      currency: details.currency,
+      amount_in_words: amountInWords(totals.total, details.currency),
       notes: details.notes,
     }
     if (appFilledValues[role] !== undefined) {
@@ -554,13 +638,13 @@ export default function InvoiceEditor({
       return currencyFormat.format(totals.subtotal)
     }
     if (role === 'discount' || label.includes('discount') || label.includes('rebate')) {
-      return totals.discountAmount ? `-${currencyFormat.format(totals.discountAmount)}` : ''
+      return totals.discountAmount ? `-${currencyFormat.format(totals.discountAmount ?? 0)}` : ''
     }
     if (role === 'shipping' || label.includes('shipping') || label.includes('freight') || label.includes('delivery fee')) {
-      return totals.shippingAmount ? currencyFormat.format(totals.shippingAmount) : ''
+      return totals.shippingAmount ? currencyFormat.format(totals.shippingAmount ?? 0) : ''
     }
     if (role === 'amount_paid' || role === 'deposit' || label.includes('amount paid') || label.includes('deposit paid') || label.includes('payment received')) {
-      return totals.amountPaid ? currencyFormat.format(totals.amountPaid) : ''
+      return totals.amountPaid ? currencyFormat.format(totals.amountPaid ?? 0) : ''
     }
     if (role === 'balance_due' || label.includes('balance due') || label.includes('remaining balance')) {
       return totals.balanceDue !== undefined ? currencyFormat.format(totals.balanceDue) : currencyFormat.format(totals.total)
@@ -620,15 +704,23 @@ export default function InvoiceEditor({
     const role = slot.role?.toLowerCase() || ''
     const label = slot.label?.toLowerCase() || ''
     const isShipTo = label.includes('ship') || role.includes('ship')
+    const isAutoManaged =
+      AUTO_MANAGED_SLOT_ROLES.has(role) ||
+      isAmountInWordsSlot(role, label) ||
+      isCurrencySlot(role, label) ||
+      isPaymentMethodSlot(role, label)
 
     setDetails((curr) => {
       if (!curr) return curr
       const next = { ...curr }
 
-      // Store exclusively under this slot's unique ID
-      next.customFields = {
-        ...(curr.customFields || {}),
-        [slot.id]: value,
+      // Manual/custom slots store their value against this slot's unique ID.
+      // App-managed slots read from primary document state instead.
+      if (!isAutoManaged) {
+        next.customFields = {
+          ...(curr.customFields || {}),
+          [slot.id]: value,
+        }
       }
 
       // Sync primary customer / bill-to name to details.customerName for DB listing / history
@@ -692,6 +784,10 @@ export default function InvoiceEditor({
           next.paymentInstructions = value
         } else if (role === 'delivery_terms') {
           next.deliveryTerms = value
+        } else if (isPaymentMethodSlot(role, label)) {
+          next.paymentMethod = value
+        } else if (isCurrencySlot(role, label)) {
+          next.currency = value.trim().toUpperCase()
         } else if (role === 'notes' || label.includes('notes') || label.includes('terms')) {
           next.notes = value
         }
@@ -708,6 +804,8 @@ export default function InvoiceEditor({
         isEditorMode={true}
         activeView={activeView}
         onNavigateInvoices={onReturnToWorkspace}
+        onNavigateLetterhead={onReturnToWorkspace}
+        onNavigateSearch={() => {}}
         onNavigateTemplates={onNavigateTemplates}
         onNavigateHistory={() => {}}
         onOpenSettings={onOpenSettings}
@@ -750,7 +848,7 @@ export default function InvoiceEditor({
                   ? `${currentId ? 'Edit' : 'Create'} ${selectedType.label.toLowerCase()}`
                   : `${documentStatus === 'void' ? 'Voided' : 'Issued'} ${selectedType.label.toLowerCase()}`}
               </h1>
-              <p className="intro">Add the details below. Totals update automatically as you edit.</p>
+              <p className="intro">{documentKind === 'other' ? 'Add your document details below. Review the live letterhead preview on the right.' : 'Add the details below. Totals update automatically as you edit.'}</p>
             </div>
             <button className="secondary-button" onClick={onReturnToWorkspace}>
               ← Back to workspace
@@ -788,8 +886,8 @@ export default function InvoiceEditor({
                             ? 'This saved draft is locked to this mode. Delete it to start in the other mode.'
                             : 'This issued document is locked to this mode.'
                           : previewMode === 'template'
-                            ? 'Templated fields and items are independent. Only this mode is saved or issued.'
-                            : 'Standard fields and items are independent. Only this mode is saved or issued.'}
+                            ? (documentKind === 'other' ? 'Stationery fields and inputs are mapped directly to your layout.' : 'Templated fields and items are independent. Only this mode is saved or issued.')
+                            : (documentKind === 'other' ? 'Standard formatted letterhead correspondence mode.' : 'Standard fields and items are independent. Only this mode is saved or issued.')}
                       </small>
                     </div>
                   </div>
@@ -817,10 +915,13 @@ export default function InvoiceEditor({
               )}
 
               {previewMode === 'template' &&
-                (!templateIssueIdentity.hasCompanyNameSlot || !templateIssueIdentity.hasCustomerNameSlot) && (
+                (!templateIssueIdentity.hasCompanyNameSlot ||
+                  (documentKind !== 'other' && !templateIssueIdentity.hasCustomerNameSlot)) && (
                   <div className="table-capacity-warning template-mapping-warning" role="alert">
                     <span>
-                      Template mapping is incomplete. Map a business name and a bill-to customer name before issuing.
+                      {documentKind === 'other'
+                        ? 'Template mapping is incomplete. Map a business name before issuing.'
+                        : 'Template mapping is incomplete. Map a business name and a bill-to customer name before issuing.'}
                     </span>
                     <button type="button" onClick={onNavigateTemplates}>Go to Templates</button>
                   </div>
@@ -843,6 +944,20 @@ export default function InvoiceEditor({
                         const role = slot.role?.toLowerCase() || ''
                         const label = slot.label?.toLowerCase() || ''
                         const displayLabel = getSlotDisplayLabel(slot)
+                        const isReferenceSlot =
+                          role === 'invoice_number' ||
+                          label.includes('invoice #') ||
+                          label.includes('invoice no') ||
+                          label.includes('doc #')
+
+                        // Letterhead slots containing an internal reference or
+                        // financial figure are never printed, so hide them here.
+                        if (
+                          documentKind === 'other' &&
+                          (isReferenceSlot || isFinancialSlot(role, label))
+                        ) {
+                          return null
+                        }
 
                         if (role === 'checkbox') {
                           return (
@@ -946,6 +1061,22 @@ export default function InvoiceEditor({
                                 label === 'tax' ||
                                 label === 'vat')))
 
+                        const isAmountInWordsRole = isAmountInWordsSlot(role, label)
+                        const isCurrencyRole = isCurrencySlot(role, label)
+
+                        if (isAmountInWordsRole || isCurrencyRole) {
+                          return (
+                            <label className="field" key={slot.id}>
+                              {displayLabel} (Auto-filled)
+                              <input
+                                readOnly
+                                value={getSlotValue(slot)}
+                                style={{ background: '#f8fafc', color: '#334155', fontWeight: 600 }}
+                              />
+                            </label>
+                          )
+                        }
+
                         if (isTotalRole || isSubtotalRole || isTaxRole || isTaxRateRole || isDiscountRole || isShippingRole || isPaidRole || isBalanceRole) {
                           return (
                             <label className="field" key={slot.id}>
@@ -956,11 +1087,11 @@ export default function InvoiceEditor({
                                   isSubtotalRole
                                     ? currencyFormat.format(totals.subtotal)
                                     : isDiscountRole
-                                      ? (totals.discountAmount ? `-${currencyFormat.format(totals.discountAmount)}` : '')
+                                      ? (totals.discountAmount ? `-${currencyFormat.format(totals.discountAmount ?? 0)}` : '')
                                     : isShippingRole
-                                      ? (totals.shippingAmount ? currencyFormat.format(totals.shippingAmount) : '')
+                                      ? (totals.shippingAmount ? currencyFormat.format(totals.shippingAmount ?? 0) : '')
                                     : isPaidRole
-                                      ? (totals.amountPaid ? currencyFormat.format(totals.amountPaid) : '')
+                                      ? (totals.amountPaid ? currencyFormat.format(totals.amountPaid ?? 0) : '')
                                     : isBalanceRole
                                       ? currencyFormat.format(totals.balanceDue ?? totals.total)
                                     : isTaxRateRole
@@ -1014,25 +1145,43 @@ export default function InvoiceEditor({
 
                         if (
                           role === 'notes' ||
+                          role === 'body' ||
+                          role === 'message' ||
+                          role === 'letter' ||
+                          role === 'content' ||
                           role === 'payment_terms' ||
                           role === 'payment_instructions' ||
                           role === 'delivery_terms' ||
                           label.includes('notes') ||
+                          label.includes('body') ||
+                          label.includes('message') ||
+                          label.includes('letter') ||
+                          label.includes('content') ||
+                          label.includes('paragraph') ||
                           label.includes('terms') ||
-                          label.includes('instructions')
+                          label.includes('instructions') ||
+                          (slot.targetBox && slot.targetBox.height > 0.07)
                         ) {
+                          const isLargeBody = label.includes('body') || label.includes('message') || label.includes('letter') || label.includes('content') || role === 'body'
                           return (
                             <label
                               className="field full-field"
                               key={slot.id}
                               style={{ gridColumn: '1 / -1' }}
                             >
-                              {displayLabel}
+                              <span>{displayLabel}</span>
                               <textarea
-                                rows={3}
+                                rows={isLargeBody ? 7 : 3}
                                 value={getSlotValue(slot)}
                                 onChange={(e) => updateSlotValue(slot, e.target.value)}
                                 placeholder={`Enter ${displayLabel}`}
+                                style={{
+                                  minHeight: isLargeBody ? '140px' : '75px',
+                                  resize: 'vertical',
+                                  lineHeight: 1.5,
+                                  padding: '8px 10px',
+                                  boxSizing: 'border-box'
+                                }}
                               />
                             </label>
                           )
@@ -1053,7 +1202,7 @@ export default function InvoiceEditor({
                     </div>
                   </section>
 
-                  {/* Templated Line Items Table */}
+{documentKind !== 'other' ? (
                   <section className="form-card">
                     <div className="form-section-heading" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
@@ -1606,13 +1755,13 @@ export default function InvoiceEditor({
                         {Boolean(totals.discountAmount && totals.discountAmount > 0) && (
                           <div style={{ display: 'flex', justifyContent: 'space-between', color: '#059669' }}>
                             <span>Discount {details.discountType === 'percent' && details.discountValue ? `(${details.discountValue}%)` : ''}:</span>
-                            <span style={{ fontWeight: 600 }}>−{currencyFormat.format(totals.discountAmount)}</span>
+                            <span style={{ fontWeight: 600 }}>−{currencyFormat.format(totals.discountAmount ?? 0)}</span>
                           </div>
                         )}
                         {Boolean(totals.shippingAmount && totals.shippingAmount > 0) && (
                           <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                             <span style={{ color: '#64748b' }}>Shipping / Handling:</span>
-                            <span style={{ fontWeight: 600 }}>+{currencyFormat.format(totals.shippingAmount)}</span>
+                            <span style={{ fontWeight: 600 }}>+{currencyFormat.format(totals.shippingAmount ?? 0)}</span>
                           </div>
                         )}
                         <div style={{ display: 'flex', justifyContent: 'space-between' }}>
@@ -1627,22 +1776,198 @@ export default function InvoiceEditor({
                           <>
                             <div style={{ display: 'flex', justifyContent: 'space-between', color: '#2563eb' }}>
                               <span>Amount Paid / Deposit:</span>
-                              <span style={{ fontWeight: 600 }}>−{currencyFormat.format(totals.amountPaid)}</span>
+                              <span style={{ fontWeight: 600 }}>−{currencyFormat.format(totals.amountPaid ?? 0)}</span>
                             </div>
                             <div style={{ display: 'flex', justifyContent: 'space-between', borderTop: '1px solid #cbd5e1', paddingTop: '6px', fontSize: '13px', color: '#dc2626' }}>
                               <span style={{ fontWeight: 800 }}>Balance Due:</span>
-                              <span style={{ fontWeight: 800 }}>{currencyFormat.format(totals.balanceDue ?? (totals.total - totals.amountPaid))}</span>
+                              <span style={{ fontWeight: 800 }}>{currencyFormat.format(totals.balanceDue ?? (totals.total - (totals.amountPaid ?? 0)))}</span>
                             </div>
                           </>
                         )}
                       </div>
                     </div>
                   </section>
+                  ) : (
+                    <section className="form-card">
+                      <div className="form-section-heading">
+                        <span className="step-number">02</span>
+                        <div>
+                          <h2>Document Notes & Remarks (Optional)</h2>
+                          <p>Internal remarks or references for your records.</p>
+                        </div>
+                      </div>
+                      <div className="form-grid">
+                        <label className="field full-field" style={{ gridColumn: '1 / -1' }}>
+                          <span>Notes / Remarks</span>
+                          <textarea
+                            name="notes"
+                            rows={3}
+                            value={details.notes || ''}
+                            onChange={updateDetails}
+                            placeholder="Optional internal remarks or reference"
+                            style={{ resize: 'vertical' }}
+                          />
+                        </label>
+                      </div>
+                    </section>
+                  )}
                 </>
               ) : (
                 <>
-                  {/* Standard Generated Form Sections */}
-                  {/* Section 01 — Your business */}
+{documentKind === 'other' ? (
+                    <>
+                      <section className="form-card">
+                        <div className="form-section-heading">
+                          <span className="step-number">01</span>
+                          <div>
+                            <h2>Your business & stationery header</h2>
+                            <p>Information shown at the top of your letterhead.</p>
+                          </div>
+                        </div>
+                        <label className="field full-field">
+                          Business / Organization name
+                          <input
+                            name="companyName"
+                            value={details.companyName}
+                            onChange={updateDetails}
+                            placeholder="e.g. Point One Ltd."
+                            autoComplete="organization"
+                          />
+                        </label>
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '12px' }}>
+                          <label className="field">
+                            Business email
+                            <input
+                              name="companyEmail"
+                              type="email"
+                              value={details.companyEmail}
+                              onChange={updateDetails}
+                              placeholder="contact@company.com"
+                            />
+                          </label>
+                          <label className="field">
+                            Business phone
+                            <input
+                              name="companyPhone"
+                              type="tel"
+                              value={details.companyPhone}
+                              onChange={updateDetails}
+                              placeholder="+234 800 000 0000"
+                            />
+                          </label>
+                        </div>
+                        <label className="field full-field">
+                          Business address
+                          <input
+                            name="companyAddress"
+                            value={details.companyAddress}
+                            onChange={updateDetails}
+                            placeholder="Street, City, State, Country"
+                          />
+                        </label>
+                      </section>
+
+                      <section className="form-card">
+                        <div className="form-section-heading">
+                          <span className="step-number">02</span>
+                          <div>
+                            <h2>Recipient & document details</h2>
+                            <p>Who is this official letter addressed to?</p>
+                          </div>
+                        </div>
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '12px' }}>
+                          <label className="field">
+                            Internal reference (not printed)
+                            <input value={details.invoiceNumber || 'Assigned when issued (e.g. LTR-0001)'} readOnly />
+                          </label>
+                          <label className="field">
+                            Letter date
+                            <input
+                              name="issueDate"
+                              type="date"
+                              value={details.issueDate}
+                              onChange={updateDetails}
+                            />
+                          </label>
+                        </div>
+                        <label className="field full-field">
+                          Recipient / Addressee name
+                          <input
+                            name="customerName"
+                            value={details.customerName}
+                            onChange={updateDetails}
+                            placeholder="e.g. The Managing Director, John Doe"
+                          />
+                        </label>
+                        <label className="field full-field">
+                          Recipient organization / address
+                          <input
+                            name="customerAddress"
+                            value={details.customerAddress}
+                            onChange={updateDetails}
+                            placeholder="Organization name, street address, city"
+                          />
+                        </label>
+                        <label className="field full-field">
+                          Subject / Reference
+                          <input
+                            name="purchaseOrderNumber"
+                            value={details.purchaseOrderNumber}
+                            onChange={updateDetails}
+                            placeholder="e.g. Official Proposal / Recommendation Letter"
+                          />
+                        </label>
+                      </section>
+
+                      <section className="form-card">
+                        <div className="form-section-heading">
+                          <span className="step-number">03</span>
+                          <div>
+                            <h2>Letter content & sign-off</h2>
+                            <p>Type the body of your letter and signatory information.</p>
+                          </div>
+                        </div>
+                        <label className="field full-field">
+                          <span>Letter body</span>
+                          <textarea
+                            name="notes"
+                            rows={10}
+                            value={details.notes}
+                            onChange={updateDetails}
+                            placeholder="Write the content of your letter or official correspondence here..."
+                            style={{
+                              minHeight: '220px',
+                              lineHeight: 1.6,
+                              padding: '10px 12px',
+                              fontSize: '14px',
+                              resize: 'vertical'
+                            }}
+                          />
+                        </label>
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '12px', marginTop: '12px' }}>
+                          <label className="field">
+                            Valediction / Sign-off
+                            <input
+                              name="deliveryTerms"
+                              value={details.deliveryTerms}
+                              onChange={updateDetails}
+                              placeholder="e.g. Sincerely, / Best regards,"
+                            />
+                          </label>
+                          <label className="field">
+                            Signatory name & title
+                            <input
+                              name="paymentTerms"
+                              value={details.paymentTerms}
+                              onChange={updateDetails}
+                              placeholder="e.g. Authorized Signatory / Director"
+                            />
+                          </label>
+                        </div>
+                      </section>
+                    </>
+                  ) : (
+                    <>
                   <section className="form-card">
                     <div className="form-section-heading">
                       <span className="step-number">01</span>
@@ -2145,13 +2470,13 @@ export default function InvoiceEditor({
                         {Boolean(totals.discountAmount && totals.discountAmount > 0) && (
                           <div style={{ display: 'flex', justifyContent: 'space-between', color: '#059669' }}>
                             <span>Discount {details.discountType === 'percent' && details.discountValue ? `(${details.discountValue}%)` : ''}:</span>
-                            <span style={{ fontWeight: 600 }}>−{currencyFormat.format(totals.discountAmount)}</span>
+                            <span style={{ fontWeight: 600 }}>−{currencyFormat.format(totals.discountAmount ?? 0)}</span>
                           </div>
                         )}
                         {Boolean(totals.shippingAmount && totals.shippingAmount > 0) && (
                           <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                             <span style={{ color: '#64748b' }}>Shipping / Handling:</span>
-                            <span style={{ fontWeight: 600 }}>+{currencyFormat.format(totals.shippingAmount)}</span>
+                            <span style={{ fontWeight: 600 }}>+{currencyFormat.format(totals.shippingAmount ?? 0)}</span>
                           </div>
                         )}
                         <div style={{ display: 'flex', justifyContent: 'space-between' }}>
@@ -2166,11 +2491,11 @@ export default function InvoiceEditor({
                           <>
                             <div style={{ display: 'flex', justifyContent: 'space-between', color: '#2563eb' }}>
                               <span>Amount Paid / Deposit:</span>
-                              <span style={{ fontWeight: 600 }}>−{currencyFormat.format(totals.amountPaid)}</span>
+                              <span style={{ fontWeight: 600 }}>−{currencyFormat.format(totals.amountPaid ?? 0)}</span>
                             </div>
                             <div style={{ display: 'flex', justifyContent: 'space-between', borderTop: '1px solid #cbd5e1', paddingTop: '6px', fontSize: '13px', color: '#dc2626' }}>
                               <span style={{ fontWeight: 800 }}>Balance Due:</span>
-                              <span style={{ fontWeight: 800 }}>{currencyFormat.format(totals.balanceDue ?? (totals.total - totals.amountPaid))}</span>
+                              <span style={{ fontWeight: 800 }}>{currencyFormat.format(totals.balanceDue ?? (totals.total - (totals.amountPaid ?? 0)))}</span>
                             </div>
                           </>
                         )}
@@ -2308,6 +2633,15 @@ export default function InvoiceEditor({
                       />
                     </label>
                     <label className="field">
+                      Payment method
+                      <input
+                        name="paymentMethod"
+                        value={details.paymentMethod || ''}
+                        onChange={updateDetails}
+                        placeholder="e.g. Bank transfer, Cheque, Card"
+                      />
+                    </label>
+                    <label className="field">
                       Delivery / fulfillment terms
                       <input
                         name="deliveryTerms"
@@ -2337,6 +2671,8 @@ export default function InvoiceEditor({
                       />
                     </label>
                   </section>
+                    </>
+                  )}
                 </>
               )}
             </fieldset>
@@ -2390,14 +2726,14 @@ export default function InvoiceEditor({
                       )}
                       <button
                         className="issue-button"
-                        disabled={!canExport || isSaving || isIssuing || !tableFitsWithinPage}
+                        disabled={!canExport || isSaving || isIssuing || (documentKind !== 'other' && !tableFitsWithinPage)}
                         onClick={onIssueInvoice}
                       >
                         {isIssuing
                           ? 'Issuing…'
                           : documentKind === 'proforma'
                             ? 'Issue proforma'
-                            : 'Issue invoice'}
+                            : documentKind === 'other' ? 'Issue letterhead' : 'Issue invoice'}
                       </button>
                     </>
                   )}
@@ -2872,11 +3208,15 @@ export default function InvoiceEditor({
 
               {!canExport && (
                 <p className="export-hint">
-                  {requiresLineItemDescription && items.some((item) => !item.description.trim())
-                    ? 'Enter a description in every line-item row before issuing.'
-                    : previewMode === 'template'
-                    ? 'Templated drafts can be saved with partial details. To issue, complete the required values for your mapped document.'
-                    : 'Enter your business name, customer name, and at least one complete item to save or issue.'}
+                  {documentKind === 'other'
+                    ? previewMode === 'template'
+                      ? 'Fill in the mapped stationery fields above before issuing.'
+                      : 'Enter recipient name and letter date before issuing.'
+                    : requiresLineItemDescription && items.some((item) => !item.description.trim())
+                      ? 'Enter a description in every line-item row before issuing.'
+                      : previewMode === 'template'
+                        ? 'Templated drafts can be saved with partial details. To issue, complete the required values for your mapped document.'
+                        : 'Enter your business name, customer name, and at least one complete item to save or issue.'}
                 </p>
               )}
               {amountValidationError && (
@@ -2916,9 +3256,17 @@ export default function InvoiceEditor({
               />
 
               <p className="preview-disclaimer">
-                {previewMode === 'template'
-                  ? 'Inputs are mapped directly into this document template.'
-                  : 'Draft preview. Confirm details and numbering before issuing. Totals are calculated locally.'}
+                {documentStatus === 'void'
+                  ? `Voided preview.${voidReason ? ` Reason: ${voidReason}.` : ''} This document is locked and cannot be changed.`
+                  : documentStatus === 'issued'
+                    ? documentKind === 'other'
+                      ? 'Issued preview. This letterhead is locked. Its internal reference is never printed on the document.'
+                      : `Issued preview. ${details.invoiceNumber} is locked and cannot be changed.`
+                    : previewMode === 'template'
+                      ? 'Inputs are mapped directly into this document template.'
+                      : documentKind === 'other'
+                        ? 'Draft preview. Confirm details and content before issuing.'
+                        : 'Draft preview. Confirm details and numbering before issuing. Totals are calculated locally.'}
               </p>
             </aside>
           </div>

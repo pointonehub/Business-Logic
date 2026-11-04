@@ -19,6 +19,7 @@ import {
   type TemplateTypography,
   type ResolvedTemplateTypography,
   inferTableColumnRole,
+  isCustomerNameLabel,
   isNumericTemplateField,
   resolveTemplateColumnTypography,
   resolveTemplateFieldTypography,
@@ -29,6 +30,8 @@ import {
   TEMPLATE_FONT_SIZE_MIN,
 } from '../../../shared/invoice'
 import { generateAdaptiveLayoutPlan } from '../../../shared/spatial-mapper'
+import { SpecialFunctionSelect, SPECIAL_FUNCTION_DEFINITIONS, type SpecialFunctionRole } from './SpecialFunctionSelect'
+import { TableColumnRoleSelect } from './TableColumnRoleSelect'
 
 type Props = {
   templates: DocumentTemplate[]
@@ -62,17 +65,52 @@ function slugifyVariableKey(label: string, isCheckbox = false): string {
   if (clean.includes('due') && clean.includes('date')) {
     return 'due_date'
   }
+  if (clean === 'currency' || clean === 'curr' || clean.includes('currency code') || clean.includes('currency symbol')) {
+    return 'currency'
+  }
+  if (clean.includes('amount in words') || clean.includes('in words') || clean.includes('sum of')) {
+    return 'amount_in_words'
+  }
   if (clean.includes('date')) {
     return 'issue_date'
   }
-  if (clean.includes('bill to') || clean.includes('customer name') || clean.includes('client name')) {
+  if (isCustomerNameLabel(clean)) {
     return 'customer_name'
   }
-  if (clean.includes('ship to') && clean.includes('name')) {
-    return 'ship_to_name'
+  if (
+    clean.includes('ship to') ||
+    clean.includes('ship-to') ||
+    clean.includes('shipping address') ||
+    clean.includes('shipping email') ||
+    clean.includes('shipping phone') ||
+    clean.includes('shipping name') ||
+    clean.includes('consignee')
+  ) {
+    if (clean.includes('email')) return 'shipping_email'
+    if (clean.includes('phone') || clean.includes('tel') || clean.includes('mobile')) return 'shipping_phone'
+    if (clean.includes('name') || clean.includes('consignee')) return 'shipping_name'
+    return 'shipping_address'
   }
-  if (clean.includes('ship to') || clean.includes('shipping address')) {
-    return 'customer_address'
+
+  const buyerContext = /customer|client|buyer|bill\s*to|billed\s*to|ship\s*to|shipping|recipient|consignee/.test(clean)
+  const sellerContext =
+    !buyerContext &&
+    /business|company|supplier|seller|vendor|issuer|organi[sz]ation|merchant/.test(clean)
+  if (sellerContext) {
+    if (clean.includes('email')) return 'company_email'
+    if (clean.includes('phone') || clean.includes('tel') || clean.includes('mobile')) return 'company_phone'
+    if (clean.includes('tax id') || clean.includes('tax no') || clean.includes('tax number') || clean.includes('vat') || clean.includes('tin')) {
+      return 'company_tax_id'
+    }
+    if (clean.includes('registration') || /\breg\b/.test(clean) || clean.includes('company number') || clean.includes('company no')) {
+      return 'company_registration_number'
+    }
+    if (clean.includes('address')) return 'company_address'
+    if (clean.includes('name')) return 'company_name'
+  }
+
+  if (clean.includes('customer id') || clean.includes('client id') || clean.includes('account #') || clean.includes('account no')) {
+    return 'customer_id'
   }
   if (clean.includes('address')) {
     return 'customer_address'
@@ -85,9 +123,6 @@ function slugifyVariableKey(label: string, isCheckbox = false): string {
   }
   if (clean.includes('po') && (clean.includes('no') || clean.includes('#') || clean.includes('num') || clean.includes('order'))) {
     return 'po_number'
-  }
-  if (clean.includes('customer id') || clean.includes('client id') || clean.includes('account #') || clean.includes('account no')) {
-    return 'customer_id'
   }
   if (
     clean === 'subtotal' ||
@@ -140,7 +175,16 @@ function slugifyVariableKey(label: string, isCheckbox = false): string {
   return slug || 'custom_field'
 }
 
-type CalculationSlotRole = 'subtotal' | 'tax' | 'tax_rate' | 'total'
+type CalculationSlotRole =
+  | 'subtotal'
+  | 'discount'
+  | 'shipping'
+  | 'tax'
+  | 'tax_rate'
+  | 'total'
+  | 'amount_in_words'
+  | 'amount_paid'
+  | 'balance_due'
 type AppFilledSlotRole =
   | 'invoice_number'
   | 'issue_date'
@@ -158,6 +202,7 @@ type AppFilledSlotRole =
   | 'customer_email'
   | 'customer_phone'
   | 'customer_tax_id'
+  | 'customer_id'
   | 'po_number'
   | 'shipping_name'
   | 'shipping_address'
@@ -166,21 +211,32 @@ type AppFilledSlotRole =
   | 'payment_terms'
   | 'payment_instructions'
   | 'delivery_terms'
+  | 'payment_method'
   | 'notes'
-type SpecialFunctionRole = CalculationSlotRole | AppFilledSlotRole | 'manual_value'
+// SpecialFunctionRole imported from SpecialFunctionSelect
 
 function isCalculationSlotRole(role: string): role is CalculationSlotRole {
-  return role === 'subtotal' || role === 'tax' || role === 'tax_rate' || role === 'total'
+  return [
+    'subtotal',
+    'discount',
+    'shipping',
+    'tax',
+    'tax_rate',
+    'total',
+    'amount_in_words',
+    'amount_paid',
+    'balance_due',
+  ].includes(role)
 }
 
 function isAppFilledSlotRole(role: string): role is AppFilledSlotRole {
   const roles: string[] = [
-    'invoice_number', 'issue_date', 'due_date', 'supply_date', 'valid_until_date',
+    'invoice_number', 'issue_date', 'due_date', 'supply_date', 'valid_until_date', 'currency',
     'company_name', 'company_address', 'company_email', 'company_phone', 'company_tax_id',
     'company_registration_number', 'customer_name', 'customer_address', 'customer_email',
-    'customer_phone', 'customer_tax_id', 'po_number', 'shipping_name', 'shipping_address',
+    'customer_phone', 'customer_tax_id', 'customer_id', 'po_number', 'shipping_name', 'shipping_address',
     'shipping_phone', 'shipping_email', 'payment_terms',
-    'payment_instructions', 'delivery_terms', 'notes',
+    'payment_instructions', 'delivery_terms', 'payment_method', 'notes',
   ]
   return roles.includes(role)
 }
@@ -190,7 +246,11 @@ function getManualOrInferredSlotRole(role: string): string {
 }
 
 function getSpecialFunctionRole(role: string): SpecialFunctionRole {
-  return isCalculationSlotRole(role) || isAppFilledSlotRole(role) ? role : 'manual_value'
+  if (role in SPECIAL_FUNCTION_DEFINITIONS) return role as SpecialFunctionRole
+  if (isCalculationSlotRole(role) || isAppFilledSlotRole(role)) return role as SpecialFunctionRole
+  if (role === 'date') return 'issue_date'
+  if (role === 'inv_num' || role === 'invoice_no') return 'invoice_number'
+  return 'manual_value'
 }
 
 /**
@@ -709,7 +769,10 @@ export default function TemplatesView({
 
   // Table Configuration & Direct Canvas Resize State
   const [isTableModalOpen, setIsTableModalOpen] = useState(false)
+  const [isHeaderDividerDragging, setIsHeaderDividerDragging] = useState(false)
   const [typographyColumnId, setTypographyColumnId] = useState<string | null>(null)
+  const [draggingColIndex, setDraggingColIndex] = useState<number | null>(null)
+  const [dragOverColIndex, setDragOverColIndex] = useState<number | null>(null)
   const [tableToolbarPosition, setTableToolbarPosition] = useState<{ left: number; top: number } | null>(null)
   const [tableResizeMode, setTableResizeMode] = useState<'height' | 'width' | null>(null)
   const [tableResizeStart, setTableResizeStart] = useState<{
@@ -745,7 +808,7 @@ export default function TemplatesView({
         updatedAt: new Date().toISOString(),
       }
       await onSaveLayout(activeTemplate.id, planToSave)
-      if (selectedContent) selectedContent.layoutPlan = planToSave
+      applyLayoutPlan(planToSave)
       setSaveTemplateSuccess(true)
       setTimeout(() => setSaveTemplateSuccess(false), 3000)
     } catch (err) {
@@ -807,7 +870,8 @@ export default function TemplatesView({
     }
   }, [filterKind, activeTemplate?.id])
 
-  // Load content & trigger OCR when active template changes
+  // Load content only. Reading a template must never convert the PDF or create
+  // a new version; PDF rasterization happens on upload/save or an explicit scan.
   useEffect(() => {
     let active = true
     if (!activeTemplate) {
@@ -815,35 +879,13 @@ export default function TemplatesView({
       return
     }
 
-    const loadContentAndOcr = async () => {
+    const loadContent = async () => {
       setContentLoading(true)
       setOcrError('')
       setEditingSlot(null)
       try {
         const content = await onGetTemplateContent(activeTemplate.id)
-        if (!active) return
-        setSelectedContent(content)
-
-        // If template has not been scanned with OpenCV yet, automatically scan it
-        if (!content?.ocrData || !content.ocrData.openCvBoxes) {
-          setOcrScanning(true)
-          void onRunOcr(activeTemplate.id)
-            .then(async (freshOcr) => {
-              if (active) {
-                const fresh = await onGetTemplateContent(activeTemplate.id)
-                if (active && fresh) {
-                  fresh.ocrData = freshOcr
-                  setSelectedContent(fresh)
-                }
-              }
-            })
-            .catch((e) => {
-              console.warn('OCR + OpenCV scan error:', e)
-            })
-            .finally(() => {
-              if (active) setOcrScanning(false)
-            })
-        }
+        if (active) setSelectedContent(content)
       } catch (err) {
         if (active) {
           setOcrError(err instanceof Error ? err.message : 'Could not load template file.')
@@ -853,11 +895,30 @@ export default function TemplatesView({
       }
     }
 
-    void loadContentAndOcr()
+    void loadContent()
     return () => {
       active = false
     }
   }, [activeTemplate?.id])
+
+  /** Explicit, user-initiated conversion/scan for legacy PDF templates. */
+  const handleExplicitOcr = async () => {
+    if (!activeTemplate || ocrScanning) return
+    setOcrScanning(true)
+    setOcrError('')
+    try {
+      const freshOcr = await onRunOcr(activeTemplate.id)
+      const fresh = await onGetTemplateContent(activeTemplate.id)
+      if (fresh) {
+        fresh.ocrData = freshOcr
+        setSelectedContent(fresh)
+      }
+    } catch (err) {
+      setOcrError(err instanceof Error ? err.message : 'Could not scan this template.')
+    } finally {
+      setOcrScanning(false)
+    }
+  }
 
   // Get active OCR data & Layout Plan
   const activeOcrData = selectedContent?.ocrData || activeTemplate?.ocrData || null
@@ -865,6 +926,14 @@ export default function TemplatesView({
   // Active layout plan from Local AI brain or stored calibration
   const activeLayoutPlan: TemplateLayoutPlan | null =
     localAiPlan || selectedContent?.layoutPlan || activeTemplate?.layoutPlan || null
+
+  /** Keep both the cached template content and the active AI plan in sync. */
+  const applyLayoutPlan = (plan: TemplateLayoutPlan) => {
+    setSelectedContent((previous) =>
+      previous ? { ...previous, layoutPlan: plan } : previous,
+    )
+    setLocalAiPlan((previous) => (previous ? plan : previous))
+  }
 
   const templateTextColor = resolveTemplateTextColor(activeLayoutPlan?.textColor)
   const editingSlotTypography = editingSlot
@@ -1098,9 +1167,7 @@ export default function TemplatesView({
       updatedAt: new Date().toISOString(),
     }
     await onSaveLayout(activeTemplate.id, updatedPlan)
-    if (selectedContent) {
-      selectedContent.layoutPlan = updatedPlan
-    }
+    applyLayoutPlan(updatedPlan)
   }
 
   const handleToggleSlotType = async (type: 'text' | 'checkbox') => {
@@ -1125,13 +1192,12 @@ export default function TemplatesView({
       updatedAt: new Date().toISOString(),
     }
     await onSaveLayout(activeTemplate.id, updatedPlan)
-    if (selectedContent) {
-      selectedContent.layoutPlan = updatedPlan
-    }
+    applyLayoutPlan(updatedPlan)
   }
 
   const handleSetSlotSpecialFunction = async (role: SpecialFunctionRole) => {
     if (!editingSlot || !activeTemplate || !activeLayoutPlan || !onSaveLayout) return
+    // Assigning a role must not rewrite the label printed on the stationery.
     const updatedSlot = { ...editingSlot, role }
     setEditingSlot(updatedSlot)
     const updatedSlots = activeLayoutPlan.slots.map((slot) =>
@@ -1144,7 +1210,7 @@ export default function TemplatesView({
       updatedAt: new Date().toISOString(),
     }
     await onSaveLayout(activeTemplate.id, updatedPlan)
-    if (selectedContent) selectedContent.layoutPlan = updatedPlan
+    applyLayoutPlan(updatedPlan)
   }
 
   const handleUpdateSlotTypography = async (patch: Partial<TemplateTypography> | null) => {
@@ -1243,9 +1309,7 @@ export default function TemplatesView({
 
     setEditingSlot(null)
     await onSaveLayout(activeTemplate.id, updatedPlan)
-    if (selectedContent) {
-      selectedContent.layoutPlan = updatedPlan
-    }
+    applyLayoutPlan(updatedPlan)
   }
 
   const handleDeleteSlot = async (slotId: string) => {
@@ -1259,9 +1323,7 @@ export default function TemplatesView({
     }
     setEditingSlot(null)
     await onSaveLayout(activeTemplate.id, updatedPlan)
-    if (selectedContent) {
-      selectedContent.layoutPlan = updatedPlan
-    }
+    applyLayoutPlan(updatedPlan)
   }
 
   const handleClearAllSlots = async () => {
@@ -1277,9 +1339,7 @@ export default function TemplatesView({
     }
     setEditingSlot(null)
     await onSaveLayout(activeTemplate.id, updatedPlan)
-    if (selectedContent) {
-      selectedContent.layoutPlan = updatedPlan
-    }
+    applyLayoutPlan(updatedPlan)
   }
 
   const handleNudgeSlot = async (dx: number, dy: number, dw: number, dh: number) => {
@@ -1300,9 +1360,7 @@ export default function TemplatesView({
       updatedAt: new Date().toISOString(),
     }
     await onSaveLayout(activeTemplate.id, updatedPlan)
-    if (selectedContent) {
-      selectedContent.layoutPlan = updatedPlan
-    }
+    applyLayoutPlan(updatedPlan)
   }
 
   // Active Click & Drag Drawing mouse listener on window with Edge Auto-Scroll
@@ -1452,7 +1510,7 @@ export default function TemplatesView({
           updatedAt: new Date().toISOString(),
         }
         if (activeTemplate && onSaveLayout) void onSaveLayout(activeTemplate.id, updatedPlan)
-        if (selectedContent) selectedContent.layoutPlan = updatedPlan
+        applyLayoutPlan(updatedPlan)
         setIsTableModalOpen(true)
         setActiveDrawingTool('auto')
         return
@@ -1499,9 +1557,7 @@ export default function TemplatesView({
       if (activeTemplate && onSaveLayout) {
         void onSaveLayout(activeTemplate.id, updatedPlan)
       }
-      if (selectedContent) {
-        selectedContent.layoutPlan = updatedPlan
-      }
+      applyLayoutPlan(updatedPlan)
 
       // Auto-open popover for the newly created slot
       setEditingSlot(newSlot)
@@ -1545,7 +1601,7 @@ export default function TemplatesView({
           isCalibrated: true,
           updatedAt: new Date().toISOString(),
         }
-        if (selectedContent) selectedContent.layoutPlan = updatedPlan
+        applyLayoutPlan(updatedPlan)
       } else if (tableResizeMode === 'width') {
         const deltaX = currentX - tableResizeStart.x
         const newWidth = Math.max(20, Math.min(100 - (currentTable.x || 0), Number((tableResizeStart.initialWidth + deltaX).toFixed(2))))
@@ -1559,7 +1615,7 @@ export default function TemplatesView({
           isCalibrated: true,
           updatedAt: new Date().toISOString(),
         }
-        if (selectedContent) selectedContent.layoutPlan = updatedPlan
+        applyLayoutPlan(updatedPlan)
       }
     }
 
@@ -1761,7 +1817,7 @@ export default function TemplatesView({
       }
 
       await onSaveLayout(activeTemplate.id, updatedPlan)
-      if (selectedContent) selectedContent.layoutPlan = updatedPlan
+      applyLayoutPlan(updatedPlan)
       setIsTableModalOpen(true)
       return
     }
@@ -1818,7 +1874,7 @@ export default function TemplatesView({
     }
 
     await onSaveLayout(activeTemplate.id, updatedPlan)
-    if (selectedContent) selectedContent.layoutPlan = updatedPlan
+    applyLayoutPlan(updatedPlan)
     setEditingSlot(newSlot)
   }
 
@@ -1859,7 +1915,46 @@ export default function TemplatesView({
       updatedAt: new Date().toISOString(),
     }
     await onSaveLayout(activeTemplate.id, updatedPlan)
-    if (selectedContent) selectedContent.layoutPlan = updatedPlan
+    applyLayoutPlan(updatedPlan)
+  }
+
+const handleReorderTableColumns = async (fromIndex: number, toIndex: number) => {
+    if (!activeTemplate || !activeLayoutPlan?.tableLayout || !onSaveLayout) return
+    const currentTable = activeLayoutPlan.tableLayout
+    if (fromIndex === toIndex) return
+    if (
+      fromIndex < 0 ||
+      fromIndex >= currentTable.columns.length ||
+      toIndex < 0 ||
+      toIndex >= currentTable.columns.length
+    ) {
+      return
+    }
+
+    const reordered = [...currentTable.columns]
+    const [movedCol] = reordered.splice(fromIndex, 1)
+    reordered.splice(toIndex, 0, movedCol)
+
+    // Recalculate xPercent sequentially across the grid from left to right
+    let runningX = 0
+    for (const c of reordered) {
+      c.xPercent = runningX
+      runningX += c.widthPercent
+    }
+
+    const updatedTable: TemplateTableLayout = { ...currentTable, columns: reordered }
+    const updatedPlan: TemplateLayoutPlan = {
+      ...activeLayoutPlan,
+      tableLayout: updatedTable,
+      isCalibrated: true,
+      updatedAt: new Date().toISOString(),
+    }
+    setSelectedContent((previous) =>
+      previous ? { ...previous, layoutPlan: updatedPlan } : previous,
+    )
+    setLocalAiPlan((previous) => (previous ? updatedPlan : previous))
+    await onSaveLayout(activeTemplate.id, updatedPlan)
+    applyLayoutPlan(updatedPlan)
   }
 
   const handleRemoveTableColumn = async (columnIndex: number) => {
@@ -1887,7 +1982,7 @@ export default function TemplatesView({
       updatedAt: new Date().toISOString(),
     }
     await onSaveLayout(activeTemplate.id, updatedPlan)
-    if (selectedContent) selectedContent.layoutPlan = updatedPlan
+    applyLayoutPlan(updatedPlan)
   }
 
   const handleUpdateTableColumn = async (colId: string, updates: Partial<TableColumnMapping>) => {
@@ -2009,7 +2104,7 @@ export default function TemplatesView({
     }
     setIsTableModalOpen(false)
     await onSaveLayout(activeTemplate.id, updatedPlan)
-    if (selectedContent) selectedContent.layoutPlan = updatedPlan
+    applyLayoutPlan(updatedPlan)
   }
 
   const handlePopoverHeaderMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
@@ -2097,6 +2192,80 @@ export default function TemplatesView({
       window.removeEventListener('mouseup', handleWindowMouseUp)
     }
 
+    window.addEventListener('mousemove', handleWindowMouseMove)
+    window.addEventListener('mouseup', handleWindowMouseUp)
+  }
+
+  const handleStartHeaderDividerDrag = (e: React.MouseEvent) => {
+    e.stopPropagation()
+    e.preventDefault()
+    if (!activeLayoutPlan?.tableLayout || !activeTemplate || !onSaveLayout) return
+
+    const table = activeLayoutPlan.tableLayout
+    setIsHeaderDividerDragging(true)
+
+    const container =
+      (e.currentTarget.closest('.ocr-canvas-container') as HTMLDivElement | null) ||
+      activeContainerRef.current
+    if (!container) return
+
+    const containerRect = container.getBoundingClientRect()
+    const containerHeight = containerRect.height
+    const startMouseY = e.clientY
+    const initialHeaderHeight = table.headerHeight || 3.3
+
+    let latestHeaderHeight = initialHeaderHeight
+
+    const handleWindowMouseMove = (moveEvent: MouseEvent) => {
+      const dyPixels = moveEvent.clientY - startMouseY
+      const dyPercent = (dyPixels / containerHeight) * 100
+
+      const maxHeaderHeight = Math.max(2.0, (table.endY - table.headerY) - 3.0)
+      const newHeaderHeight = Math.max(1.2, Math.min(maxHeaderHeight, Number((initialHeaderHeight + dyPercent).toFixed(2))))
+      const newStartY = Number((table.headerY + newHeaderHeight).toFixed(2))
+
+      latestHeaderHeight = newHeaderHeight
+
+      const updatedTable: TemplateTableLayout = {
+        ...table,
+        headerHeight: newHeaderHeight,
+        startY: newStartY,
+      }
+      const updatedPlan: TemplateLayoutPlan = {
+        ...activeLayoutPlan,
+        tableLayout: updatedTable,
+        isCalibrated: true,
+        updatedAt: new Date().toISOString(),
+      }
+      setSelectedContent((previous) => (previous ? { ...previous, layoutPlan: updatedPlan } : previous))
+      setLocalAiPlan((previous) => (previous ? updatedPlan : previous))
+    }
+
+    const handleWindowMouseUp = async () => {
+      setIsHeaderDividerDragging(false)
+      document.body.style.cursor = ''
+      document.body.style.userSelect = ''
+      window.removeEventListener('mousemove', handleWindowMouseMove)
+      window.removeEventListener('mouseup', handleWindowMouseUp)
+
+      const finalStartY = Number((table.headerY + latestHeaderHeight).toFixed(2))
+      const updatedTable: TemplateTableLayout = {
+        ...table,
+        headerHeight: latestHeaderHeight,
+        startY: finalStartY,
+      }
+      const updatedPlan: TemplateLayoutPlan = {
+        ...activeLayoutPlan,
+        tableLayout: updatedTable,
+        isCalibrated: true,
+        updatedAt: new Date().toISOString(),
+      }
+      await onSaveLayout(activeTemplate.id, updatedPlan)
+      applyLayoutPlan(updatedPlan)
+    }
+
+    document.body.style.cursor = 'row-resize'
+    document.body.style.userSelect = 'none'
     window.addEventListener('mousemove', handleWindowMouseMove)
     window.addEventListener('mouseup', handleWindowMouseUp)
   }
@@ -2226,7 +2395,7 @@ export default function TemplatesView({
 
     setInlineEditingColId(null)
     setInlineEditingColTitle('')
-    if (selectedContent) selectedContent.layoutPlan = updatedPlan
+    applyLayoutPlan(updatedPlan)
     await onSaveLayout(activeTemplate.id, updatedPlan)
   }
 
@@ -2266,12 +2435,26 @@ export default function TemplatesView({
     if (!selectedContent) return null
     if (!activeOcrData?.previewDataUrl && selectedContent.mimeType === 'application/pdf') {
       return (
-        <div className="ocr-canvas-container">
+        <div className="ocr-canvas-container" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', minHeight: '450px', background: '#f8fafc', color: '#334155', borderRadius: '8px', padding: '32px', textAlign: 'center' }}>
+          <h4 style={{ margin: '0 0 8px 0', fontSize: '16px', fontWeight: 700, color: '#1e293b' }}>Read-only PDF preview</h4>
+          <p style={{ margin: '0 0 16px 0', fontSize: '13px', color: '#64748b', maxWidth: '420px' }}>
+            This template has no high-resolution preview yet. Opening it does not change it.
+            Convert it once if you want to draw fields, auto-snap, and map slots.
+          </p>
           <iframe
             src={selectedContent.dataUrl}
             title={selectedContent.name}
-            className="ocr-pdf-frame"
+            style={{ width: '100%', maxWidth: '720px', height: '420px', border: '1px solid #e2e8f0', borderRadius: '8px', background: '#ffffff' }}
           />
+          <button
+            type="button"
+            className="issue-button"
+            style={{ marginTop: '16px' }}
+            onClick={() => void handleExplicitOcr()}
+            disabled={ocrScanning}
+          >
+            {ocrScanning ? 'Converting & scanning…' : 'Convert & scan for editing'}
+          </button>
         </div>
       )
     }
@@ -2423,6 +2606,14 @@ export default function TemplatesView({
                 </div>
               ))}
 
+              {/* Resizable Divider between Table Header and Line Items Rows */}
+              <div
+                className={`table-header-divider-handle${isHeaderDividerDragging ? ' is-dragging' : ''}`}
+                onMouseDown={handleStartHeaderDividerDrag}
+                title="Drag up or down to adjust table header bottom line"
+              >
+                <div className="table-header-divider-line" />
+              </div>
             </div>
 
             <div className="table-column-guides-overlay">
@@ -2437,7 +2628,17 @@ export default function TemplatesView({
               ))}
             </div>
 
-            <div className="table-rows-body-zone">
+            <div
+              className="table-rows-body-zone"
+              style={{
+                top: `${Math.min(
+                  60,
+                  (activeLayoutPlan.tableLayout.headerHeight /
+                    (activeLayoutPlan.tableLayout.endY - activeLayoutPlan.tableLayout.headerY)) *
+                    100,
+                )}%`,
+              }}
+            >
               {Array.from({
                 length: Math.min(
                   15,
@@ -2681,55 +2882,13 @@ export default function TemplatesView({
             </div>
 
             {editingSlot.role !== 'checkbox' && (
-              <label className="field-special-function-group">
+              <div className="field-special-function-group">
                 <span className="field-input-title">Special Function</span>
-                <select
-                  className="field-special-function-select"
+                <SpecialFunctionSelect
                   value={getSpecialFunctionRole(editingSlot.role)}
-                  onChange={(e) =>
-                    void handleSetSlotSpecialFunction(e.target.value as SpecialFunctionRole)
-                  }
-                >
-                  <option value="manual_value">Manual value</option>
-                  <optgroup label="App-filled values">
-                    <option value="invoice_number">Invoice number</option>
-                    <option value="issue_date">Issue date</option>
-                    <option value="due_date">Due date</option>
-                    <option value="supply_date">Supply date</option>
-                    <option value="valid_until_date">Valid until date</option>
-                    <option value="company_name">Business name</option>
-                    <option value="company_address">Business address</option>
-                    <option value="company_phone">Business phone</option>
-                    <option value="company_email">Business email</option>
-                    <option value="company_tax_id">Business tax ID</option>
-                    <option value="company_registration_number">Business registration number</option>
-                    <option value="customer_name">Customer name</option>
-                    <option value="customer_address">Customer address</option>
-                    <option value="customer_phone">Customer phone</option>
-                    <option value="customer_email">Customer email</option>
-                    <option value="customer_tax_id">Customer tax ID</option>
-                    <option value="po_number">PO / reference</option>
-                    <option value="shipping_name">Ship-to name</option>
-                    <option value="shipping_address">Shipping address</option>
-                    <option value="shipping_phone">Ship-to phone</option>
-                    <option value="shipping_email">Ship-to email</option>
-                    <option value="payment_terms">Payment terms</option>
-                    <option value="payment_instructions">Payment instructions</option>
-                    <option value="delivery_terms">Delivery terms</option>
-                    <option value="notes">Notes</option>
-                  </optgroup>
-                  <optgroup label="Calculations">
-                    <option value="subtotal">Subtotal</option>
-                    <option value="discount">Discount</option>
-                    <option value="shipping">Shipping / Handling</option>
-                    <option value="tax">Tax amount</option>
-                    <option value="tax_rate">Tax rate</option>
-                    <option value="total">Total</option>
-                    <option value="amount_paid">Amount paid / Deposit</option>
-                    <option value="balance_due">Balance due</option>
-                  </optgroup>
-                </select>
-              </label>
+                  onChange={(role) => void handleSetSlotSpecialFunction(role)}
+                />
+              </div>
             )}
 
             {editingSlotTypography && (
@@ -2913,7 +3072,7 @@ export default function TemplatesView({
                 onClick={handleSubmit}
                 disabled={isSubmitting || !selectedFile}
               >
-                {isSubmitting ? 'Uploading…' : 'Save template'}
+                {isSubmitting ? (selectedFile?.mimeType === 'application/pdf' ? 'Converting PDF & Scanning…' : 'Uploading & Scanning…') : 'Save template'}
               </button>
             </div>
           </section>
@@ -3566,6 +3725,16 @@ export default function TemplatesView({
                   <button
                     className="ocr-toolbar-btn btn-secondary"
                     type="button"
+                    onClick={() => void handleExplicitOcr()}
+                    disabled={ocrScanning}
+                    title="Run OCR and OpenCV again to detect text suggestions and input boxes for auto-snap"
+                  >
+                    {ocrScanning ? 'Scanning…' : activeOcrData ? '↻ Re-scan' : '🔍 Scan template'}
+                  </button>
+
+                  <button
+                    className="ocr-toolbar-btn btn-secondary"
+                    type="button"
                     onClick={() => setIsEnlarged(true)}
                     title="Enlarge preview for detailed review"
                   >
@@ -3805,11 +3974,92 @@ export default function TemplatesView({
                     const columnTypography = resolveTemplateColumnTypography(col)
                     const isTypographyOpen = typographyColumnId === col.id
                     return (
-                      <div key={`${col.id || 'column'}-${idx}`} className="table-col-item">
+                      <div
+                        key={`${col.id || 'column'}-${idx}`}
+                        className={`table-col-item${draggingColIndex === idx ? ' is-dragging' : ''}${dragOverColIndex === idx && draggingColIndex !== idx ? ' is-drag-over' : ''}`}
+                        draggable
+                        onDragStart={(e) => {
+                          const target = e.target as HTMLElement
+                          if (
+                            target.tagName === 'INPUT' ||
+                            target.closest('.table-col-role-select-container') ||
+                            target.closest('button:not(.table-col-drag-handle)')
+                          ) {
+                            e.preventDefault()
+                            return
+                          }
+                          e.dataTransfer.effectAllowed = 'move'
+                          e.dataTransfer.setData('text/plain', String(idx))
+                          setDraggingColIndex(idx)
+                        }}
+                        onDragOver={(e) => {
+                          e.preventDefault()
+                          e.dataTransfer.dropEffect = 'move'
+                          if (dragOverColIndex !== idx) {
+                            setDragOverColIndex(idx)
+                          }
+                        }}
+                        onDragLeave={() => {
+                          if (dragOverColIndex === idx) {
+                            setDragOverColIndex(null)
+                          }
+                        }}
+                        onDrop={(e) => {
+                          e.preventDefault()
+                          if (draggingColIndex !== null && draggingColIndex !== idx) {
+                            void handleReorderTableColumns(draggingColIndex, idx)
+                          }
+                          setDraggingColIndex(null)
+                          setDragOverColIndex(null)
+                        }}
+                        onDragEnd={() => {
+                          setDraggingColIndex(null)
+                          setDragOverColIndex(null)
+                        }}
+                      >
                         <div className="table-col-row">
+                          <div
+                            className="table-col-drag-handle"
+                            title="Drag to reorder column order"
+                            aria-label="Drag to reorder"
+                          >
+                            <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor">
+                              <circle cx="5" cy="3.5" r="1.5" />
+                              <circle cx="11" cy="3.5" r="1.5" />
+                              <circle cx="5" cy="8" r="1.5" />
+                              <circle cx="11" cy="8" r="1.5" />
+                              <circle cx="5" cy="12.5" r="1.5" />
+                              <circle cx="11" cy="12.5" r="1.5" />
+                            </svg>
+                          </div>
+
                           <span style={{ fontSize: '11px', fontWeight: 700, color: '#94a3b8', minWidth: '18px' }}>
                             #{idx + 1}
                           </span>
+
+                          <div className="table-col-reorder-btns">
+                            <button
+                              type="button"
+                              className="table-col-reorder-btn"
+                              onClick={() => void handleReorderTableColumns(idx, idx - 1)}
+                              disabled={idx === 0}
+                              title="Move column left / up"
+                              aria-label="Move column up"
+                            >
+                              ▲
+                            </button>
+                            <button
+                              type="button"
+                              className="table-col-reorder-btn"
+                              onClick={() => void handleReorderTableColumns(idx, idx + 1)}
+                              disabled={idx === activeLayoutPlan.tableLayout!.columns.length - 1}
+                              title="Move column right / down"
+                              aria-label="Move column down"
+                            >
+                              ▼
+                            </button>
+                          </div>
+
                           <input
                             type="text"
                             className="col-label-input"
@@ -3817,25 +4067,10 @@ export default function TemplatesView({
                             onChange={(e) => handleUpdateTableColumn(col.id, { label: e.target.value })}
                             placeholder="Column Name"
                           />
-                          <select
-                            className="table-col-role-select"
+                          <TableColumnRoleSelect
                             value={col.role || inferTableColumnRole(col.label, col.key)}
-                            onChange={(e) =>
-                              handleUpdateTableColumn(col.id, { role: e.target.value as TableColumnRole })
-                            }
-                            title="Column role and calculation behavior"
-                          >
-                            <option value="description">Description</option>
-                            <option value="quantity">Quantity (Qty)</option>
-                            <option value="unit">Unit of Measure (UOM)</option>
-                            <option value="unit_price">Unit Price / Rate</option>
-                            <option value="discount">Line Discount (Disc %)</option>
-                            <option value="total">Line Total (Net Value)</option>
-                            <option value="tax_rate">Line Tax Rate / Treatment</option>
-                            <option value="tax_amount">Line Tax Amount</option>
-                            <option value="item_no">Item # / S/N</option>
-                            <option value="custom">Custom Text Column</option>
-                          </select>
+                            onChange={(role) => handleUpdateTableColumn(col.id, { role })}
+                          />
                           <button
                             type="button"
                             className={`table-col-type-btn${isTypographyOpen ? ' is-active' : ''}`}

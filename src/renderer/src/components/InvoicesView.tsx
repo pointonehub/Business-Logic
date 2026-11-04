@@ -1,13 +1,14 @@
-import type { DocumentTemplate, SavedInvoice } from '../../../shared/invoice'
+import type { DocumentTemplate, SavedInvoice, DocumentKind } from '../../../shared/invoice'
 import type { DocumentTypeEntry } from '../utils'
 import { formatCurrency } from '../utils'
+import { isMeaningfulPartyName } from '../../../shared/invoice'
 
 type Props = {
   templates?: DocumentTemplate[]
   savedDocuments: SavedInvoice[]
   documentTypes: DocumentTypeEntry[]
   storageError: string
-  onOpenDocument: (kind: 'proforma' | 'commercial', preferredMode?: 'template' | 'generated', templateId?: string) => void
+  onOpenDocument: (kind: DocumentKind, preferredMode?: 'template' | 'generated', templateId?: string) => void
   onOpenSavedDocument: (doc: SavedInvoice) => void
   onNavigateHistory: () => void
   onNavigateDrafts: () => void
@@ -25,7 +26,9 @@ export default function InvoicesView({
   onNavigateDrafts,
   onNavigateTemplates,
 }: Props) {
-  const hasTemplates = templates && templates.length > 0
+  const invoiceDocumentTypes = documentTypes.filter((doc) => doc.kind !== 'other')
+  const invoiceDocuments = savedDocuments.filter((d) => d.kind !== 'other')
+  const hasTemplates = templates && templates.some((t) => t.kind !== 'other')
 
   return (
     <>
@@ -53,7 +56,7 @@ export default function InvoicesView({
       </div>
 
       <div className="document-grid">
-        {documentTypes.map((doc, index) => {
+        {invoiceDocumentTypes.map((doc, index) => {
           const hasActiveTemplate = templates.some(
             (t) =>
               t.kind === doc.kind &&
@@ -165,7 +168,7 @@ export default function InvoicesView({
               <h2>Recent documents</h2>
               <p>Your saved drafts and issued documents.</p>
             </div>
-            <span className="history-count">{savedDocuments.length} DOCUMENTS</span>
+            <span className="history-count">{invoiceDocuments.length} DOCUMENTS</span>
             <button className="text-button" onClick={onNavigateHistory}>
               View all <span>→</span>
             </button>
@@ -177,25 +180,31 @@ export default function InvoicesView({
             </p>
           )}
 
-          {savedDocuments.length ? (
+          {invoiceDocuments.length ? (
             <div className="recent-list">
-              {savedDocuments.slice(0, 5).map((document) => (
+              {invoiceDocuments.slice(0, 5).map((document) => (
                 <div className="recent-document-row" key={document.id}>
                   <button
                     className="recent-document"
                     onClick={() => onOpenSavedDocument(document)}
                   >
                     <span className="recent-document-type">
-                      {document.kind === 'proforma' ? 'PROFORMA' : 'INVOICE'} ·{' '}
+                      {document.kind === 'proforma' ? 'PROFORMA' : document.kind === 'other' ? 'LETTERHEAD' : 'INVOICE'} ·{' '}
                       {document.status.toUpperCase()}
                     </span>
-                    <strong>{document.details.customerName}</strong>
+                    <strong>
+                      {isMeaningfulPartyName(document.details.customerName)
+                        ? document.details.customerName
+                        : 'Unnamed customer'}
+                    </strong>
                     <span>
                       {document.details.invoiceNumber || 'No number yet'} ·{' '}
                       {new Date(document.updatedAt).toLocaleDateString()}
                     </span>
                     <b>
-                      {formatCurrency(document.total, document.details.currency)}
+                      {document.kind === 'other'
+                        ? 'Correspondence'
+                        : formatCurrency(document.total, document.details.currency)}
                     </b>
                   </button>
                 </div>
@@ -211,16 +220,13 @@ export default function InvoicesView({
         </section>
 
         <section className="privacy-panel">
-          <div className="privacy-icon">⌑</div>
+          <div className="privacy-icon">🔒</div>
           <div>
             <h3>Your documents stay on this device.</h3>
             <p>
               Drafts and invoice numbering are saved in a local database under your Windows user
               account.
             </p>
-            <span className="privacy-link">
-              LOCAL-FIRST BY DESIGN <b>↗</b>
-            </span>
           </div>
         </section>
       </div>

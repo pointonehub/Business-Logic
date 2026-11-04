@@ -16,7 +16,7 @@ import {
   resolveTemplateTableGrid,
   resolveTemplateTextColor,
 } from '../../../shared/invoice'
-import { calculateLineAmount, calculateLineTaxAmount, getLineTaxRateLabel, getCurrencyFractionDigits } from '../../../shared/money'
+import { amountInWords, calculateLineAmount, calculateLineTaxAmount, getLineTaxRateLabel } from '../../../shared/money'
 
 export type Totals = {
   subtotal: number
@@ -37,6 +37,81 @@ function taxRateSummary(totals: Totals, invoiceRate: string): string {
   return entries[0] ? `${entries[0].rate}%` : `${invoiceRate || '0'}%`
 }
 
+const PREVIEW_MANAGED_SLOT_ROLES = new Set([
+  'invoice_number', 'issue_date', 'due_date', 'supply_date', 'valid_until_date',
+  'currency', 'company_name', 'company_address', 'company_email', 'company_phone',
+  'company_tax_id', 'company_registration_number', 'customer_name', 'customer_id',
+  'customer_address', 'customer_email', 'customer_phone', 'customer_tax_id', 'po_number',
+  'shipping_name', 'shipping_address', 'shipping_phone', 'shipping_email', 'payment_terms',
+  'payment_instructions', 'delivery_terms', 'payment_method', 'notes', 'amount_in_words',
+  'subtotal', 'discount', 'shipping', 'tax', 'tax_rate', 'total', 'amount_paid', 'balance_due',
+])
+
+function isAmountInWordsSlot(role: string, label: string): boolean {
+  return role === 'amount_in_words' ||
+    label.includes('amount in words') ||
+    label.includes('in words') ||
+    /^sum of\b/.test(label)
+}
+
+function isCurrencySlot(role: string, label: string): boolean {
+  return role === 'currency' ||
+    label === 'currency' ||
+    label === 'curr' ||
+    label.includes('currency code') ||
+    label.includes('currency symbol')
+}
+
+function isPaymentMethodSlot(role: string, label: string): boolean {
+  return role === 'payment_method' ||
+    label.includes('payment method') ||
+    label.includes('mode of payment') ||
+    label.includes('payment mode')
+}
+
+const FINANCIAL_SLOT_ROLES = new Set([
+  'subtotal', 'discount', 'shipping', 'tax', 'tax_rate', 'total',
+  'amount_in_words', 'amount_paid', 'balance_due',
+])
+
+/** True for any slot that would print a price, total, or tax figure. */
+function isFinancialSlot(role: string, label: string): boolean {
+  if (FINANCIAL_SLOT_ROLES.has(role) || isAmountInWordsSlot(role, label)) return true
+  return (
+    label.includes('subtotal') ||
+    label.includes('sub total') ||
+    label.includes('grand total') ||
+    label.includes('gross total') ||
+    label.includes('amount due') ||
+    label.includes('amount payable') ||
+    label.includes('balance due') ||
+    label.includes('discount') ||
+    label.includes('rebate') ||
+    // Match amount-like shipping/freight labels only. A plain "Shipping
+    // Address" is correspondence content, not a price, and must stay visible.
+    label.includes('shipping amount') ||
+    label.includes('shipping cost') ||
+    label.includes('shipping fee') ||
+    label.includes('shipping charge') ||
+    label.includes('shipping total') ||
+    label.includes('freight amount') ||
+    label.includes('freight cost') ||
+    label.includes('freight charge') ||
+    label.includes('freight total') ||
+    label.includes('sales tax') ||
+    label.includes('tax amount') ||
+    label.includes('vat amount')
+  )
+}
+
+/** Present ISO document dates the same way the standard preview does. */
+function formatTemplateDate(value: string): string {
+  if (!value) return ''
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return value
+  const date = new Date(`${value}T00:00:00`)
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString()
+}
+
 export type TableHeightMeasurement = {
   mode: 'template' | 'standard'
   tableBodyHeight: number
@@ -53,13 +128,30 @@ export function getSlotPreviewValue(
   details: InvoiceDetails,
   totals: Totals,
   currencyFormat: Intl.NumberFormat,
+  documentKind?: DocumentKind,
 ): string {
   const role = slot.role?.toLowerCase() || ''
   const label = slot.label?.toLowerCase() || ''
   const isShipTo = label.includes('ship') || role.includes('ship')
+  const isAutoManaged =
+    PREVIEW_MANAGED_SLOT_ROLES.has(role) ||
+    isAmountInWordsSlot(role, label) ||
+    isCurrencySlot(role, label) ||
+    isPaymentMethodSlot(role, label)
+  const isReferenceSlot =
+    role === 'invoice_number' ||
+    label.includes('invoice #') ||
+    label.includes('invoice no') ||
+    label.includes('doc #')
 
-  // 1. Direct 1:1 individual slot value stored strictly by unique slot.id
-  if (details.customFields?.[slot.id] !== undefined) {
+  // Letterhead references are internal only and must never reach the page.
+  if (documentKind === 'other' && isReferenceSlot) return ''
+  // Letterhead is correspondence, not a financial document.
+  if (documentKind === 'other' && isFinancialSlot(role, label)) return ''
+
+  // 1. Direct 1:1 individual slot value stored strictly by unique slot.id.
+  // App-managed roles are excluded so their values always stay current.
+  if (details.customFields?.[slot.id] !== undefined && !isAutoManaged) {
     const val = details.customFields[slot.id]
     if (slot.role === 'checkbox') {
       return val === 'true' ? '✓' : ''
@@ -75,12 +167,12 @@ export function getSlotPreviewValue(
     return details.customFields?.[slot.label] ?? ''
   }
   if (role === 'subtotal') return currencyFormat.format(totals.subtotal)
-  if (role === 'discount') return totals.discountAmount ? `-${currencyFormat.format(totals.discountAmount)}` : ''
-  if (role === 'shipping') return totals.shippingAmount ? currencyFormat.format(totals.shippingAmount) : ''
+  if (role === 'discount') return totals.discountAmount ? `-${currencyFormat.format(totals.discountAmount ?? 0)}` : ''
+  if (role === 'shipping') return totals.shippingAmount ? currencyFormat.format(totals.shippingAmount ?? 0) : ''
   if (role === 'tax') return currencyFormat.format(totals.tax)
   if (role === 'tax_rate') return taxRateSummary(totals, details.taxRate)
   if (role === 'total') return currencyFormat.format(totals.total)
-  if (role === 'amount_paid' || role === 'deposit') return totals.amountPaid ? currencyFormat.format(totals.amountPaid) : ''
+  if (role === 'amount_paid' || role === 'deposit') return totals.amountPaid ? currencyFormat.format(totals.amountPaid ?? 0) : ''
   if (role === 'balance_due' || role === 'balance') return totals.balanceDue !== undefined ? currencyFormat.format(totals.balanceDue) : currencyFormat.format(totals.total)
 
   if (
@@ -110,10 +202,11 @@ export function getSlotPreviewValue(
 
   const appFilledValues: Record<string, string> = {
     invoice_number: details.invoiceNumber || 'INV-DRAFT',
-    issue_date: details.issueDate,
-    due_date: details.dueDate,
-    supply_date: details.supplyDate,
-    valid_until_date: details.validUntilDate,
+    issue_date: formatTemplateDate(details.issueDate),
+    due_date: formatTemplateDate(details.dueDate),
+    supply_date: formatTemplateDate(details.supplyDate),
+    valid_until_date: formatTemplateDate(details.validUntilDate),
+    currency: details.currency,
     company_name: details.companyName,
     company_address: details.companyAddress,
     company_email: details.companyEmail,
@@ -134,9 +227,15 @@ export function getSlotPreviewValue(
     payment_terms: details.paymentTerms,
     payment_instructions: details.paymentInstructions,
     delivery_terms: details.deliveryTerms,
+    payment_method: details.paymentMethod || '',
+    amount_in_words: amountInWords(totals.total, details.currency),
     notes: details.notes,
   }
   if (appFilledValues[role] !== undefined) return appFilledValues[role]
+
+  if (isCurrencySlot(role, label)) return details.currency || ''
+  if (isAmountInWordsSlot(role, label)) return amountInWords(totals.total, details.currency)
+  if (isPaymentMethodSlot(role, label)) return details.paymentMethod || ''
 
   // 2. System auto-calculated slots
   if (
@@ -205,13 +304,13 @@ export function getSlotPreviewValue(
     return currencyFormat.format(totals.subtotal)
   }
   if (role === 'discount' || label.includes('discount') || label.includes('rebate')) {
-    return totals.discountAmount ? `-${currencyFormat.format(totals.discountAmount)}` : ''
+    return totals.discountAmount ? `-${currencyFormat.format(totals.discountAmount ?? 0)}` : ''
   }
   if (role === 'shipping' || label.includes('shipping') || label.includes('freight') || label.includes('delivery fee')) {
-    return totals.shippingAmount ? currencyFormat.format(totals.shippingAmount) : ''
+    return totals.shippingAmount ? currencyFormat.format(totals.shippingAmount ?? 0) : ''
   }
   if (role === 'amount_paid' || role === 'deposit' || label.includes('amount paid') || label.includes('deposit paid') || label.includes('payment received')) {
-    return totals.amountPaid ? currencyFormat.format(totals.amountPaid) : ''
+    return totals.amountPaid ? currencyFormat.format(totals.amountPaid ?? 0) : ''
   }
   if (role === 'balance_due' || label.includes('balance due') || label.includes('remaining balance')) {
     return totals.balanceDue !== undefined ? currencyFormat.format(totals.balanceDue) : currencyFormat.format(totals.total)
@@ -260,13 +359,13 @@ export function getSlotPreviewValue(
     !isShipTo &&
     (role === 'issue_date' || (label.includes('date') && !label.includes('due') && !label.includes('valid')))
   ) {
-    return details.issueDate || ''
+    return formatTemplateDate(details.issueDate) || ''
   }
   if (!isShipTo && (role === 'due_date' || label.includes('due date'))) {
-    return details.dueDate || ''
+    return formatTemplateDate(details.dueDate) || ''
   }
   if (!isShipTo && (role === 'supply_date' || label.includes('supply date') || label.includes('delivery date'))) {
-    return details.supplyDate || ''
+    return formatTemplateDate(details.supplyDate) || ''
   }
 
   // 4. Fallback for legacy documents
@@ -281,6 +380,21 @@ export function getColumnPreviewValue(
   invoiceRate = '0',
 ): string {
   const role = col.role || inferTableColumnRole(col.label, col.key)
+  const currencyCode = (_currency || 'USD').toUpperCase().trim()
+  let currencyFormat: Intl.NumberFormat
+  try {
+    currencyFormat = new Intl.NumberFormat(undefined, {
+      style: 'currency',
+      currency: currencyCode,
+      currencyDisplay: 'code',
+    })
+  } catch {
+    currencyFormat = new Intl.NumberFormat(undefined, {
+      style: 'currency',
+      currency: 'USD',
+      currencyDisplay: 'code',
+    })
+  }
 
   if (role === 'item_no') {
     const customVal = item.customColumns?.[col.key] || item.customColumns?.[col.id]
@@ -303,8 +417,7 @@ export function getColumnPreviewValue(
   }
   if (role === 'unit_price') {
     const p = Number(item.unitPrice)
-    try { return Number.isFinite(p) ? p.toFixed(getCurrencyFractionDigits(_currency)) : item.unitPrice }
-    catch { return item.unitPrice }
+    return Number.isFinite(p) ? currencyFormat.format(p) : item.unitPrice
   }
   if (role === 'discount') {
     if (item.discount) {
@@ -313,12 +426,12 @@ export function getColumnPreviewValue(
     return item.customColumns?.[col.key] || item.customColumns?.[col.id] || ''
   }
   if (role === 'total') {
-    try { return calculateLineAmount(item, _currency).toFixed(getCurrencyFractionDigits(_currency)) }
+    try { return currencyFormat.format(calculateLineAmount(item, _currency)) }
     catch { return '0' }
   }
   if (role === 'tax_rate') return getLineTaxRateLabel(item, invoiceRate)
   if (role === 'tax_amount') {
-    try { return calculateLineTaxAmount(item, invoiceRate, _currency).toFixed(getCurrencyFractionDigits(_currency)) }
+    try { return currencyFormat.format(calculateLineTaxAmount(item, invoiceRate, _currency)) }
     catch { return '0' }
   }
   return item.customColumns?.[col.key] || item.customColumns?.[col.id] || ''
@@ -755,7 +868,7 @@ export default function InvoicePreview({
 
                   {/* Live Overlaid Mapped Fields */}
                   {matchingTemplate?.layoutPlan?.slots?.map((slot) => {
-                    const val = getSlotPreviewValue(slot, details, totals, currencyFormat)
+                    const val = getSlotPreviewValue(slot, details, totals, currencyFormat, documentKind)
                     if (!val) return null
                     return (
                       <AutoFitTemplateField
@@ -768,8 +881,8 @@ export default function InvoicePreview({
                     )
                   })}
 
-                  {/* Live Overlaid Line Items Table */}
-                  {matchingTemplate?.layoutPlan?.tableLayout && (() => {
+                  {/* Live Overlaid Line Items Table — never rendered on letterhead */}
+                  {documentKind !== 'other' && matchingTemplate?.layoutPlan?.tableLayout && (() => {
                     const table = matchingTemplate.layoutPlan!.tableLayout!
                     const headerTop = table.headerY ?? table.y ?? 0
                     const fixedHeaderPct = 3.3
@@ -1122,7 +1235,7 @@ export default function InvoicePreview({
             <div className="template-view-empty">
               <div className="empty-icon">▧</div>
               <strong>
-                No {documentKind === 'commercial' ? 'invoice' : 'proforma'} template uploaded yet
+                No {documentKind === 'commercial' ? 'invoice' : documentKind === 'proforma' ? 'proforma' : 'letterhead'} template uploaded yet
               </strong>
               <p>
                 Upload your official company document or existing layout in Templates. You'll be
@@ -1222,21 +1335,29 @@ export default function InvoicePreview({
           {details.companyRegistrationNumber && <p>Registration no.: {details.companyRegistrationNumber}</p>}
         </div>
         <div className="invoice-heading">
-          <span>{documentKind === 'proforma' ? 'PRO FORMA' : 'INVOICE'}</span>
-          <strong>{documentKind === 'proforma' ? 'Pro forma invoice' : 'Invoice'}</strong>
+          <span>{documentKind === 'other' ? 'OFFICIAL CORRESPONDENCE' : documentKind === 'proforma' ? 'PRO FORMA' : 'INVOICE'}</span>
+          <strong>{documentKind === 'other' ? 'Letterhead' : documentKind === 'proforma' ? 'Pro forma invoice' : 'Invoice'}</strong>
           {documentStatus === 'draft' && (
-            <em className="printed-draft">DRAFT · NOT ISSUED · NO OFFICIAL NUMBER</em>
+            <em className="printed-draft">
+              {documentKind === 'other'
+                ? 'DRAFT · NOT ISSUED'
+                : 'DRAFT · NOT ISSUED · NO OFFICIAL NUMBER'}
+            </em>
           )}
           {documentStatus === 'void' && (
-            <em className="printed-void">VOID · {details.invoiceNumber}</em>
+            <em className="printed-void">
+              VOID{documentKind === 'other' ? '' : ` · ${details.invoiceNumber}`}
+            </em>
           )}
         </div>
       </div>
       <div className="invoice-reference">
-        <div>
-          <span>{documentKind === 'proforma' ? 'PRO FORMA NUMBER' : 'INVOICE NUMBER'}</span>
-          <strong>{details.invoiceNumber || 'Assigned when issued'}</strong>
-        </div>
+        {documentKind !== 'other' && (
+          <div>
+            <span>{documentKind === 'proforma' ? 'PRO FORMA NUMBER' : 'INVOICE NUMBER'}</span>
+            <strong>{details.invoiceNumber || 'Assigned when issued'}</strong>
+          </div>
+        )}
         <div>
           <span>ISSUE DATE</span>
           <strong>
@@ -1267,16 +1388,28 @@ export default function InvoicePreview({
             </strong>
           </div>
         )}
-        {details.purchaseOrderNumber && (
+        {documentKind !== 'other' && details.purchaseOrderNumber && (
           <div>
             <span>PO / REFERENCE</span>
             <strong>{details.purchaseOrderNumber}</strong>
           </div>
         )}
       </div>
+      {!(documentKind === 'other' &&
+        !details.customerName &&
+        !details.customerId &&
+        !details.customerAddress &&
+        !details.customerEmail &&
+        !details.customerPhone &&
+        !details.customerTaxId &&
+        !details.shippingAddress) && (
       <div className="bill-to">
-        <span>BILL TO</span>
-        <strong>{details.customerName || 'Customer name'}</strong>
+        <span>{documentKind === 'other' ? 'RECIPIENT / TO' : 'BILL TO'}</span>
+        {documentKind === 'other' ? (
+          details.customerName ? <strong>{details.customerName}</strong> : null
+        ) : (
+          <strong>{details.customerName || 'Customer name'}</strong>
+        )}
         {details.customerId && <p>Customer ID: {details.customerId}</p>}
         {details.customerAddress && <p>{details.customerAddress}</p>}
         {details.customerEmail && <p>{details.customerEmail}</p>}
@@ -1289,7 +1422,40 @@ export default function InvoicePreview({
           </div>
         )}
       </div>
+      )}
       </div>
+{documentKind === 'other' ? (
+        <div className="letterhead-standard-content" style={{ padding: '24px 0', minHeight: '380px' }}>
+          {details.purchaseOrderNumber && (
+            <div style={{ marginBottom: '22px', fontWeight: 700, fontSize: '15px', color: '#0f172a' }}>
+              Subject: {details.purchaseOrderNumber}
+            </div>
+          )}
+          <div
+            style={{
+              fontSize: '14px',
+              lineHeight: 1.75,
+              color: '#1e293b',
+              whiteSpace: 'pre-wrap',
+              minHeight: '240px',
+            }}
+          >
+            {details.notes || (documentStatus === 'draft' ? 'Your letter content will appear here.' : '')}
+          </div>
+          <div style={{ marginTop: '40px', paddingTop: '16px' }}>
+            <p style={{ margin: '0 0 48px 0', color: '#334155' }}>
+              {details.deliveryTerms || 'Sincerely,'}
+            </p>
+            <strong style={{ display: 'block', fontSize: '14px', color: '#0f172a' }}>
+              {details.paymentTerms || details.companyName || 'Authorized Signatory'}
+            </strong>
+            {details.companyName && (
+              <span style={{ fontSize: '12px', color: '#64748b' }}>{details.companyName}</span>
+            )}
+          </div>
+        </div>
+      ) : (
+        <>
       <div className="invoice-paper-table-area" ref={standardTableAreaRef}>
       <table className={`preview-items ${details.showUnitColumn ? 'has-unit-col' : ''}`} ref={standardTableRef}>
         <thead>
@@ -1333,13 +1499,13 @@ export default function InvoicePreview({
         {Boolean(totals.discountAmount && totals.discountAmount > 0) && (
           <div>
             <span>Discount {details.discountType === 'percent' && details.discountValue ? `(${details.discountValue}%)` : ''}</span>
-            <strong style={{ color: '#059669' }}>−{currencyFormat.format(totals.discountAmount)}</strong>
+            <strong style={{ color: '#059669' }}>−{currencyFormat.format(totals.discountAmount ?? 0)}</strong>
           </div>
         )}
         {Boolean(totals.shippingAmount && totals.shippingAmount > 0) && (
           <div>
             <span>Shipping / Handling</span>
-            <strong>+{currencyFormat.format(totals.shippingAmount)}</strong>
+            <strong>+{currencyFormat.format(totals.shippingAmount ?? 0)}</strong>
           </div>
         )}
         {(totals.taxBreakdown?.length ? totals.taxBreakdown : [{ category: 'taxable' as const, rate: details.taxRate || '0', base: totals.subtotal, tax: totals.tax }]).map((entry, index) => {
@@ -1363,11 +1529,11 @@ export default function InvoicePreview({
           <>
             <div>
               <span>Amount paid / Deposit</span>
-              <strong style={{ color: '#2563eb' }}>−{currencyFormat.format(totals.amountPaid)}</strong>
+              <strong style={{ color: '#2563eb' }}>−{currencyFormat.format(totals.amountPaid ?? 0)}</strong>
             </div>
             <div className="grand-total" style={{ borderTop: '2px solid #0284c7', marginTop: '6px', paddingTop: '6px' }}>
               <span style={{ fontWeight: 700, color: '#dc2626' }}>Balance due</span>
-              <strong style={{ color: '#dc2626' }}>{currencyFormat.format(totals.balanceDue ?? (totals.total - totals.amountPaid))}</strong>
+              <strong style={{ color: '#dc2626' }}>{currencyFormat.format(totals.balanceDue ?? (totals.total - (totals.amountPaid ?? 0)))}</strong>
             </div>
           </>
         )}
@@ -1392,6 +1558,8 @@ export default function InvoicePreview({
         </div>
       )}
       </div>
+        </>
+      )}
       {interactive && !isPreviewExpanded && (
         <button
           type="button"

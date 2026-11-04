@@ -87,6 +87,12 @@ const ROLE_PATTERNS: RolePattern[] = [
     priority: 10,
   },
   {
+    role: 'payment_method',
+    label: 'Payment Method',
+    regex: /\b(payment\s*(method|mode|type)|mode\s*of\s*payment|pay\s*(method|mode))\b/i,
+    priority: 6,
+  },
+  {
     role: 'notes',
     label: 'Payment / Notes',
     regex: /\b(payment\s*instruction|bank\s*name|terms|conditions|wire\s*transfer|account\s*no)\b/i,

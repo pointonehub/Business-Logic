@@ -1,6 +1,6 @@
-export type DocumentKind = 'proforma' | 'commercial'
+export type DocumentKind = 'proforma' | 'commercial' | 'other'
 export type DocumentStatus = 'draft' | 'issued' | 'void'
-export type TemplateKind = DocumentKind | 'other'
+export type TemplateKind = DocumentKind
 
 export type OcrBoundingBox = {
   x: number // percentage 0 - 100 relative to page width
@@ -50,6 +50,7 @@ export type SemanticSlotRole =
   | 'shipping_phone'
   | 'shipping_email'
   | 'supply_date'
+  | 'currency'
   | 'valid_until_date'
   | 'payment_terms'
   | 'payment_instructions'
@@ -60,6 +61,7 @@ export type SemanticSlotRole =
   | 'tax'
   | 'tax_rate'
   | 'total'
+  | 'amount_in_words'
   | 'amount_paid'
   | 'balance_due'
   | 'notes'
@@ -459,6 +461,8 @@ export type DocumentNumberingSettings = {
   templatedInvoicePrefix: string
   standardProformaPrefix: string
   templatedProformaPrefix: string
+  standardLetterheadPrefix?: string
+  templatedLetterheadPrefix?: string
   separator: string
   includeYear: boolean
   paddingDigits: number
@@ -466,6 +470,8 @@ export type DocumentNumberingSettings = {
   templatedInvoiceNext?: number
   standardProformaNext?: number
   templatedProformaNext?: number
+  standardLetterheadNext?: number
+  templatedLetterheadNext?: number
 }
 
 export const DEFAULT_NUMBERING_SETTINGS: DocumentNumberingSettings = {
@@ -473,6 +479,8 @@ export const DEFAULT_NUMBERING_SETTINGS: DocumentNumberingSettings = {
   templatedInvoicePrefix: 'T-INV',
   standardProformaPrefix: 'PF',
   templatedProformaPrefix: 'T-PF',
+  standardLetterheadPrefix: 'LTR',
+  templatedLetterheadPrefix: 'T-LTR',
   separator: '-',
   includeYear: true,
   paddingDigits: 4,
@@ -575,6 +583,7 @@ export type InvoiceDetails = {
   paymentTerms: string
   paymentInstructions: string
   deliveryTerms: string
+  paymentMethod?: string
   currency: string
   taxRate: string
   taxLabel: string
@@ -599,6 +608,67 @@ export type TemplateIssueIdentity = {
   requiresBusinessSettingsSetup: boolean
 }
 
+/**
+ * Labels that identify the customer's actual name. Exact matches only, so
+ * fields such as "Customer email", "Customer ID", and "Customer address" are
+ * never mistaken for the name field.
+ */
+const CUSTOMER_NAME_LABELS = new Set([
+  'addressee',
+  'bill to',
+  'billed to',
+  'buyer',
+  'buyer name',
+  'client',
+  'client name',
+  'customer',
+  'customer name',
+  'cx',
+  'invoice to',
+  'name of client',
+  'name of customer',
+  'recipient',
+  'recipient name',
+  'sold to',
+])
+
+function normalizeSlotLabel(label: string | undefined): string {
+  return (label || '')
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/['’]s\b/gi, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+/** True when a label names the customer itself rather than another customer field. */
+export function isCustomerNameLabel(label: string | undefined): boolean {
+  return CUSTOMER_NAME_LABELS.has(normalizeSlotLabel(label))
+}
+
+/** True for ship-to slots, which use the separate shipping fields. */
+export function isShippingSlot(
+  slot: Pick<TemplateSlotMapping, 'role' | 'label' | 'group'>,
+): boolean {
+  return `${slot.group || ''} ${slot.role || ''} ${slot.label || ''}`.toLowerCase().includes('ship')
+}
+
+/** True only for slots that represent the customer's name, not other customer fields. */
+export function isCustomerNameSlot(
+  slot: Pick<TemplateSlotMapping, 'role' | 'label' | 'group'>,
+): boolean {
+  if (isShippingSlot(slot)) return false
+  const role = (slot.role || '').trim().toLowerCase()
+  return role === 'customer_name' || isCustomerNameLabel(slot.label)
+}
+
+/** Reject draft placeholders so they are never treated as real party names. */
+export function isMeaningfulPartyName(value: string | undefined): boolean {
+  const trimmed = value?.trim() || ''
+  return Boolean(trimmed) && !['business', 'customer', 'assigned when issued'].includes(trimmed.toLowerCase())
+}
+
 /** Resolve the two names required to issue a templated document from its mapped fields. */
 export function resolveTemplateIssueIdentity(
   details: Pick<InvoiceDetails, 'companyName' | 'customerName' | 'customFields'>,
@@ -606,28 +676,15 @@ export function resolveTemplateIssueIdentity(
   businessCompanyNameFallback?: string,
 ): TemplateIssueIdentity {
   const slots = layoutPlan?.slots || []
-  const isShipTo = (slot: TemplateSlotMapping) =>
-    `${slot.group || ''} ${slot.label || ''} ${slot.role || ''}`.toLowerCase().includes('ship')
   const isCompanyName = (slot: TemplateSlotMapping) => {
+    if (isShippingSlot(slot)) return false
     const label = slot.label.toLowerCase()
     return slot.role.toLowerCase() === 'company_name' ||
       ['company name', 'business name', 'supplier name', 'seller name', 'vendor name'].some((term) => label.includes(term))
   }
-  const isCustomerName = (slot: TemplateSlotMapping) => {
-    const label = slot.label.toLowerCase()
-    return !isShipTo(slot) && (
-      slot.role.toLowerCase() === 'customer_name' ||
-      ['customer name', 'client name', 'buyer name', 'bill to'].some((term) => label.includes(term))
-    )
-  }
   const companySlots = slots.filter(isCompanyName)
-  const customerSlots = slots.filter(isCustomerName)
-  const meaningful = (value: string | undefined) => {
-    const trimmed = value?.trim() || ''
-    return trimmed && !['business', 'customer', 'assigned when issued'].includes(trimmed.toLowerCase())
-      ? trimmed
-      : ''
-  }
+  const customerSlots = slots.filter(isCustomerNameSlot)
+  const meaningful = (value: string | undefined) => (isMeaningfulPartyName(value) ? value!.trim() : '')
   const mappedValue = (mappedSlots: TemplateSlotMapping[], fallback: string) => {
     if (!mappedSlots.length) return meaningful(fallback)
     for (const slot of mappedSlots) {

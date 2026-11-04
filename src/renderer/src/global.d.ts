@@ -44,7 +44,7 @@ declare global {
       listTemplates(): Promise<DocumentTemplate[]>
       getTemplateContent(id: string): Promise<DocumentTemplateContent | null>
       getTemplateVersionContent(versionId: string): Promise<DocumentTemplateContent | null>
-      saveTemplate(input: { id?: string; kind: TemplateKind; name: string; fileName: string; mimeType: string; dataUrl: string }): Promise<DocumentTemplate>
+      saveTemplate(input: { id?: string; kind: TemplateKind; name: string; fileName: string; mimeType: string; dataUrl: string }): Promise<DocumentTemplate & { dataUrl?: string }>
       deleteTemplate(id: string): Promise<boolean>
       selectTemplateFile(): Promise<{ fileName: string; mimeType: string; dataUrl: string; sizeBytes: number } | null>
       runTemplateOcr(id: string): Promise<TemplateOcrResult>

@@ -33,12 +33,12 @@ function parseUnsignedDecimal(value: string, digits: number, field: string): big
   return BigInt(match[1]) * powerOfTen(digits) + BigInt((fraction + '0'.repeat(digits)).slice(0, digits) || '0')
 }
 
-export function parseMoneyMinor(value: string, currency: string): bigint {
+export function parseMoneyMinor(value: string, currency: string, field = 'Unit price'): bigint {
   const digits = getCurrencyFractionDigits(currency)
   const scale = powerOfTen(digits)
   const maximum = MAX_AMOUNT_WHOLE * scale + (scale - 1n)
-  const minor = parseUnsignedDecimal(value, digits, 'Unit price')
-  if (minor > maximum) throw new Error(`Unit price cannot exceed ${formatScaled(MAX_AMOUNT_WHOLE * scale + scale - 1n, digits)} ${currency.toUpperCase()}.`)
+  const minor = parseUnsignedDecimal(value, digits, field)
+  if (minor > maximum) throw new Error(`${field} cannot exceed ${formatScaled(MAX_AMOUNT_WHOLE * scale + scale - 1n, digits)} ${currency.toUpperCase()}.`)
   return minor
 }
 
@@ -65,9 +65,9 @@ export function quantityMicrosToString(micros: number | bigint): string {
   return formatScaled(typeof micros === 'bigint' ? micros : BigInt(micros), 6)
 }
 
-export function parseTaxRateUnits(value: string): bigint {
-  const units = parseUnsignedDecimal(value, 4, 'Tax rate')
-  if (units > 100n * TAX_RATE_SCALE) throw new Error('Tax rate must be between 0 and 100%.')
+export function parseTaxRateUnits(value: string, field = 'Tax rate'): bigint {
+  const units = parseUnsignedDecimal(value, 4, field)
+  if (units > 100n * TAX_RATE_SCALE) throw new Error(`${field} must be between 0 and 100%.`)
   return units
 }
 
@@ -117,10 +117,18 @@ function lineTaxConfig(item: LineItem, invoiceRate: string): { category: TaxBrea
   return { category: 'taxable', rateUnits, rate: formatScaled(rateUnits, 4) }
 }
 
+export type InvoiceTotalsModifiers = {
+  discountType?: 'percent' | 'fixed'
+  discountValue?: string
+  shippingAmount?: string
+  amountPaid?: string
+}
+
 export function getAmountValidationError(
   items: LineItem[],
   taxRate: string,
   currency: string,
+  modifiers?: InvoiceTotalsModifiers,
 ): string | null {
   try {
     const digits = getCurrencyFractionDigits(currency)
@@ -133,24 +141,45 @@ export function getAmountValidationError(
         return 'The line or invoice total exceeds the maximum supported amount.'
       }
     }
-    let tax = 0n
+
+    const rawDiscount = (modifiers?.discountValue || '').trim()
+    let discount = 0n
+    if (rawDiscount) {
+      if (modifiers?.discountType === 'percent') {
+        const percentUnits = parseTaxRateUnits(rawDiscount, 'Discount percentage')
+        discount = roundDivide(subtotal * percentUnits, 100n * TAX_RATE_SCALE)
+      } else {
+        discount = parseMoneyMinor(rawDiscount, currency, 'Discount')
+        if (discount > subtotal) return 'Discount cannot exceed the invoice subtotal.'
+      }
+    }
+    const discountedSubtotal = subtotal - discount
+
+    let rawTax = 0n
     for (const item of items) {
       const amount = lineAmountMinor(item, currency)
       const { rateUnits } = lineTaxConfig(item, taxRate)
-      tax += roundDivide(amount * rateUnits, 100n * TAX_RATE_SCALE)
+      rawTax += roundDivide(amount * rateUnits, 100n * TAX_RATE_SCALE)
     }
-    if (subtotal + tax > maximum) return 'The invoice total, including tax, exceeds the maximum supported amount.'
+    const tax = discount > 0n && subtotal > 0n
+      ? roundDivide(rawTax * discountedSubtotal, subtotal)
+      : rawTax
+
+    const rawShipping = (modifiers?.shippingAmount || '').trim()
+    const shipping = rawShipping ? parseMoneyMinor(rawShipping, currency, 'Shipping amount') : 0n
+
+    const total = discountedSubtotal + tax + shipping
+    if (total > maximum) {
+      return 'The invoice total, including tax, shipping, and discounts, exceeds the maximum supported amount.'
+    }
+
+    const rawPaid = (modifiers?.amountPaid || '').trim()
+    const amountPaid = rawPaid ? parseMoneyMinor(rawPaid, currency, 'Amount paid') : 0n
+    if (amountPaid > total) return 'Amount paid cannot exceed the invoice total.'
     return null
   } catch (error) {
     return error instanceof Error ? error.message : 'Enter valid amounts and quantities.'
   }
-}
-
-export type InvoiceTotalsModifiers = {
-  discountType?: 'percent' | 'fixed'
-  discountValue?: string
-  shippingAmount?: string
-  amountPaid?: string
 }
 
 export function calculateInvoiceTotals(
@@ -329,4 +358,142 @@ export function legacyQuantityToMicros(quantity: number): number {
   }
   return micros
 }
+export function numberToEnglishWords(num: number): string {
+  if (num === 0) return 'Zero'
+  if (num < 0) return `Negative ${numberToEnglishWords(Math.abs(num))}`
 
+  const ones = [
+    '', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine',
+    'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen',
+    'Seventeen', 'Eighteen', 'Nineteen'
+  ]
+  const tens = [
+    '', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'
+  ]
+
+  function convertGroup(n: number): string {
+    let s = ''
+    if (n >= 100) {
+      s += `${ones[Math.floor(n / 100)]} Hundred`
+      n %= 100
+      if (n > 0) s += ' and '
+    }
+    if (n >= 20) {
+      s += tens[Math.floor(n / 10)]
+      n %= 10
+      if (n > 0) s += `-${ones[n]}`
+    } else if (n > 0) {
+      s += ones[n]
+    }
+    return s
+  }
+
+  const scales = [
+    { value: 1_000_000_000_000, name: 'Trillion' },
+    { value: 1_000_000_000, name: 'Billion' },
+    { value: 1_000_000, name: 'Million' },
+    { value: 1_000, name: 'Thousand' },
+    { value: 1, name: '' },
+  ]
+
+  const parts: string[] = []
+  let rem = Math.floor(num)
+
+  for (const scale of scales) {
+    if (rem >= scale.value) {
+      const count = Math.floor(rem / scale.value)
+      rem %= scale.value
+      const groupStr = convertGroup(count)
+      if (scale.name) {
+        parts.push(`${groupStr} ${scale.name}`)
+      } else if (groupStr) {
+        if (parts.length > 0 && count < 100) {
+          parts.push(`and ${groupStr}`)
+        } else {
+          parts.push(groupStr)
+        }
+      }
+    }
+  }
+
+  return parts.join(' ').replace(/\s+/g, ' ').trim()
+}
+
+/**
+ * Converts a numeric monetary amount into official written words in English,
+ * formatted in standard Title Case and ending with "Only".
+ * (e.g. 1,250,000.50 NGN -> "One Million Two Hundred and Fifty Thousand Naira and Fifty Kobo Only")
+ */
+export function amountInWords(amount: number, currency = 'NGN'): string {
+  if (!Number.isFinite(amount) || isNaN(amount)) return 'Zero Only'
+
+  const code = (currency || 'NGN').toUpperCase().trim()
+
+  const currencyNames: Record<
+    string,
+    { majorSingular: string; majorPlural: string; minorSingular: string; minorPlural: string; noMinor?: boolean }
+  > = {
+    NGN: { majorSingular: 'Naira', majorPlural: 'Naira', minorSingular: 'Kobo', minorPlural: 'Kobo' },
+    USD: { majorSingular: 'US Dollar', majorPlural: 'US Dollars', minorSingular: 'Cent', minorPlural: 'Cents' },
+    GBP: { majorSingular: 'Pound Sterling', majorPlural: 'Pounds', minorSingular: 'Penny', minorPlural: 'Pence' },
+    EUR: { majorSingular: 'Euro', majorPlural: 'Euros', minorSingular: 'Cent', minorPlural: 'Cents' },
+    CAD: { majorSingular: 'Canadian Dollar', majorPlural: 'Canadian Dollars', minorSingular: 'Cent', minorPlural: 'Cents' },
+    AUD: { majorSingular: 'Australian Dollar', majorPlural: 'Australian Dollars', minorSingular: 'Cent', minorPlural: 'Cents' },
+    ZAR: { majorSingular: 'Rand', majorPlural: 'Rand', minorSingular: 'Cent', minorPlural: 'Cents' },
+    GHS: { majorSingular: 'Ghana Cedi', majorPlural: 'Ghana Cedis', minorSingular: 'Pesewa', minorPlural: 'Pesewas' },
+    KES: { majorSingular: 'Kenyan Shilling', majorPlural: 'Kenyan Shillings', minorSingular: 'Cent', minorPlural: 'Cents' },
+    INR: { majorSingular: 'Rupee', majorPlural: 'Rupees', minorSingular: 'Paisa', minorPlural: 'Paise' },
+    JPY: { majorSingular: 'Yen', majorPlural: 'Yen', minorSingular: '', minorPlural: '', noMinor: true },
+    CNY: { majorSingular: 'Yuan', majorPlural: 'Yuan', minorSingular: 'Fen', minorPlural: 'Fen' },
+    AED: { majorSingular: 'UAE Dirham', majorPlural: 'UAE Dirhams', minorSingular: 'Fils', minorPlural: 'Fils' },
+    SAR: { majorSingular: 'Saudi Riyal', majorPlural: 'Saudi Riyals', minorSingular: 'Halala', minorPlural: 'Halalas' },
+    KWD: { majorSingular: 'Kuwaiti Dinar', majorPlural: 'Kuwaiti Dinars', minorSingular: 'Fils', minorPlural: 'Fils' },
+    BHD: { majorSingular: 'Bahraini Dinar', majorPlural: 'Bahraini Dinars', minorSingular: 'Fils', minorPlural: 'Fils' },
+    OMR: { majorSingular: 'Omani Rial', majorPlural: 'Omani Rials', minorSingular: 'Baisa', minorPlural: 'Baisa' },
+    JOD: { majorSingular: 'Jordanian Dinar', majorPlural: 'Jordanian Dinars', minorSingular: 'Fils', minorPlural: 'Fils' },
+    TND: { majorSingular: 'Tunisian Dinar', majorPlural: 'Tunisian Dinars', minorSingular: 'Millime', minorPlural: 'Millimes' },
+    IQD: { majorSingular: 'Iraqi Dinar', majorPlural: 'Iraqi Dinars', minorSingular: 'Fils', minorPlural: 'Fils' },
+    LYD: { majorSingular: 'Libyan Dinar', majorPlural: 'Libyan Dinars', minorSingular: 'Dirham', minorPlural: 'Dirhams' },
+  }
+
+  const currInfo = currencyNames[code] || {
+    majorSingular: code,
+    majorPlural: code,
+    minorSingular: 'Cent',
+    minorPlural: 'Cents',
+  }
+
+  // Work in the currency's real minor units so 3-decimal currencies (KWD,
+  // BHD, OMR) and 0-decimal currencies (JPY) are both rendered correctly.
+  let fractionDigits = currInfo.noMinor ? 0 : 2
+  try {
+    fractionDigits = currInfo.noMinor ? 0 : getCurrencyFractionDigits(code)
+  } catch {
+    // Unknown/invalid currency keeps the two-decimal fallback.
+  }
+  const factor = 10 ** fractionDigits
+  const totalMinor = Math.round(Math.abs(amount) * factor)
+  const wholeUnits = Math.floor(totalMinor / factor)
+  const minorUnits = totalMinor - wholeUnits * factor
+
+  const wholeWords = numberToEnglishWords(wholeUnits)
+  const majorName = wholeUnits === 1 ? currInfo.majorSingular : currInfo.majorPlural
+
+  if (totalMinor === 0) {
+    return `Zero ${majorName} Only`
+  }
+
+  let result = wholeUnits > 0 || minorUnits === 0 ? `${wholeWords} ${majorName}` : ''
+
+  if (!currInfo.noMinor && fractionDigits > 0 && minorUnits > 0) {
+    const minorWords = numberToEnglishWords(minorUnits)
+    const minorName = minorUnits === 1
+      ? (currInfo.minorSingular || 'Cent')
+      : (currInfo.minorPlural || 'Cents')
+    result = wholeUnits > 0
+      ? `${result} and ${minorWords} ${minorName}`
+      : `${minorWords} ${minorName}`
+  }
+
+  return `${result.trim()} Only`
+}

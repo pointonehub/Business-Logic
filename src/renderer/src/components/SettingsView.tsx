@@ -618,6 +618,62 @@ export default function SettingsView({
               Next issued preview: <strong style={{ color: 'var(--brand-ink)' }}>{formatDocumentNumber(numbering.templatedProformaPrefix, currentYear, numbering.templatedProformaNext ?? 1, numbering)}</strong>
             </div>
           </div>
+
+          {/* Standard Letterhead */}
+          <div style={{ border: '1px solid var(--brand-text, #cbd5e1)', borderRadius: '6px', padding: '14px', background: '#fff' }}>
+            <div style={{ fontWeight: 700, fontSize: '13px', color: 'var(--brand-ink)', marginBottom: '8px' }}>
+              Standard Letterhead
+            </div>
+            <label className="field" style={{ marginBottom: '8px' }}>
+              Prefix (optional)
+              <input
+                value={numbering.standardLetterheadPrefix ?? 'LTR'}
+                onChange={(e) => updateNumbering({ standardLetterheadPrefix: e.target.value })}
+                placeholder="e.g. LTR or blank"
+              />
+            </label>
+            <label className="field" style={{ marginBottom: '8px' }}>
+              Next sequence number
+              <input
+                type="number"
+                min="1"
+                value={numbering.standardLetterheadNext ?? 1}
+                onChange={(e) => updateNumbering({ standardLetterheadNext: Math.max(1, parseInt(e.target.value, 10) || 1) })}
+              />
+            </label>
+            <div style={{ fontSize: '12px', color: '#64748b' }}>
+              Next internal reference: <strong style={{ color: 'var(--brand-ink)' }}>{formatDocumentNumber(numbering.standardLetterheadPrefix ?? 'LTR', currentYear, numbering.standardLetterheadNext ?? 1, numbering)}</strong>
+              <div style={{ marginTop: '4px' }}>Internal only — never printed on the letterhead.</div>
+            </div>
+          </div>
+
+          {/* Templated Letterhead */}
+          <div style={{ border: '1px solid var(--brand-text, #cbd5e1)', borderRadius: '6px', padding: '14px', background: '#fff' }}>
+            <div style={{ fontWeight: 700, fontSize: '13px', color: 'var(--brand-ink)', marginBottom: '8px' }}>
+              Templated Letterhead
+            </div>
+            <label className="field" style={{ marginBottom: '8px' }}>
+              Prefix (optional)
+              <input
+                value={numbering.templatedLetterheadPrefix ?? 'T-LTR'}
+                onChange={(e) => updateNumbering({ templatedLetterheadPrefix: e.target.value })}
+                placeholder="e.g. T-LTR or blank"
+              />
+            </label>
+            <label className="field" style={{ marginBottom: '8px' }}>
+              Next sequence number
+              <input
+                type="number"
+                min="1"
+                value={numbering.templatedLetterheadNext ?? 1}
+                onChange={(e) => updateNumbering({ templatedLetterheadNext: Math.max(1, parseInt(e.target.value, 10) || 1) })}
+              />
+            </label>
+            <div style={{ fontSize: '12px', color: '#64748b' }}>
+              Next internal reference: <strong style={{ color: 'var(--brand-ink)' }}>{formatDocumentNumber(numbering.templatedLetterheadPrefix ?? 'T-LTR', currentYear, numbering.templatedLetterheadNext ?? 1, numbering)}</strong>
+              <div style={{ marginTop: '4px' }}>Internal only — never printed on the letterhead.</div>
+            </div>
+          </div>
         </div>
       </section>
 

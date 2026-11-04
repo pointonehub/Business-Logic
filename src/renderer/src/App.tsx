@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ChangeEvent, type Dispatch, type SetStateAction } from 'react'
-import { appearanceThemes, DEFAULT_NUMBERING_SETTINGS, resolveTemplateIssueIdentity, templateHasDescriptionColumn } from '../../shared/invoice'
+import { appearanceThemes, DEFAULT_NUMBERING_SETTINGS, isMeaningfulPartyName, resolveTemplateIssueIdentity, templateHasDescriptionColumn } from '../../shared/invoice'
 import { calculateInvoiceTotals, getAmountValidationError } from '../../shared/money'
 import type {
   AppearanceSettings,
@@ -33,9 +33,11 @@ import Sidebar, { type ActiveView } from './components/Sidebar'
 import InvoiceEditor from './components/InvoiceEditor'
 import HistoryView from './components/HistoryView'
 import HistoryPreviewDialog from './components/HistoryPreviewDialog'
+import SearchView from './components/SearchView'
 import SettingsView from './components/SettingsView'
 import AppearanceView from './components/AppearanceView'
 import InvoicesView from './components/InvoicesView'
+import LetterheadView from './components/LetterheadView'
 import TemplatesView from './components/TemplatesView'
 import BackupDialog from './components/BackupDialog'
 
@@ -72,8 +74,8 @@ export default function App() {
   const [osLockBusy, setOsLockBusy] = useState(false)
   const [osLockError, setOsLockError] = useState('')
   const [activeView, setActiveView] = useState<ActiveView>('invoices')
-  const [historyCategory, setHistoryCategory] = useState<'drafts' | 'invoices' | 'proforma' | null>(null)
-  const [historyDraftKind, setHistoryDraftKind] = useState<'commercial' | 'proforma' | null>(null)
+  const [historyCategory, setHistoryCategory] = useState<'drafts' | 'invoices' | 'proforma' | 'letterhead' | null>(null)
+  const [historyDraftKind, setHistoryDraftKind] = useState<'commercial' | 'proforma' | 'other' | null>(null)
   const [historyPreview, setHistoryPreview] = useState<SavedInvoice | null>(null)
   const [isExportingPdf, setIsExportingPdf] = useState(false)
   const [pdfExportSuccessId, setPdfExportSuccessId] = useState<string | null>(null)
@@ -171,6 +173,17 @@ export default function App() {
     window.addEventListener('keydown', closeOnEscape)
     return () => window.removeEventListener('keydown', closeOnEscape)
   }, [isPreviewExpanded])
+
+  useEffect(() => {
+    const handleGlobalKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f' && !documentKind) {
+        e.preventDefault()
+        void navigateWithSettingsGuard(() => setActiveView('search'))
+      }
+    }
+    window.addEventListener('keydown', handleGlobalKeyDown)
+    return () => window.removeEventListener('keydown', handleGlobalKeyDown)
+  }, [documentKind])
 
   useEffect(() => {
     if (!historyPreview) return
@@ -328,7 +341,7 @@ export default function App() {
   }, [dataSuccess])
 
   const totals = useMemo(() => {
-    return calculateInvoiceTotals(items, details?.taxRate || '0', details?.currency || 'USD', details)
+    return calculateInvoiceTotals(items, details?.taxRate || '0', details?.currency || 'USD', details ?? undefined)
   }, [
     details?.currency,
     details?.taxRate,
@@ -341,7 +354,7 @@ export default function App() {
 
   const amountValidationError = useMemo(() => {
     if (!details || !items.some((item) => item.unitPrice.trim() || item.quantity.trim() !== '1')) return null
-    return getAmountValidationError(items, details.taxRate, details.currency)
+    return getAmountValidationError(items, details.taxRate, details.currency, details)
   }, [details, items])
 
   const currencyFormat = useMemo(() => {
@@ -371,6 +384,7 @@ export default function App() {
     preferredMode?: 'template' | 'generated',
     templateId?: string,
   ) => {
+    setActiveView(kind === 'other' ? 'letterhead' : 'invoices')
     setDocumentKind(kind)
     if (templateId) {
       setSelectedTemplateId(templateId)
@@ -380,8 +394,8 @@ export default function App() {
     const initial = makeInitialDetails(businessSettings, documentDefaults, kind)
     setStandardDetails({ ...initial })
     setTemplateDetails({ ...initial })
-    setStandardItems([createLineItem()])
-    setTemplateItems([createLineItem()])
+    setStandardItems(kind === 'other' ? [] : [createLineItem()])
+    setTemplateItems(kind === 'other' ? [] : [createLineItem()])
     setCurrentId(null)
     setActiveTemplateVersionId(null)
     setTemplateLayoutPlanSnapshot(undefined)
@@ -499,7 +513,7 @@ export default function App() {
   }): Promise<DocumentTemplate> => {
     const saved = await window.pointOne.saveTemplate(input)
     setTemplates((prev) => [saved, ...prev.filter((t) => t.id !== saved.id)])
-    setTemplateContents((prev) => ({ ...prev, [templateCacheKey(saved.id)]: { ...saved, dataUrl: input.dataUrl } }))
+    setTemplateContents((prev) => ({ ...prev, [templateCacheKey(saved.id)]: { ...saved, dataUrl: saved.dataUrl || input.dataUrl } }))
     return saved
   }
 
@@ -558,6 +572,14 @@ export default function App() {
         (document) => document.kind === 'proforma' && document.status !== 'draft',
       ),
     },
+    {
+      key: 'letterhead' as const,
+      title: 'Letterheads',
+      description: 'Letterhead documents that have been issued or voided.',
+      documents: savedDocuments.filter(
+        (document) => document.kind === 'other' && document.status !== 'draft',
+      ),
+    },
   ]
 
   const selectedHistoryGroup = historyGroups.find((group) => group.key === historyCategory)
@@ -581,6 +603,14 @@ export default function App() {
               (document) => document.kind === 'proforma',
             ),
           },
+          {
+            key: 'other' as const,
+            title: 'Letterhead drafts',
+            description: 'Saved letterhead drafts that have not been issued.',
+            documents: selectedHistoryGroup.documents.filter(
+              (document) => document.kind === 'other',
+            ),
+          },
         ]
       : []
 
@@ -594,15 +624,15 @@ export default function App() {
       : (selectedHistoryGroup?.documents ?? [])
 
   const openSavedDocument = (document: SavedInvoice) => {
-    setActiveView('invoices')
+    setActiveView(document.kind === 'other' ? 'letterhead' : 'invoices')
     setHistoryPreview(null)
     setDocumentKind(document.kind)
     const freshOtherModeDetails = makeInitialDetails(businessSettings, documentDefaults, document.kind)
     const savedModeDetails = { ...document.details, customFields: document.details.customFields ? { ...document.details.customFields } : undefined }
     setStandardDetails(document.templateId ? freshOtherModeDetails : savedModeDetails)
     setTemplateDetails(document.templateId ? savedModeDetails : freshOtherModeDetails)
-    setStandardItems(document.templateId ? [createLineItem()] : document.items)
-    setTemplateItems(document.templateId ? document.items : [createLineItem()])
+    setStandardItems(document.kind === 'other' ? [] : document.templateId ? [createLineItem()] : document.items)
+    setTemplateItems(document.kind === 'other' ? [] : document.templateId ? document.items : [createLineItem()])
     setCurrentId(document.id)
     setActiveTemplateVersionId(document.templateVersionId || null)
     setTemplateLayoutPlanSnapshot(document.templateLayoutPlanSnapshot)
@@ -1219,10 +1249,12 @@ export default function App() {
         ...details,
         companyName: details.companyName.trim() || businessSettings.companyName.trim() || 'Business',
         customerName:
-          details.customerName.trim() ||
-          details.customFields?.customer_name?.trim() ||
-          details.customFields?.client_name?.trim() ||
-          'Customer',
+          documentKind === 'other'
+            ? details.customerName.trim()
+            : details.customerName.trim() ||
+              details.customFields?.customer_name?.trim() ||
+              details.customFields?.client_name?.trim() ||
+              'Customer',
       }
       const input: InvoiceDraftInput = {
         ...(currentId ? { id: currentId } : {}),
@@ -1264,28 +1296,27 @@ export default function App() {
   const issueInvoice = async () => {
     if (!details || !documentKind || !canExport || isSaving || isIssuing || documentStatus !== 'draft')
       return
-    if (
+    const templateIdentityBlocked =
       previewMode === 'template' &&
       (!templateIssueIdentity ||
-        !templateIssueIdentity.hasCustomerNameSlot ||
         templateIssueIdentity.missingCompanyName ||
-        templateIssueIdentity.missingCustomerName)
-    ) {
-      if (!templateIssueIdentity?.hasCustomerNameSlot) {
-        setStorageError('Complete the customer name mapping in Templates before issuing this document.')
-      } else if (templateIssueIdentity?.requiresBusinessSettingsSetup) {
-        setStorageError('Set your business name in Settings to issue invoices.')
+        (documentKind !== 'other' && templateIssueIdentity.missingCustomerName))
+    if (templateIdentityBlocked) {
+      if (templateIssueIdentity?.requiresBusinessSettingsSetup) {
+        setStorageError('Set your business name in Settings before issuing this document.')
+      } else if (documentKind !== 'other' && templateIssueIdentity?.missingCustomerName) {
+        setStorageError('Enter a bill-to customer name before issuing this document.')
       } else {
-        setStorageError('Enter valid business and customer names before issuing this document.')
+        setStorageError('Enter a valid business name before issuing this document.')
       }
       return
     }
-    if (
-      !window.confirm(
-        `Issue this ${documentKind === 'proforma' ? 'proforma' : 'invoice'}? This permanently assigns its sequential number and locks the document.`,
-      )
-    )
-      return
+    const issuePrompt = documentKind === 'other'
+      ? 'Issue this letterhead? This assigns its internal reference and locks the document.'
+      : documentKind === 'proforma'
+        ? 'Issue this proforma invoice? This permanently assigns its sequential number and locks the document.'
+        : 'Issue this invoice? This permanently assigns its sequential number and locks the document.'
+    if (!window.confirm(issuePrompt)) return
     setIsIssuing(true)
     setStorageError('')
     try {
@@ -1294,9 +1325,11 @@ export default function App() {
         companyName: previewMode === 'template'
           ? (templateIssueIdentity!.companyName || details.companyName.trim() || businessSettings.companyName.trim() || 'Business')
           : details.companyName.trim() || businessSettings.companyName.trim() || 'Business',
-        customerName: previewMode === 'template'
-          ? templateIssueIdentity!.customerName
-          : details.customerName.trim() || details.customFields?.customer_name?.trim() || details.customFields?.client_name?.trim() || 'Customer',
+        customerName: documentKind === 'other'
+          ? details.customerName.trim()
+          : previewMode === 'template'
+            ? templateIssueIdentity!.customerName
+            : details.customerName.trim() || details.customFields?.customer_name?.trim() || details.customFields?.client_name?.trim() || 'Customer',
       }
       const issued = await window.pointOne.issueInvoice({
         ...(currentId ? { id: currentId } : {}),
@@ -1382,33 +1415,6 @@ export default function App() {
     }
   }
 
-  const canExport = Boolean(
-    (previewMode === 'template'
-      ? templateIssueIdentity && !templateIssueIdentity.missingCompanyName
-      : details?.companyName?.trim() || businessSettings.companyName.trim()) &&
-      (previewMode === 'template'
-        ? templateIssueIdentity && templateIssueIdentity.hasCustomerNameSlot && !templateIssueIdentity.missingCustomerName
-        : details?.customerName?.trim() || Boolean(details?.customFields?.customer_name?.trim() || details?.customFields?.client_name?.trim())) &&
-      items.length &&
-      items.some(
-        (item) =>
-          item.description.trim() ||
-          Boolean(item.customColumns && Object.values(item.customColumns).some((value) => value.trim())),
-      ) &&
-      items.every(
-        (item) =>
-          (!requiresLineItemDescription || item.description.trim()) &&
-          Number(item.quantity) > 0 &&
-          item.unitPrice.trim() !== '' &&
-          Number(item.unitPrice) >= 0,
-      ) &&
-      Boolean(details?.issueDate?.trim()) &&
-      (documentKind === 'proforma' || Boolean(details?.supplyDate?.trim())) &&
-      !amountValidationError &&
-      Number(details?.taxRate) >= 0 &&
-      Number(details?.taxRate) <= 100,
-  )
-
   const hasTemplatedDraftContent = Boolean(
     details && (
       Object.values(details.customFields || {}).some((value) => value.trim()) ||
@@ -1435,9 +1441,61 @@ export default function App() {
     ),
   )
 
-  const canSaveDraftContent = previewMode === 'template'
-    ? hasTemplatedDraftContent
-    : canExport
+  // Letterhead is correspondence, not a financial document. It needs a business
+  // identity, an issue date, and some actual content - but never a customer.
+  const hasLetterheadContent = Boolean(
+    details && (
+      Object.values(details.customFields || {}).some((value) => value.trim()) ||
+      details.notes?.trim() ||
+      details.purchaseOrderNumber?.trim() ||
+      details.customerName?.trim()
+    ),
+  )
+
+  const canExport = documentKind === 'other'
+    ? Boolean(
+        (previewMode === 'template'
+          ? templateIssueIdentity && !templateIssueIdentity.missingCompanyName
+          : isMeaningfulPartyName(details?.companyName) || isMeaningfulPartyName(businessSettings.companyName)) &&
+        Boolean(details?.issueDate?.trim()) &&
+        hasLetterheadContent
+      )
+    : Boolean(
+        (previewMode === 'template'
+          ? templateIssueIdentity && !templateIssueIdentity.missingCompanyName
+          : isMeaningfulPartyName(details?.companyName) || isMeaningfulPartyName(businessSettings.companyName)) &&
+        (previewMode === 'template'
+          ? templateIssueIdentity && !templateIssueIdentity.missingCustomerName
+          : isMeaningfulPartyName(details?.customerName) ||
+            isMeaningfulPartyName(details?.customFields?.customer_name) ||
+            isMeaningfulPartyName(details?.customFields?.client_name)) &&
+        items.length &&
+        items.some(
+          (item) =>
+            item.description.trim() ||
+            Boolean(item.customColumns && Object.values(item.customColumns).some((value) => value.trim())),
+        ) &&
+        items.every(
+          (item) =>
+            (!requiresLineItemDescription || item.description.trim()) &&
+            Number(item.quantity) > 0 &&
+            item.unitPrice.trim() !== '' &&
+            Number(item.unitPrice) >= 0,
+        ) &&
+        Boolean(details?.issueDate?.trim()) &&
+        (documentKind === 'proforma' || Boolean(details?.supplyDate?.trim())) &&
+        !amountValidationError &&
+        Number(details?.taxRate) >= 0 &&
+        Number(details?.taxRate) <= 100,
+      )
+
+
+
+  const canSaveDraftContent = documentKind === 'other'
+    ? hasLetterheadContent
+    : previewMode === 'template'
+      ? hasTemplatedDraftContent
+      : canExport
 
   const canSave = Boolean(
     canSaveDraftContent && isDirty && !isSaving && !isIssuing && documentStatus === 'draft',
@@ -1531,7 +1589,9 @@ export default function App() {
         isEditorMode={false}
         activeView={activeView}
         onNavigateInvoices={() => void navigateWithSettingsGuard(() => setActiveView('invoices'))}
+        onNavigateLetterhead={() => void navigateWithSettingsGuard(() => setActiveView('letterhead'))}
         onNavigateTemplates={() => void navigateWithSettingsGuard(() => setActiveView('templates'))}
+        onNavigateSearch={() => void navigateWithSettingsGuard(() => setActiveView('search'))}
         onNavigateHistory={() =>
           void navigateWithSettingsGuard(() => {
             setHistoryDraftKind(null)
@@ -1562,6 +1622,10 @@ export default function App() {
             Workspace <span>/</span>{' '}
             {activeView === 'history'
               ? 'History'
+              : activeView === 'search'
+                ? 'Search'
+              : activeView === 'letterhead'
+                ? 'Letterhead'
               : activeView === 'templates'
                 ? 'Templates'
                 : activeView === 'settings'
@@ -1579,7 +1643,35 @@ export default function App() {
         </header>
 
         <section className="page-content">
-          {activeView === 'templates' ? (
+          {activeView === 'letterhead' ? (
+            <LetterheadView
+              templates={templates}
+              savedDocuments={savedDocuments}
+              storageError={storageError}
+              onOpenDocument={openDocument}
+              onOpenSavedDocument={openSavedDocument}
+              onNavigateHistory={() => {
+                setHistoryCategory('letterhead')
+                setActiveView('history')
+              }}
+              onNavigateDrafts={() => {
+                setHistoryCategory('drafts')
+                setHistoryDraftKind('other')
+                setActiveView('history')
+              }}
+              onNavigateTemplates={() => void navigateWithSettingsGuard(() => setActiveView('templates'))}
+            />
+          ) : activeView === 'search' ? (
+            <SearchView
+              savedDocuments={savedDocuments}
+              onSetPreview={(doc) => {
+                setHistoryActionError('')
+                setHistoryPreview(doc)
+              }}
+              onOpenSavedDocument={openSavedDocument}
+              onDeleteDraft={(doc) => void deleteDraft(doc)}
+            />
+          ) : activeView === 'templates' ? (
             <TemplatesView
               templates={templates}
               isLoading={isTemplatesLoading}

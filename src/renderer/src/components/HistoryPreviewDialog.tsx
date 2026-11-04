@@ -49,8 +49,13 @@ export default function HistoryPreviewDialog({
   }
   const totals: Totals = {
     subtotal: historyPreview.subtotal,
+    discountAmount: historyPreview.discountAmount ?? 0,
+    discountedSubtotal: historyPreview.discountedSubtotal ?? historyPreview.subtotal,
+    shippingAmount: historyPreview.shippingAmount ?? 0,
     tax: historyPreview.tax,
     total: historyPreview.total,
+    amountPaid: historyPreview.amountPaid ?? 0,
+    balanceDue: historyPreview.balanceDue ?? historyPreview.total,
     taxBreakdown: historyPreview.taxBreakdown,
   }
 

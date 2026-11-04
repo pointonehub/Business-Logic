@@ -20,6 +20,12 @@ export const documentTypes: DocumentTypeEntry[] = [
     tag: 'REQUEST PAYMENT',
     description: 'Issue a final invoice for goods or services supplied to your customer.',
   },
+  {
+    kind: 'other',
+    label: 'Letterhead',
+    tag: 'CORRESPONDENCE',
+    description: 'Create official documents, proposals, and correspondence on your branded stationery.',
+  },
 ]
 
 export function localDate(date = new Date()): string {
@@ -90,11 +96,12 @@ export function makeInitialDetails(
     paymentTerms: '',
     paymentInstructions: '',
     deliveryTerms: '',
+    paymentMethod: kind === 'other' ? '' : 'Bank Transfer',
     currency: settings.currency,
-    taxRate: defaults.applyDefaultTax ? settings.taxRate : '0',
+    taxRate: kind === 'other' ? '0' : defaults.applyDefaultTax ? settings.taxRate : '0',
     taxLabel: settings.taxLabel || 'VAT',
     showUnitColumn: false,
-    notes: defaults.defaultNotes,
+    notes: kind === 'other' ? '' : defaults.defaultNotes,
     showCurrencySymbol: true,
     customFields: {},
   }

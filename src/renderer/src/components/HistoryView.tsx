@@ -1,15 +1,16 @@
 import type { SavedInvoice } from '../../../shared/invoice'
+import { isMeaningfulPartyName } from '../../../shared/invoice'
 import { formatCurrency } from '../utils'
 
 type HistoryGroup = {
-  key: 'drafts' | 'invoices' | 'proforma'
+  key: 'drafts' | 'invoices' | 'proforma' | 'letterhead'
   title: string
   description: string
   documents: SavedInvoice[]
 }
 
 type DraftHistoryGroup = {
-  key: 'commercial' | 'proforma'
+  key: 'commercial' | 'proforma' | 'other'
   title: string
   description: string
   documents: SavedInvoice[]
@@ -18,15 +19,15 @@ type DraftHistoryGroup = {
 type Props = {
   historyGroups: HistoryGroup[]
   draftHistoryGroups: DraftHistoryGroup[]
-  historyCategory: 'drafts' | 'invoices' | 'proforma' | null
-  historyDraftKind: 'commercial' | 'proforma' | null
+  historyCategory: 'drafts' | 'invoices' | 'proforma' | 'letterhead' | null
+  historyDraftKind: 'commercial' | 'proforma' | 'other' | null
   selectedHistoryGroup: HistoryGroup | undefined
   selectedDraftHistoryGroup: DraftHistoryGroup | undefined
   historyDocuments: SavedInvoice[]
   savedDocuments: SavedInvoice[]
   storageError: string
-  onSetCategory: (key: 'drafts' | 'invoices' | 'proforma') => void
-  onSetDraftKind: (key: 'commercial' | 'proforma' | null) => void
+  onSetCategory: (key: 'drafts' | 'invoices' | 'proforma' | 'letterhead') => void
+  onSetDraftKind: (key: 'commercial' | 'proforma' | 'other' | null) => void
   onSetPreview: (doc: SavedInvoice) => void
   onOpenSavedDocument: (doc: SavedInvoice) => void
   onDeleteDraft: (doc: SavedInvoice) => void
@@ -100,7 +101,7 @@ export default function HistoryView({
               onClick={() => onSetDraftKind(group.key)}
             >
               <span className="history-category-icon">
-                {group.key === 'commercial' ? 'INV' : 'PF'}
+                {group.key === 'commercial' ? 'INV' : group.key === 'other' ? 'LTR' : 'PF'}
               </span>
               <span className="history-category-copy">
                 <strong>{group.title}</strong>
@@ -134,10 +135,14 @@ export default function HistoryView({
                     }}
                   >
                     <span className={`history-document-icon history-icon-${document.kind}`}>
-                      {document.kind === 'proforma' ? 'PF' : 'INV'}
+                      {document.kind === 'proforma' ? 'PF' : document.kind === 'other' ? 'LTR' : 'INV'}
                     </span>
                     <span className="history-document-main">
-                      <strong>{document.details.customerName || 'Unnamed customer'}</strong>
+                      <strong>
+                        {isMeaningfulPartyName(document.details.customerName)
+                          ? document.details.customerName
+                          : 'Unnamed customer'}
+                      </strong>
                       <small>
                         {document.details.invoiceNumber || 'No number assigned'} · Updated{' '}
                         {new Date(document.updatedAt).toLocaleDateString()}
@@ -155,7 +160,9 @@ export default function HistoryView({
                       </span>
                     </span>
                     <b>
-                      {formatCurrency(document.total, document.details.currency)}
+                      {document.kind === 'other'
+                        ? 'Correspondence'
+                        : formatCurrency(document.total, document.details.currency)}
                     </b>
                     <span className="history-open-chevron" aria-hidden="true">›</span>
                   </button>
@@ -194,7 +201,7 @@ export default function HistoryView({
               onClick={() => onSetCategory(group.key)}
             >
               <span className="history-category-icon">
-                {group.key === 'drafts' ? 'D' : group.key === 'invoices' ? 'INV' : 'PF'}
+                {group.key === 'drafts' ? 'D' : group.key === 'invoices' ? 'INV' : group.key === 'letterhead' ? 'LTR' : 'PF'}
               </span>
               <span className="history-category-copy">
                 <strong>{group.title}</strong>

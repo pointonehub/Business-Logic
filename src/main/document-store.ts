@@ -20,7 +20,7 @@ import {
   quantityMicrosToString,
 } from '../shared/money'
 
-const schemaVersion = 16
+const schemaVersion = 17
 const pointOneApplicationId = 0x50314c47
 
 type InvoiceRow = {
@@ -70,7 +70,7 @@ function normalizeInput(
 ): InvoiceDraftInput {
   if (!raw || typeof raw !== 'object') throw new Error('Invalid invoice draft.')
   const input = raw as Partial<InvoiceDraftInput>
-  if (input.kind !== 'proforma' && input.kind !== 'commercial') throw new Error('Invalid invoice type.')
+  if (input.kind !== 'proforma' && input.kind !== 'commercial' && input.kind !== 'other') throw new Error('Invalid invoice type.')
   const details = input.details as Partial<InvoiceDetails> | undefined
   if (!details || typeof details !== 'object') throw new Error('Invoice details are missing.')
   if (
@@ -80,7 +80,12 @@ function normalizeInput(
   ) {
     throw new Error('Supply date is required for a commercial invoice.')
   }
-  if (!Array.isArray(input.items) || input.items.length < 1 || input.items.length > 100) throw new Error('Add between 1 and 100 line items.')
+  const isLetterhead = input.kind === 'other'
+  if (input.items !== undefined && !Array.isArray(input.items)) throw new Error('Invalid line items.')
+  if (!isLetterhead && (!Array.isArray(input.items) || input.items.length < 1)) {
+    throw new Error('Add at least 1 line item.')
+  }
+  if (Array.isArray(input.items) && input.items.length > 100) throw new Error('Add up to 100 line items.')
   const isPartialTemplateDraft = allowPartialTemplateDraft && typeof input.templateId === 'string'
 
   const currency = text(details.currency, 'currency', 5, true).toUpperCase()
@@ -88,7 +93,10 @@ function normalizeInput(
   const taxRate = Number(details.taxRate)
   if (!isPartialTemplateDraft && (!Number.isFinite(taxRate) || taxRate < 0 || taxRate > 100)) throw new Error('Tax rate must be between 0 and 100%.')
   const storedTaxRate = Number.isFinite(taxRate) && taxRate >= 0 && taxRate <= 100 ? taxRate : 0
-  const items: LineItem[] = input.items.map((rawItem, index) => {
+  // A letterhead is correspondence, not a financial document. Any line items a
+  // stale renderer or forged IPC call sends are deliberately discarded.
+  const rawItems = Array.isArray(input.items) ? input.items : []
+  const items: LineItem[] = isLetterhead ? [] : rawItems.map((rawItem, index) => {
     if (!rawItem || typeof rawItem !== 'object') throw new Error(`Invalid line item ${index + 1}.`)
     const item = rawItem as Partial<LineItem>
     let description: string
@@ -163,7 +171,9 @@ function normalizeInput(
     companyAddress: text(details.companyAddress, 'Business address', 500),
     companyTaxId: text(details.companyTaxId ?? '', 'Business tax ID', 80),
     companyRegistrationNumber: text(details.companyRegistrationNumber ?? '', 'Business registration number', 100),
-    customerName: text(details.customerName, 'Customer name', 200, true),
+    customerName: isLetterhead
+      ? text(details.customerName ?? '', 'Customer name', 200)
+      : text(details.customerName, 'Customer name', 200, true),
     customerEmail: text(details.customerEmail, 'Customer email', 254),
     customerPhone: text(details.customerPhone ?? '', 'Customer phone', 40),
     customerAddress: text(details.customerAddress, 'Customer address', 500),
@@ -182,20 +192,23 @@ function normalizeInput(
     paymentTerms: text(details.paymentTerms ?? '', 'Payment terms', 500),
     paymentInstructions: text(details.paymentInstructions ?? '', 'Payment instructions', 1000),
     deliveryTerms: text(details.deliveryTerms ?? '', 'Delivery terms', 500),
+    paymentMethod: text(details.paymentMethod ?? '', 'Payment method', 100),
     currency,
-    taxRate: isPartialTemplateDraft ? String(details.taxRate ?? '') : String(storedTaxRate),
+    taxRate: isLetterhead ? '0' : isPartialTemplateDraft ? String(details.taxRate ?? '') : String(storedTaxRate),
     taxLabel: text(details.taxLabel ?? 'VAT', 'Tax label', 40),
     notes: text(details.notes, 'Notes', 2000),
     showCurrencySymbol: details.showCurrencySymbol !== false,
     showUnitColumn: details.showUnitColumn === true,
     showDiscountColumn: details.showDiscountColumn === true,
     discountType: details.discountType === 'percent' ? 'percent' : 'fixed',
-    discountValue: text(details.discountValue ?? '', 'Discount value', 40),
-    shippingAmount: text(details.shippingAmount ?? '', 'Shipping amount', 40),
-    amountPaid: text(details.amountPaid ?? '', 'Amount paid', 40),
+    // Letterheads are not financial documents, so never retain modifiers that
+    // could produce a total if a stale renderer or forged IPC call sends them.
+    discountValue: isLetterhead ? '' : text(details.discountValue ?? '', 'Discount value', 40),
+    shippingAmount: isLetterhead ? '' : text(details.shippingAmount ?? '', 'Shipping amount', 40),
+    amountPaid: isLetterhead ? '' : text(details.amountPaid ?? '', 'Amount paid', 40),
     customFields,
   }
-  if (!isPartialTemplateDraft) {
+  if (!isPartialTemplateDraft && !isLetterhead) {
     const amountError = getAmountValidationError(items, normalizedDetails.taxRate, currency)
     if (amountError) throw new Error(amountError)
   }
@@ -330,6 +343,7 @@ function toSavedInvoice(row: InvoiceRow, itemRows: ItemRow[]): SavedInvoice {
     paymentTerms: invoiceMetadata.paymentTerms || '',
     paymentInstructions: invoiceMetadata.paymentInstructions || '',
     deliveryTerms: invoiceMetadata.deliveryTerms || '',
+    paymentMethod: invoiceMetadata.paymentMethod || '',
     currency: row.currency,
     taxRate: row.status === 'draft' && row.template_id && typeof invoiceMetadata.draftTaxRate === 'string'
       ? invoiceMetadata.draftTaxRate
@@ -368,10 +382,19 @@ function toSavedInvoice(row: InvoiceRow, itemRows: ItemRow[]): SavedInvoice {
       ...(customColumns ? { customColumns } : {}),
     }
   })
-  const items = row.status === 'draft' && row.template_id && Array.isArray(invoiceMetadata.draftItems)
-    ? invoiceMetadata.draftItems as LineItem[]
-    : storedItems
-  const totals = calculateInvoiceTotals(items, String(row.tax_rate), row.currency, details)
+  const items = row.kind === 'other'
+    ? []
+    : row.status === 'draft' && row.template_id && Array.isArray(invoiceMetadata.draftItems)
+      ? invoiceMetadata.draftItems as LineItem[]
+      : storedItems
+  const totals = calculateInvoiceTotals(
+    row.kind === 'other' ? [] : items,
+    row.kind === 'other' ? '0' : String(row.tax_rate),
+    row.currency,
+    row.kind === 'other'
+      ? { ...details, discountValue: '', shippingAmount: '', amountPaid: '' }
+      : details,
+  )
   return {
     id: row.id,
     kind: row.kind,
@@ -393,12 +416,42 @@ function toSavedInvoice(row: InvoiceRow, itemRows: ItemRow[]): SavedInvoice {
   }
 }
 
+function createIssueNameTriggers(database: Database.Database): void {
+  // Drop first: legacy databases already contain older versions of these
+  // triggers that still require a customer name for letterheads. IF NOT EXISTS
+  // alone would leave those stale definitions in place.
+  database.exec(`
+    DROP TRIGGER IF EXISTS invoices_require_real_issue_names_insert;
+    DROP TRIGGER IF EXISTS invoices_require_real_issue_names_update;
+
+    CREATE TRIGGER invoices_require_real_issue_names_insert
+    BEFORE INSERT ON invoices
+    WHEN NEW.status = 'issued' AND (
+      lower(trim(NEW.company_name)) IN ('', 'business', 'customer', 'assigned when issued') OR
+      (NEW.kind <> 'other' AND lower(trim(NEW.customer_name)) IN ('', 'business', 'customer', 'assigned when issued'))
+    )
+    BEGIN
+      SELECT RAISE(ABORT, 'Issued documents need valid business and customer names.');
+    END;
+
+    CREATE TRIGGER invoices_require_real_issue_names_update
+    BEFORE UPDATE OF status, company_name, customer_name ON invoices
+    WHEN NEW.status = 'issued' AND (
+      lower(trim(NEW.company_name)) IN ('', 'business', 'customer', 'assigned when issued') OR
+      (NEW.kind <> 'other' AND lower(trim(NEW.customer_name)) IN ('', 'business', 'customer', 'assigned when issued'))
+    )
+    BEGIN
+      SELECT RAISE(ABORT, 'Issued documents need valid business and customer names.');
+    END;
+  `)
+}
+
 function createCurrentTables(database: Database.Database): void {
   database.exec(`
     PRAGMA application_id = ${pointOneApplicationId};
     CREATE TABLE IF NOT EXISTS invoices (
       id TEXT PRIMARY KEY,
-      kind TEXT NOT NULL CHECK (kind IN ('proforma', 'commercial')),
+      kind TEXT NOT NULL CHECK (kind IN ('proforma', 'commercial', 'other')),
       status TEXT NOT NULL CHECK (status IN ('draft', 'issued', 'void')),
       company_name TEXT NOT NULL,
       company_email TEXT NOT NULL DEFAULT '',
@@ -447,14 +500,14 @@ function createCurrentTables(database: Database.Database): void {
     );
     CREATE INDEX IF NOT EXISTS invoice_items_invoice_idx ON invoice_items(invoice_id, position);
     CREATE TABLE IF NOT EXISTS sequences (
-      kind TEXT NOT NULL CHECK (kind IN ('proforma', 'commercial')),
+      kind TEXT NOT NULL CHECK (kind IN ('proforma', 'commercial', 'other')),
       year INTEGER NOT NULL,
       current_value INTEGER NOT NULL CHECK (current_value >= 0),
       PRIMARY KEY (kind, year)
     );
     CREATE TABLE IF NOT EXISTS mode_sequences (
       mode TEXT NOT NULL CHECK (mode IN ('standard', 'templated')),
-      kind TEXT NOT NULL CHECK (kind IN ('proforma', 'commercial')),
+      kind TEXT NOT NULL CHECK (kind IN ('proforma', 'commercial', 'other')),
       year INTEGER NOT NULL,
       current_value INTEGER NOT NULL CHECK (current_value >= 0),
       PRIMARY KEY (mode, kind, year)
@@ -523,27 +576,7 @@ function createCurrentTables(database: Database.Database): void {
     );
     CREATE INDEX IF NOT EXISTS document_template_versions_template_idx ON document_template_versions(template_id, version_number DESC);
   `)
-  database.exec(`
-    CREATE TRIGGER IF NOT EXISTS invoices_require_real_issue_names_insert
-    BEFORE INSERT ON invoices
-    WHEN NEW.status = 'issued' AND (
-      lower(trim(NEW.company_name)) IN ('', 'business', 'customer', 'assigned when issued') OR
-      lower(trim(NEW.customer_name)) IN ('', 'business', 'customer', 'assigned when issued')
-    )
-    BEGIN
-      SELECT RAISE(ABORT, 'Issued documents need valid business and customer names.');
-    END;
-
-    CREATE TRIGGER IF NOT EXISTS invoices_require_real_issue_names_update
-    BEFORE UPDATE OF status, company_name, customer_name ON invoices
-    WHEN NEW.status = 'issued' AND (
-      lower(trim(NEW.company_name)) IN ('', 'business', 'customer', 'assigned when issued') OR
-      lower(trim(NEW.customer_name)) IN ('', 'business', 'customer', 'assigned when issued')
-    )
-    BEGIN
-      SELECT RAISE(ABORT, 'Issued documents need valid business and customer names.');
-    END;
-  `)
+  createIssueNameTriggers(database)
 }
 
 function migrateInvoiceItemMoneyV15(database: Database.Database): void {
@@ -730,6 +763,178 @@ function migrateV1ToV2(database: Database.Database): void {
   }
 }
 
+function readStoredNumbering(database: Database.Database): DocumentNumberingSettings {
+  let numbering: DocumentNumberingSettings = { ...DEFAULT_NUMBERING_SETTINGS }
+  try {
+    const row = database.prepare('SELECT numbering_settings FROM business_settings WHERE id = 1').get() as { numbering_settings?: string | null } | undefined
+    if (row?.numbering_settings) {
+      const parsed = JSON.parse(row.numbering_settings)
+      if (parsed && typeof parsed === 'object') numbering = { ...numbering, ...parsed }
+    }
+  } catch {
+    // Keep the defaults when stored numbering is unreadable.
+  }
+  return numbering
+}
+
+function numberingPrefixFor(
+  numbering: DocumentNumberingSettings,
+  mode: 'standard' | 'templated',
+  kind: DocumentKind,
+): string {
+  if (kind === 'other') {
+    return mode === 'templated'
+      ? (numbering.templatedLetterheadPrefix ?? 'T-LTR')
+      : (numbering.standardLetterheadPrefix ?? 'LTR')
+  }
+  if (kind === 'proforma') {
+    return mode === 'templated'
+      ? (numbering.templatedProformaPrefix ?? 'T-PF')
+      : (numbering.standardProformaPrefix ?? 'PF')
+  }
+  return mode === 'templated'
+    ? (numbering.templatedInvoicePrefix ?? 'T-INV')
+    : (numbering.standardInvoicePrefix ?? 'INV')
+}
+
+function trailingSequence(number: string | null | undefined): number | null {
+  const match = /(\d+)\s*$/.exec(number || '')
+  if (!match) return null
+  const value = Number(match[1])
+  return Number.isSafeInteger(value) && value >= 0 ? value : null
+}
+
+function documentYear(issuedAt: string | null | undefined, createdAt: string | null | undefined, fallback: number): number {
+  const source = issuedAt || createdAt || ''
+  const match = /^(\d{4})/.exec(source)
+  const year = match ? Number(match[1]) : fallback
+  return Number.isInteger(year) && year > 1900 && year < 3000 ? year : fallback
+}
+
+/** Rebuild the mode_sequences table when it predates letterhead support. */
+function ensureModeSequenceTable(database: Database.Database): void {
+  const sql = (database.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='mode_sequences'").get() as { sql: string } | undefined)?.sql || ''
+  if (sql && sql.includes("'other'")) return
+
+  if (!sql) {
+    database.exec(`
+      CREATE TABLE mode_sequences (
+        mode TEXT NOT NULL CHECK (mode IN ('standard', 'templated')),
+        kind TEXT NOT NULL CHECK (kind IN ('proforma', 'commercial', 'other')),
+        year INTEGER NOT NULL,
+        current_value INTEGER NOT NULL CHECK (current_value >= 0),
+        PRIMARY KEY (mode, kind, year)
+      );
+    `)
+    return
+  }
+
+  database.exec(`
+    CREATE TABLE mode_sequences_new (
+      mode TEXT NOT NULL CHECK (mode IN ('standard', 'templated')),
+      kind TEXT NOT NULL CHECK (kind IN ('proforma', 'commercial', 'other')),
+      year INTEGER NOT NULL,
+      current_value INTEGER NOT NULL CHECK (current_value >= 0),
+      PRIMARY KEY (mode, kind, year)
+    );
+    INSERT OR IGNORE INTO mode_sequences_new (mode, kind, year, current_value)
+      SELECT mode, kind, year, current_value FROM mode_sequences
+      WHERE kind IN ('commercial', 'proforma');
+    DROP TABLE mode_sequences;
+    ALTER TABLE mode_sequences_new RENAME TO mode_sequences;
+  `)
+}
+
+/**
+ * Keep every numbering series independent and collision-free.
+ *
+ * Older builds assigned letterhead documents the invoice/proforma prefix. Since
+ * invoice_number is globally unique, that could block the next real invoice
+ * from being issued. Letterhead references are internal-only (never printed),
+ * so mismatched references are safely moved onto their own series.
+ */
+function repairDocumentNumbering(database: Database.Database): void {
+  const numbering = readStoredNumbering(database)
+  const currentYear = new Date().getFullYear()
+  const rows = database.prepare(`
+    SELECT id, kind, invoice_number, template_id, issued_at, created_at
+    FROM invoices WHERE invoice_number IS NOT NULL
+  `).all() as {
+    id: string
+    kind: DocumentKind
+    invoice_number: string
+    template_id: string | null
+    issued_at: string | null
+    created_at: string | null
+  }[]
+
+  const maxima = new Map<string, number>()
+  const maxFor = (mode: string, kind: string, year: number, sequence: number) => {
+    const key = `${mode}:${kind}:${year}`
+    maxima.set(key, Math.max(maxima.get(key) ?? 0, sequence))
+  }
+
+  const records = rows.map((row) => {
+    const mode: 'standard' | 'templated' = row.template_id ? 'templated' : 'standard'
+    const prefix = numberingPrefixFor(numbering, mode, row.kind)
+    const number = row.invoice_number || ''
+    const usesSeries = !prefix || number.toLowerCase().startsWith(prefix.toLowerCase())
+    const year = documentYear(row.issued_at, row.created_at, currentYear)
+    // mode_sequences is keyed by 0 when the year is not part of the number.
+    const sequenceYear = numbering.includeYear ? year : 0
+    const sequence = trailingSequence(number)
+    // Letterhead rows that still carry an invoice/proforma reference must not
+    // seed the letterhead series; all other rows count even if the user has
+    // since changed the prefix.
+    if (sequence !== null && (row.kind !== 'other' || usesSeries)) {
+      maxFor(mode, row.kind, sequenceYear, sequence)
+    }
+    return { ...row, mode, prefix, usesSeries, year, sequenceYear }
+  })
+
+  const usedNumbers = new Set(rows.map((row) => row.invoice_number.toLowerCase()))
+  const now = new Date().toISOString()
+  for (const record of records) {
+    if (record.kind !== 'other' || record.usesSeries) continue
+    let sequence = maxima.get(`${record.mode}:other:${record.sequenceYear}`) ?? 0
+    let candidate = ''
+    do {
+      sequence += 1
+      candidate = formatDocumentNumber(record.prefix, record.year, sequence, numbering)
+    } while (usedNumbers.has(candidate.toLowerCase()))
+    database.prepare('UPDATE invoices SET invoice_number = ?, updated_at = ? WHERE id = ?').run(candidate, now, record.id)
+    usedNumbers.delete(record.invoice_number.toLowerCase())
+    usedNumbers.add(candidate.toLowerCase())
+    maxFor(record.mode, 'other', record.sequenceYear, sequence)
+  }
+
+  for (const [key, sequence] of maxima) {
+    const [mode, kind, yearText] = key.split(':')
+    const year = Number(yearText)
+    database.prepare(`
+      INSERT INTO mode_sequences (mode, kind, year, current_value) VALUES (?, ?, ?, ?)
+      ON CONFLICT(mode, kind, year) DO UPDATE SET current_value = MAX(current_value, excluded.current_value)
+    `).run(mode, kind, year, sequence)
+  }
+
+  // The legacy sequences table is retained for backup validation. Keep it at
+  // least as high as every mode so a restored backup can never reuse a number.
+  const legacyMaxima = new Map<string, { kind: string; year: number; value: number }>()
+  for (const [key, sequence] of maxima) {
+    const [, kind, yearText] = key.split(':')
+    const year = Number(yearText) || currentYear
+    const legacyKey = `${kind}:${year}`
+    const existing = legacyMaxima.get(legacyKey)
+    if (!existing || sequence > existing.value) legacyMaxima.set(legacyKey, { kind, year, value: sequence })
+  }
+  for (const entry of legacyMaxima.values()) {
+    database.prepare(`
+      INSERT INTO sequences (kind, year, current_value) VALUES (?, ?, ?)
+      ON CONFLICT(kind, year) DO UPDATE SET current_value = MAX(current_value, excluded.current_value)
+    `).run(entry.kind, entry.year, entry.value)
+  }
+}
+
 function initialize(database: Database.Database): void {
   database.pragma('journal_mode = WAL')
   database.pragma('foreign_keys = ON')
@@ -856,31 +1061,76 @@ function initialize(database: Database.Database): void {
 
     database.pragma(`user_version = ${schemaVersion}`)
   }
-  database.exec(`
-    CREATE TABLE IF NOT EXISTS mode_sequences (
-      mode TEXT NOT NULL CHECK (mode IN ('standard', 'templated')),
-      kind TEXT NOT NULL CHECK (kind IN ('proforma', 'commercial')),
-      year INTEGER NOT NULL,
-      current_value INTEGER NOT NULL CHECK (current_value >= 0),
-      PRIMARY KEY (mode, kind, year)
-    );
-  `)
-  const hasModeSeq = database.prepare('SELECT COUNT(*) AS count FROM mode_sequences').get() as { count: number }
-  if (hasModeSeq.count === 0) {
-    const issuedRows = database.prepare('SELECT kind, template_id, invoice_number, issue_date FROM invoices WHERE invoice_number IS NOT NULL').all() as { kind: string; template_id: string | null; invoice_number: string; issue_date: string }[]
-    for (const row of issuedRows) {
-      const mode = row.template_id ? 'templated' : 'standard'
-      const match = /(?:T-)?(?:INV|PF)-(\d{4})-(\d+)/i.exec(row.invoice_number)
-      const year = match ? parseInt(match[1], 10) : new Date(row.issue_date || Date.now()).getFullYear()
-      const num = match ? parseInt(match[2], 10) : 0
-      if (num > 0) {
-        database.prepare('INSERT INTO mode_sequences (mode, kind, year, current_value) VALUES (?, ?, ?, ?) ON CONFLICT(mode, kind, year) DO UPDATE SET current_value = MAX(current_value, excluded.current_value)').run(mode, row.kind, year, num)
-      }
-    }
+  const invCheckSql = (database.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='invoices'").get() as { sql: string } | undefined)?.sql || ''
+  if (invCheckSql && !invCheckSql.includes("'other'")) {
+    database.pragma('foreign_keys = OFF')
+    database.exec(`
+      CREATE TABLE invoices_v16 (
+        id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL DEFAULT 'commercial' CHECK (kind IN ('commercial', 'proforma', 'other')),
+        status TEXT NOT NULL CHECK (status IN ('draft', 'issued', 'void')),
+        company_name TEXT NOT NULL,
+        company_email TEXT NOT NULL DEFAULT '',
+        company_address TEXT NOT NULL DEFAULT '',
+        customer_name TEXT NOT NULL,
+        customer_email TEXT NOT NULL DEFAULT '',
+        customer_address TEXT NOT NULL DEFAULT '',
+        invoice_number TEXT UNIQUE,
+        issue_date TEXT NOT NULL,
+        due_date TEXT NOT NULL,
+        valid_until_date TEXT NOT NULL DEFAULT '',
+        currency TEXT NOT NULL CHECK (length(currency) >= 2 AND length(currency) <= 5),
+        tax_rate REAL NOT NULL CHECK (tax_rate >= 0 AND tax_rate <= 100),
+        notes TEXT NOT NULL DEFAULT '',
+        issued_at TEXT,
+        voided_at TEXT,
+        void_reason TEXT,
+        pdf_path TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        custom_fields TEXT,
+        template_id TEXT,
+        template_version_id TEXT,
+        template_layout_plan TEXT,
+        invoice_metadata TEXT,
+        CHECK (
+          (status = 'draft' AND invoice_number IS NULL AND issued_at IS NULL AND voided_at IS NULL)
+          OR (status = 'issued' AND invoice_number IS NOT NULL AND issued_at IS NOT NULL AND voided_at IS NULL)
+          OR (status = 'void' AND invoice_number IS NOT NULL AND issued_at IS NOT NULL AND voided_at IS NOT NULL AND length(trim(void_reason)) > 0)
+        )
+      );
+      INSERT INTO invoices_v16 SELECT id, kind, status, company_name, company_email, company_address, customer_name, customer_email, customer_address, invoice_number, issue_date, due_date, valid_until_date, currency, tax_rate, notes, issued_at, voided_at, void_reason, pdf_path, created_at, updated_at, custom_fields, template_id, template_version_id, template_layout_plan, invoice_metadata FROM invoices;
+      DROP TABLE invoices;
+      ALTER TABLE invoices_v16 RENAME TO invoices;
+      CREATE INDEX IF NOT EXISTS invoices_updated_at_idx ON invoices(updated_at DESC);
+      CREATE INDEX IF NOT EXISTS invoices_customer_name_idx ON invoices(customer_name COLLATE NOCASE);
+    `)
+    database.pragma('foreign_keys = ON')
   }
+
+  const seqCheckSql = (database.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='sequences'").get() as { sql: string } | undefined)?.sql || ''
+  if (seqCheckSql && !seqCheckSql.includes("'other'")) {
+    database.exec(`
+      CREATE TABLE sequences_new (
+        kind TEXT NOT NULL CHECK (kind IN ('proforma', 'commercial', 'other')),
+        year INTEGER NOT NULL,
+        current_value INTEGER NOT NULL CHECK (current_value >= 0),
+        PRIMARY KEY (kind, year)
+      );
+      INSERT INTO sequences_new SELECT kind, year, current_value FROM sequences;
+      DROP TABLE sequences;
+      ALTER TABLE sequences_new RENAME TO sequences;
+    `)
+  }
+
+  ensureModeSequenceTable(database)
   migrateTemplateVersions(database)
   migrateInvoiceItemMoneyV15(database)
   migrateInvoiceItemMaxAmount(database)
+  // The invoices table rebuild temporarily drops triggers; recreate them even
+  // when the rebuild happened during this startup.
+  createIssueNameTriggers(database)
+  repairDocumentNumbering(database)
   const violations = database.pragma('foreign_key_check') as unknown[]
   if (violations.length) throw new Error('The local invoice database contains invalid linked records.')
 }
@@ -1096,6 +1346,7 @@ export function createDocumentStore(getUserDataPath: () => string) {
         paymentTerms: details.paymentTerms,
         paymentInstructions: details.paymentInstructions,
         deliveryTerms: details.deliveryTerms,
+        paymentMethod: details.paymentMethod || '',
         taxLabel: details.taxLabel,
         showCurrencySymbol: details.showCurrencySymbol !== false,
         showUnitColumn: details.showUnitColumn === true,
@@ -1221,6 +1472,8 @@ export function createDocumentStore(getUserDataPath: () => string) {
       numbering.templatedInvoiceNext = getSeq('templated', 'commercial')
       numbering.standardProformaNext = getSeq('standard', 'proforma')
       numbering.templatedProformaNext = getSeq('templated', 'proforma')
+      numbering.standardLetterheadNext = getSeq('standard', 'other')
+      numbering.templatedLetterheadNext = getSeq('templated', 'other')
 
       return {
         companyName: row.company_name,
@@ -1270,6 +1523,8 @@ export function createDocumentStore(getUserDataPath: () => string) {
           templatedInvoicePrefix: text(input.numbering.templatedInvoicePrefix ?? 'T-INV', 'Templated invoice prefix', 30),
           standardProformaPrefix: text(input.numbering.standardProformaPrefix ?? 'PF', 'Standard proforma prefix', 30),
           templatedProformaPrefix: text(input.numbering.templatedProformaPrefix ?? 'T-PF', 'Templated proforma prefix', 30),
+          standardLetterheadPrefix: text(input.numbering.standardLetterheadPrefix ?? 'LTR', 'Standard letterhead prefix', 30),
+          templatedLetterheadPrefix: text(input.numbering.templatedLetterheadPrefix ?? 'T-LTR', 'Templated letterhead prefix', 30),
           separator: typeof input.numbering.separator === 'string' ? input.numbering.separator : '-',
           includeYear: input.numbering.includeYear !== false,
           paddingDigits: typeof input.numbering.paddingDigits === 'number' ? Math.max(0, Math.min(8, input.numbering.paddingDigits)) : 4,
@@ -1277,7 +1532,7 @@ export function createDocumentStore(getUserDataPath: () => string) {
         const currentYear = new Date().getFullYear()
         const yearKey = numbering.includeYear ? currentYear : 0
 
-        const setNext = (mode: 'standard' | 'templated', kind: 'commercial' | 'proforma', nextVal?: number) => {
+        const setNext = (mode: 'standard' | 'templated', kind: 'commercial' | 'proforma' | 'other', nextVal?: number) => {
           if (typeof nextVal === 'number' && Number.isInteger(nextVal) && nextVal >= 1) {
             const targetVal = nextVal - 1
             db.prepare('INSERT INTO mode_sequences (mode, kind, year, current_value) VALUES (?, ?, ?, ?) ON CONFLICT(mode, kind, year) DO UPDATE SET current_value = ?').run(mode, kind, yearKey, targetVal, targetVal)
@@ -1287,6 +1542,8 @@ export function createDocumentStore(getUserDataPath: () => string) {
         setNext('templated', 'commercial', input.numbering.templatedInvoiceNext)
         setNext('standard', 'proforma', input.numbering.standardProformaNext)
         setNext('templated', 'proforma', input.numbering.templatedProformaNext)
+        setNext('standard', 'other', input.numbering.standardLetterheadNext)
+        setNext('templated', 'other', input.numbering.templatedLetterheadNext)
       }
 
       db.prepare('UPDATE business_settings SET company_name = ?, company_email = ?, company_phone = ?, company_address = ?, company_tax_id = ?, company_registration_number = ?, currency = ?, tax_rate = ?, tax_label = ?, company_logo = ?, company_logo_scale = ?, numbering_settings = ? WHERE id = 1').run(companyName, companyEmail, companyPhone, companyAddress, companyTaxId, companyRegistrationNumber, currency, taxRate, taxLabel, companyLogo, companyLogoScale, JSON.stringify(numbering))
@@ -1348,13 +1605,13 @@ export function createDocumentStore(getUserDataPath: () => string) {
           if (foreignKeyErrors.length) throw new Error('This backup has broken document links and cannot be restored.')
           if (version !== schemaVersion) return
           const invalidRows = db.prepare(`SELECT
-            (SELECT COUNT(*) FROM invoices WHERE kind NOT IN ('proforma','commercial') OR status NOT IN ('draft','issued','void') OR (status='draft' AND (invoice_number IS NOT NULL OR issued_at IS NOT NULL OR voided_at IS NOT NULL)) OR (status='issued' AND (invoice_number IS NULL OR issued_at IS NULL OR voided_at IS NOT NULL)) OR (status='void' AND (invoice_number IS NULL OR issued_at IS NULL OR voided_at IS NULL OR length(trim(void_reason))=0))) +
+            (SELECT COUNT(*) FROM invoices WHERE kind NOT IN ('proforma','commercial','other') OR status NOT IN ('draft','issued','void') OR (status='draft' AND (invoice_number IS NOT NULL OR issued_at IS NOT NULL OR voided_at IS NOT NULL)) OR (status='issued' AND (invoice_number IS NULL OR issued_at IS NULL OR voided_at IS NOT NULL)) OR (status='void' AND (invoice_number IS NULL OR issued_at IS NULL OR voided_at IS NULL OR length(trim(void_reason))=0))) +
             (SELECT COUNT(*) FROM invoice_items AS item
               JOIN invoices AS document ON document.id = item.invoice_id
               WHERE item.quantity_micros<=0 OR item.quantity_micros>${MAX_QUANTITY_MICROS} OR item.unit_price_units<0 OR item.unit_price_units>${MAX_AMOUNT_UNITS} OR
                 item.tax_treatment NOT IN ('invoice_rate','custom_rate','zero_rated','exempt') OR
                 (item.tax_treatment='custom_rate' AND (item.tax_rate IS NULL OR trim(item.tax_rate)='' OR CAST(item.tax_rate AS REAL)<0 OR CAST(item.tax_rate AS REAL)>100)) OR
-                (length(trim(item.description))=0 AND NOT (document.status='draft' AND document.template_id IS NOT NULL))) +
+                (length(trim(item.description))=0 AND document.kind <> 'other' AND NOT (document.status='draft' AND document.template_id IS NOT NULL))) +
             (SELECT COUNT(*) FROM invoices AS document WHERE
               (document.template_id IS NULL AND document.template_version_id IS NOT NULL) OR
               (document.template_version_id IS NOT NULL AND NOT EXISTS
@@ -1362,7 +1619,7 @@ export function createDocumentStore(getUserDataPath: () => string) {
             (SELECT COUNT(*) FROM document_templates AS template WHERE template.deleted_at IS NULL AND
               (template.current_version_id IS NULL OR NOT EXISTS
                 (SELECT 1 FROM document_template_versions AS version WHERE version.id = template.current_version_id AND version.template_id = template.id))) +
-            (SELECT COUNT(*) FROM sequences WHERE kind NOT IN ('proforma','commercial') OR current_value<0) AS total`).get() as { total: number }
+            (SELECT COUNT(*) FROM sequences WHERE kind NOT IN ('proforma','commercial','other') OR current_value<0) AS total`).get() as { total: number }
           if (invalidRows.total !== 0) throw new Error('This backup contains invalid invoice or numbering records and cannot be restored.')
         } finally { db.close() }
       }
@@ -1524,7 +1781,8 @@ export function createDocumentStore(getUserDataPath: () => string) {
             customFields: rawCustomFields,
           }, templateLayoutPlan)
 
-          if (!identity.hasCustomerNameSlot) {
+          const isLetterhead = rawInput.kind === 'other'
+          if (!isLetterhead && !identity.hasCustomerNameSlot) {
             throw new Error('Complete the customer name mapping in Templates before issuing this document.')
           }
           if (identity.missingCompanyName) {
@@ -1533,7 +1791,7 @@ export function createDocumentStore(getUserDataPath: () => string) {
             }
             throw new Error('Enter a valid business name before issuing this document.')
           }
-          if (identity.missingCustomerName) {
+          if (!isLetterhead && identity.missingCustomerName) {
             throw new Error('Enter a valid customer name in the templated document before issuing.')
           }
           raw = {
@@ -1551,7 +1809,9 @@ export function createDocumentStore(getUserDataPath: () => string) {
           false,
           typeof rawInput.templateId !== 'string' || templateHasDescriptionColumn(templateLayoutPlan),
         )
-        if (input.templateId) assertTemplateTableFits(input.items, templateLayoutPlan)
+        if (input.templateId && input.kind !== 'other' && input.items.length > 0) {
+          assertTemplateTableFits(input.items, templateLayoutPlan)
+        }
         const issueDate = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
         const previousIssueDate = input.details.issueDate
         const shiftFromDraftIssueDate = (date: string): string => {
@@ -1587,7 +1847,11 @@ export function createDocumentStore(getUserDataPath: () => string) {
         db.prepare('UPDATE sequences SET current_value = ? WHERE kind = ? AND year = ?').run(next, input.kind, year)
 
         let prefix = ''
-        if (input.kind === 'proforma') {
+        if (input.kind === 'other') {
+          prefix = mode === 'templated'
+            ? (numbering.templatedLetterheadPrefix ?? 'T-LTR')
+            : (numbering.standardLetterheadPrefix ?? 'LTR')
+        } else if (input.kind === 'proforma') {
           prefix = mode === 'templated'
             ? (numbering.templatedProformaPrefix ?? 'T-PF')
             : (numbering.standardProformaPrefix ?? 'PF')
@@ -1712,6 +1976,19 @@ export function createDocumentStore(getUserDataPath: () => string) {
         const now = new Date().toISOString()
         const result = db.prepare('UPDATE document_templates SET layout_plan = ?, is_preset = 1, updated_at = ? WHERE id = ? AND deleted_at IS NULL').run(JSON.stringify(layoutPlan), now, id)
         if (!result.changes) throw new Error('This template is no longer available.')
+        createTemplateVersionSnapshot(db, id, now)
+      })()
+    },
+
+    updateTemplateContent(id: string, mimeType: string, buffer: Buffer, fileName?: string): void {
+      const db = getDatabase()
+      const now = new Date().toISOString()
+      db.transaction(() => {
+        if (fileName) {
+          db.prepare('UPDATE document_templates SET mime_type = ?, content = ?, file_name = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL').run(mimeType, buffer, fileName, now, id)
+        } else {
+          db.prepare('UPDATE document_templates SET mime_type = ?, content = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL').run(mimeType, buffer, now, id)
+        }
         createTemplateVersionSnapshot(db, id, now)
       })()
     },

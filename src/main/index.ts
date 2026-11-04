@@ -9,9 +9,10 @@ import { loadOrCreateDatabaseKey } from './database-key'
 import { decryptBackupFile, encryptBackupFile, validateBackupPassphrase } from './backup-crypto'
 import { verifyOsCredentialAssertion, verifyOsEnrollment, type OsCredentialAssertion, type OsEnrollmentData } from './os-auth'
 import { runOcrOnTemplate } from './ocr-engine'
+import { convertPdfToJpeg } from './pdf-converter'
 import { checkOllamaStatus, runLlamaLayoutAnalysis } from './local-ai-brain'
 import { detectDocumentGeometry, filterEmptyBoxesWithoutOcrText, identifyTableGrid } from './opencv-detector'
-import type { TemplateKind } from '../shared/invoice'
+import type { TemplateKind, TemplateOcrResult } from '../shared/invoice'
 
 const documents = createDocumentStore(() => app.getPath('userData'))
 let mainWindow: BrowserWindow | undefined
@@ -81,27 +82,46 @@ function removeEmptyDirectories(directory: string): void {
   if (readdirSync(directory).length === 0) rmdirSync(directory)
 }
 
+type ExportDocumentKind = 'commercial' | 'proforma' | 'other'
+
+/** Each document system has its own top-level export folder. */
+function exportFolderName(kind: ExportDocumentKind, templated: boolean): string {
+  if (kind === 'other') return templated ? 'Templated Letterheads' : 'Standard Letterheads'
+  if (kind === 'proforma') return templated ? 'Templated Proforma Invoices' : 'Standard Proforma Invoices'
+  return templated ? 'Templated Invoices' : 'Standard Invoices'
+}
+
 function migrateLegacyPdfFolders(): void {
   const root = join(app.getPath('documents'), 'Business Logic')
-  mkdirSync(join(root, 'Invoice', 'Standard'), { recursive: true })
-  mkdirSync(join(root, 'Invoice', 'Templated'), { recursive: true })
-  mkdirSync(join(root, 'Proforma Invoice', 'Standard'), { recursive: true })
-  mkdirSync(join(root, 'Proforma Invoice', 'Templated'), { recursive: true })
+  for (const kind of ['commercial', 'proforma', 'other'] as const) {
+    mkdirSync(join(root, exportFolderName(kind, false)), { recursive: true })
+    mkdirSync(join(root, exportFolderName(kind, true)), { recursive: true })
+  }
+
   const savedDocuments = documents.list()
+  const documentsById = new Map(savedDocuments.map((document) => [document.id, document]))
   const documentIdsByOldPath = new Map(
-    savedDocuments.filter((document) => document.pdfPath).map((document) => [resolve(document.pdfPath!).toLowerCase(), document.id]),
+    savedDocuments
+      .filter((document) => document.pdfPath)
+      .map((document) => [resolve(document.pdfPath!).toLowerCase(), document.id]),
   )
   const documentsByNumber = new Map(
-    savedDocuments.map((doc) => [`${doc.kind}:${(doc.details.invoiceNumber || '').toLowerCase()}`, doc])
+    savedDocuments.map((doc) => [`${doc.kind}:${(doc.details.invoiceNumber || '').toLowerCase()}`, doc]),
   )
-  const migrations = [
-    { kind: 'commercial', source: join(root, 'Invoice', 'Invoice'), destination: join(root, 'Invoice', 'Standard') },
-    { kind: 'proforma', source: join(root, 'Invoice', 'Proforma Invoice'), destination: join(root, 'Proforma Invoice', 'Standard') },
+
+  const migrations: { source: string; kind: ExportDocumentKind; templated?: boolean }[] = [
+    { source: join(root, 'Invoice', 'Invoice'), kind: 'commercial', templated: false },
+    { source: join(root, 'Invoice', 'Proforma Invoice'), kind: 'proforma', templated: false },
+    { source: join(root, 'Invoice', 'Standard'), kind: 'commercial', templated: false },
+    { source: join(root, 'Invoice', 'Templated'), kind: 'commercial', templated: true },
+    { source: join(root, 'Proforma Invoice', 'Standard'), kind: 'proforma', templated: false },
+    { source: join(root, 'Proforma Invoice', 'Templated'), kind: 'proforma', templated: true },
+    { source: join(root, 'Letterhead', 'Standard'), kind: 'other', templated: false },
+    { source: join(root, 'Letterhead', 'Templated'), kind: 'other', templated: true },
   ]
 
   for (const migration of migrations) {
     if (!existsSync(migration.source)) continue
-    mkdirSync(migration.destination, { recursive: true })
     const pdfFiles: string[] = []
     const collectPdfs = (folder: string) => {
       for (const entry of readdirSync(folder, { withFileTypes: true })) {
@@ -114,45 +134,51 @@ function migrateLegacyPdfFolders(): void {
 
     for (const oldPath of pdfFiles) {
       const name = parse(oldPath).name
-      let newPath = join(migration.destination, `${name}.pdf`)
+      const documentId = documentIdsByOldPath.get(resolve(oldPath).toLowerCase())
+      const doc = documentId
+        ? documentsById.get(documentId)
+        : documentsByNumber.get(`${migration.kind}:${name.toLowerCase()}`)
+      const kind = (doc?.kind || migration.kind) as ExportDocumentKind
+      const templated = doc ? Boolean(doc.templateId) : Boolean(migration.templated)
+      const destination = join(root, exportFolderName(kind, templated))
+      mkdirSync(destination, { recursive: true })
+
+      let newPath = join(destination, `${name}.pdf`)
       let copyIndex = 2
-      while (existsSync(newPath)) {
-        newPath = join(migration.destination, `${name} (${copyIndex++}).pdf`)
+      while (existsSync(newPath) && resolve(newPath).toLowerCase() !== resolve(oldPath).toLowerCase()) {
+        newPath = join(destination, `${name} (${copyIndex++}).pdf`)
       }
-      renameSync(oldPath, newPath)
-      const doc = documentsByNumber.get(`${migration.kind}:${name.toLowerCase()}`)
-      const documentId = documentIdsByOldPath.get(resolve(oldPath).toLowerCase()) || doc?.id
-      if (documentId) documents.setPdfPath(documentId, newPath)
+      if (resolve(newPath).toLowerCase() !== resolve(oldPath).toLowerCase()) renameSync(oldPath, newPath)
+      if (doc) documents.setPdfPath(doc.id, newPath)
     }
 
     removeEmptyDirectories(migration.source)
   }
 
-  // Migrate any PDFs directly in root/Invoice or root/Proforma Invoice to Standard or Templated
-  for (const kind of ['commercial', 'proforma'] as const) {
-    const parentFolder = join(root, kind === 'proforma' ? 'Proforma Invoice' : 'Invoice')
-    if (!existsSync(parentFolder)) continue
-    for (const entry of readdirSync(parentFolder, { withFileTypes: true })) {
-      if (entry.isFile() && extname(entry.name).toLowerCase() === '.pdf') {
-        const oldPath = join(parentFolder, entry.name)
-        const name = parse(entry.name).name
-        const doc = documentsByNumber.get(`${kind}:${name.toLowerCase()}`)
-        const subfolder = doc?.templateId ? 'Templated' : 'Standard'
-        const targetDir = join(parentFolder, subfolder)
-        mkdirSync(targetDir, { recursive: true })
-        let newPath = join(targetDir, entry.name)
-        let copyIndex = 2
-        while (existsSync(newPath) && resolve(newPath).toLowerCase() !== resolve(oldPath).toLowerCase()) {
-          newPath = join(targetDir, `${name} (${copyIndex++}).pdf`)
-        }
-        if (resolve(newPath).toLowerCase() !== resolve(oldPath).toLowerCase()) {
-          renameSync(oldPath, newPath)
-        }
-        if (doc) {
-          documents.setPdfPath(doc.id, newPath)
-        }
+  // Migrate any PDFs sitting directly in an old parent folder.
+  for (const parent of [
+    { folder: join(root, 'Invoice'), kind: 'commercial' as const },
+    { folder: join(root, 'Proforma Invoice'), kind: 'proforma' as const },
+    { folder: join(root, 'Letterhead'), kind: 'other' as const },
+  ]) {
+    if (!existsSync(parent.folder)) continue
+    for (const entry of readdirSync(parent.folder, { withFileTypes: true })) {
+      if (!entry.isFile() || extname(entry.name).toLowerCase() !== '.pdf') continue
+      const oldPath = join(parent.folder, entry.name)
+      const name = parse(entry.name).name
+      const doc = documentsByNumber.get(`${parent.kind}:${name.toLowerCase()}`)
+      const destination = join(root, exportFolderName(parent.kind, Boolean(doc?.templateId)))
+      mkdirSync(destination, { recursive: true })
+
+      let newPath = join(destination, entry.name)
+      let copyIndex = 2
+      while (existsSync(newPath) && resolve(newPath).toLowerCase() !== resolve(oldPath).toLowerCase()) {
+        newPath = join(destination, `${name} (${copyIndex++}).pdf`)
       }
+      if (resolve(newPath).toLowerCase() !== resolve(oldPath).toLowerCase()) renameSync(oldPath, newPath)
+      if (doc) documents.setPdfPath(doc.id, newPath)
     }
+    removeEmptyDirectories(parent.folder)
   }
 }
 
@@ -415,12 +441,19 @@ if (!gotSingleInstanceLock) {
       : []
     const businessFolder = resolve(app.getPath('documents'), 'Business Logic')
     const allowedFolders = new Set([
+      ...['commercial', 'proforma', 'other'].flatMap((kind) => [
+        resolve(businessFolder, exportFolderName(kind as ExportDocumentKind, false)).toLowerCase(),
+        resolve(businessFolder, exportFolderName(kind as ExportDocumentKind, true)).toLowerCase(),
+      ]),
+      // Keep the pre-migration locations valid so a failed rename can still be cleaned up.
       resolve(businessFolder, 'Invoice').toLowerCase(),
       resolve(businessFolder, 'Proforma Invoice').toLowerCase(),
       resolve(businessFolder, 'Invoice', 'Standard').toLowerCase(),
       resolve(businessFolder, 'Invoice', 'Templated').toLowerCase(),
       resolve(businessFolder, 'Proforma Invoice', 'Standard').toLowerCase(),
       resolve(businessFolder, 'Proforma Invoice', 'Templated').toLowerCase(),
+      resolve(businessFolder, 'Letterhead', 'Standard').toLowerCase(),
+      resolve(businessFolder, 'Letterhead', 'Templated').toLowerCase(),
     ])
     for (const path of pdfPaths) {
       const absolutePath = resolve(path)
@@ -456,9 +489,11 @@ if (!gotSingleInstanceLock) {
     if (document.status === 'draft') throw new Error('Issue the document before exporting a PDF.')
     const window = BrowserWindow.fromWebContents(event.sender)
     if (!window) throw new Error('The application window is unavailable.')
-    const typeFolder = document.kind === 'proforma' ? 'Proforma Invoice' : 'Invoice'
-    const modeFolder = document.templateId ? 'Templated' : 'Standard'
-    const documentFolder = join(app.getPath('documents'), 'Business Logic', typeFolder, modeFolder)
+    const documentFolder = join(
+      app.getPath('documents'),
+      'Business Logic',
+      exportFolderName(document.kind, Boolean(document.templateId)),
+    )
     const safeName = (document.details.invoiceNumber || document.id).replace(/[<>:"/\\|?*\x00-\x1F]/g, '-').replace(/[. ]+$/g, '')
     mkdirSync(documentFolder, { recursive: true })
     const filePath = join(documentFolder, `${safeName}.pdf`)
@@ -481,6 +516,9 @@ if (!gotSingleInstanceLock) {
     return true
   })
   handleProtected('template:list', () => documents.listTemplates())
+  // Pure read: PDF rasterization happens once when the template is uploaded or
+  // when the user explicitly runs OCR. Reading must never rewrite the template
+  // or create a new version snapshot.
   handleProtected('template:get-content', (_event, id: unknown) => {
     if (typeof id !== 'string') throw new Error('Invalid template id.')
     return documents.getTemplateContent(id)
@@ -494,57 +532,96 @@ if (!gotSingleInstanceLock) {
     const raw = input as { id?: string; kind: TemplateKind; name: string; fileName: string; mimeType: string; dataUrl: string }
     const match = raw.dataUrl?.match(/^data:([^;]+);base64,(.+)$/)
     if (!match) throw new Error('Invalid template content.')
-    const mimeType = match[1]
-    const buffer = Buffer.from(match[2], 'base64')
+    let mimeType = match[1]
+    let buffer = Buffer.from(match[2], 'base64')
+    let fileName = raw.fileName
+
+    // Automatically convert PDF to JPEG before saving & scanning
+    if (mimeType === 'application/pdf' || fileName.toLowerCase().endsWith('.pdf')) {
+      try {
+        const converted = await convertPdfToJpeg(buffer)
+        buffer = Buffer.from(converted.jpegBuffer)
+        mimeType = 'image/jpeg'
+        fileName = fileName.replace(/\.pdf$/i, '.jpg')
+      } catch (err) {
+        console.error('Failed to convert PDF to JPEG in saveTemplate:', err)
+        throw new Error(`Could not convert PDF to template image: ${err instanceof Error ? err.message : String(err)}`)
+      }
+    }
+
+    const templateId = raw.id || randomUUID()
+
+    // Scan at upload time. This is an allowed conversion point and ensures the
+    // newly uploaded template is immediately ready for OCR suggestions and
+    // OpenCV auto-snap when the renderer reads it back.
+    let ocrResult: TemplateOcrResult | null = null
+    try {
+      ocrResult = await runOcrOnTemplate(templateId, mimeType, buffer)
+      try {
+        const geometry = await detectDocumentGeometry(buffer)
+        const allBoxes = [
+          ...geometry.boxes.map((b) => ({ x: b.x, y: b.y, width: b.width, height: b.height })),
+          ...geometry.checkboxes.map((cb) => ({ x: cb.x, y: cb.y, width: cb.width, height: cb.height })),
+        ]
+        // 1. Subtraction reasoning: remove OpenCV boxes that contain OCR text detect, leaving only empty input slots
+        const emptyBoxes = filterEmptyBoxesWithoutOcrText(allBoxes, ocrResult.blocks)
+
+        // 2. Identify Table Grid strictly on the surviving empty boxes requiring >= 3 contiguous columns
+        const { tableBoundary } = identifyTableGrid(emptyBoxes)
+
+        ocrResult.openCvBoxes = emptyBoxes
+        ocrResult.tableBoundary = tableBoundary
+      } catch (e) {
+        console.warn('OpenCV box detection on upload failed:', e)
+      }
+    } catch (err) {
+      // Upload should still succeed; the user can run an explicit scan later.
+      console.warn('OCR scan error on upload:', err)
+    }
+
     const saved = documents.saveTemplate({
-      id: raw.id,
+      id: templateId,
       kind: raw.kind,
       name: raw.name,
-      fileName: raw.fileName,
+      fileName,
       mimeType,
       buffer,
+      ocrData: ocrResult,
     })
 
-    // Run ONLY OCR and OpenCV (all other tools suspended per user instruction)
-    setTimeout(async () => {
-      try {
-        const ocrResult = await runOcrOnTemplate(saved.id, mimeType, buffer)
-        try {
-          const geometry = await detectDocumentGeometry(buffer)
-          const allBoxes = [
-            ...geometry.boxes.map((b) => ({ x: b.x, y: b.y, width: b.width, height: b.height })),
-            ...geometry.checkboxes.map((cb) => ({ x: cb.x, y: cb.y, width: cb.width, height: cb.height })),
-          ]
-          // 1. Subtraction reasoning: remove OpenCV boxes that contain OCR text detect, leaving only empty input slots
-          const emptyBoxes = filterEmptyBoxesWithoutOcrText(allBoxes, ocrResult.blocks)
-
-          // 2. Identify Table Grid strictly on the surviving empty boxes requiring >= 3 contiguous columns
-          const { tableBoundary } = identifyTableGrid(emptyBoxes)
-
-          ocrResult.openCvBoxes = emptyBoxes
-          ocrResult.tableBoundary = tableBoundary
-        } catch (e) {
-          console.warn('OpenCV box detection on upload failed:', e)
-        }
-        documents.saveTemplateOcr(saved.id, ocrResult)
-      } catch (err) {
-        console.warn('Background scan error:', err)
-      }
-    }, 20)
-
-    return saved
+    return {
+      ...saved,
+      dataUrl: `data:${mimeType};base64,${buffer.toString('base64')}`,
+    }
   })
   handleProtected('template:run-ocr', async (_event, id: unknown) => {
     if (typeof id !== 'string') throw new Error('Invalid template id.')
     const raw = documents.getTemplateRaw(id)
     if (!raw) throw new Error('Template not found.')
 
+    let mimeType = raw.mimeType
+    let buffer = raw.buffer
+
+    // If template was stored as PDF, auto-convert it to JPEG and update DB
+    if (mimeType === 'application/pdf') {
+      try {
+        const converted = await convertPdfToJpeg(buffer)
+        buffer = Buffer.from(converted.jpegBuffer)
+        mimeType = 'image/jpeg'
+        const content = documents.getTemplateContent(id)
+        const updatedName = content?.fileName ? content.fileName.replace(/\.pdf$/i, '.jpg') : undefined
+        documents.updateTemplateContent(id, 'image/jpeg', buffer, updatedName)
+      } catch (err) {
+        console.warn('Could not convert existing PDF template to JPEG during run-ocr:', err)
+      }
+    }
+
     // 1. Run Windows Native OCR
-    const result = await runOcrOnTemplate(id, raw.mimeType, raw.buffer)
+    const result = await runOcrOnTemplate(id, mimeType, buffer)
 
     // 2. Run OpenCV Box Detection
     try {
-      const geometry = await detectDocumentGeometry(raw.buffer)
+      const geometry = await detectDocumentGeometry(buffer)
       const allBoxes = [
         ...geometry.boxes.map((b) => ({ x: b.x, y: b.y, width: b.width, height: b.height })),
         ...geometry.checkboxes.map((cb) => ({ x: cb.x, y: cb.y, width: cb.width, height: cb.height })),
@@ -644,11 +721,25 @@ if (!gotSingleInstanceLock) {
     })
     if (result.canceled || !result.filePaths[0]) return null
     const filePath = result.filePaths[0]
-    const fileName = parse(filePath).base
+    let fileName = parse(filePath).base
     const ext = extname(filePath).toLowerCase()
-    const mimeType = ext === '.pdf' ? 'application/pdf' : ext === '.png' ? 'image/png' : 'image/jpeg'
-    const buffer = await readFile(filePath)
+    let mimeType = ext === '.pdf' ? 'application/pdf' : ext === '.png' ? 'image/png' : 'image/jpeg'
+    let buffer = await readFile(filePath)
     if (buffer.length > 26214400) throw new Error('Template file must be 25 MB or less.')
+
+    // Automatically convert PDF to high-quality JPEG immediately
+    if (ext === '.pdf' || mimeType === 'application/pdf') {
+      try {
+        const converted = await convertPdfToJpeg(buffer)
+        buffer = Buffer.from(converted.jpegBuffer)
+        mimeType = 'image/jpeg'
+        fileName = fileName.replace(/\.pdf$/i, '.jpg')
+      } catch (err) {
+        console.error('Failed to convert PDF to JPEG:', err)
+        throw new Error(`Could not convert PDF to template image: ${err instanceof Error ? err.message : String(err)}`)
+      }
+    }
+
     const dataUrl = `data:${mimeType};base64,${buffer.toString('base64')}`
     return { fileName, mimeType, dataUrl, sizeBytes: buffer.length }
   })
