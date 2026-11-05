@@ -54,6 +54,24 @@ export function moneyUnitsToString(units: number | bigint, currency: string): st
   return formatScaled(minor, digits)
 }
 
+/** Format a monetary value without a currency symbol or code. */
+export function formatMoneyPlain(amount: number, currency: string): string {
+  let digits = 2
+  try {
+    digits = getCurrencyFractionDigits(currency)
+  } catch {
+    // Keep the two-decimal fallback for an unknown currency.
+  }
+  try {
+    return new Intl.NumberFormat(undefined, {
+      minimumFractionDigits: digits,
+      maximumFractionDigits: digits,
+    }).format(amount)
+  } catch {
+    return amount.toFixed(digits)
+  }
+}
+
 export function parseQuantityMicros(value: string): bigint {
   const micros = parseUnsignedDecimal(value, 6, 'Quantity')
   if (micros <= 0n) throw new Error('Quantity must be greater than zero.')

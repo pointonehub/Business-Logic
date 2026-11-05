@@ -1782,9 +1782,6 @@ export function createDocumentStore(getUserDataPath: () => string) {
           }, templateLayoutPlan)
 
           const isLetterhead = rawInput.kind === 'other'
-          if (!isLetterhead && !identity.hasCustomerNameSlot) {
-            throw new Error('Complete the customer name mapping in Templates before issuing this document.')
-          }
           if (identity.missingCompanyName) {
             if (identity.requiresBusinessSettingsSetup) {
               throw new Error('Set your business name in Settings before issuing this document.')
@@ -1792,7 +1789,11 @@ export function createDocumentStore(getUserDataPath: () => string) {
             throw new Error('Enter a valid business name before issuing this document.')
           }
           if (!isLetterhead && identity.missingCustomerName) {
-            throw new Error('Enter a valid customer name in the templated document before issuing.')
+            throw new Error(
+              identity.customerNameRecordOnly
+                ? 'Enter the customer name for records before issuing this document.'
+                : 'Enter a valid customer name in the templated document before issuing.',
+            )
           }
           raw = {
             ...rawInput,

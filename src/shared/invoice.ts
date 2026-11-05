@@ -1,3 +1,5 @@
+import { POPULAR_CURRENCIES, WORLD_CURRENCIES } from './currencies'
+
 export type DocumentKind = 'proforma' | 'commercial' | 'other'
 export type DocumentStatus = 'draft' | 'issued' | 'void'
 export type TemplateKind = DocumentKind
@@ -219,6 +221,44 @@ export function inferTableColumnRole(label: string, key?: string): TableColumnRo
   return 'custom'
 }
 
+/** Money columns whose header should carry the document currency. */
+export function isMoneyTableColumn(role: string): boolean {
+  return role === 'unit_price' || role === 'total' || role === 'tax_amount'
+}
+
+const CURRENCY_HEADER_TOKENS = new Set(
+  [...POPULAR_CURRENCIES, ...WORLD_CURRENCIES]
+    .flatMap((currency) => [currency.code.toUpperCase(), currency.symbol.toUpperCase()])
+    .filter(Boolean),
+)
+
+function stripTrailingCurrencyLabel(label: string): string {
+  const match = /\s*\(([^)]*)\)\s*$/.exec(label)
+  if (!match) return label.trim()
+  const token = match[1].trim().toUpperCase()
+  const isCurrencyToken = CURRENCY_HEADER_TOKENS.has(token) || /^[A-Z]{1,2}\$$/.test(token)
+  return isCurrencyToken ? label.slice(0, match.index).trim() : label.trim()
+}
+
+/**
+ * Add the document currency to money-column headers, or remove it when the
+ * "Show currency symbol" toggle is off. Existing currency placeholders such as
+ * "(₦)" or "(NGN)" are replaced rather than duplicated.
+ */
+export function formatTableColumnHeader(
+  label: string,
+  role: string,
+  currency: string,
+  showCurrency: boolean,
+): string {
+  if (!isMoneyTableColumn(role)) return label
+  const base = stripTrailingCurrencyLabel(label)
+  if (!showCurrency) return base
+  const code = (currency || '').toUpperCase().trim()
+  if (!code) return base
+  return `${base} (${code})`
+}
+
 export const TEMPLATE_FONT_SIZE_MIN = 8
 export const TEMPLATE_FONT_SIZE_MAX = 18
 
@@ -227,7 +267,7 @@ const TEMPLATE_TEXT_ALIGNS: readonly TemplateTextAlign[] = ['left', 'center', 'r
 
 export const DEFAULT_TEMPLATE_FIELD_TYPOGRAPHY: ResolvedTemplateTypography = {
   fontSize: 11,
-  fontWeight: 600,
+  fontWeight: 400,
   align: 'left',
 }
 
@@ -346,6 +386,26 @@ export function resolveTemplateTextColor(color?: string | null): TemplateTextCol
   )
 }
 
+/** Extra light colors used for app-rendered column labels on dark header bands. */
+export const templateColumnLabelColorOptions = [
+  ...templateTextColorOptions,
+  { id: 'white', name: 'White', value: '#ffffff' },
+  { id: 'light', name: 'Light', value: '#e2e8f0' },
+] as const
+
+export type TemplateColumnLabelColor = (typeof templateColumnLabelColorOptions)[number]['value']
+
+export function resolveTemplateColumnLabelColor(
+  color?: string | null,
+  fallback?: string | null,
+): TemplateColumnLabelColor {
+  const normalized = typeof color === 'string' ? color.trim().toLowerCase() : ''
+  return (
+    templateColumnLabelColorOptions.find((option) => option.value === normalized)?.value ??
+    resolveTemplateTextColor(fallback)
+  )
+}
+
 export type TemplateTableGrid = {
   /** Whether the application draws printed row/column lines on the document. */
   enabled: boolean
@@ -415,6 +475,8 @@ export type TemplateLayoutPlan = {
   tableLayout?: TemplateTableLayout | null
   /** Color used for mapped field text, table cell text, and printed table lines. */
   textColor?: TemplateTextColor
+  /** Optional separate color for app-rendered column labels. */
+  columnLabelColor?: TemplateColumnLabelColor
   isCalibrated: boolean
   updatedAt: string
 }
@@ -606,6 +668,10 @@ export type TemplateIssueIdentity = {
   missingCompanyName: boolean
   missingCustomerName: boolean
   requiresBusinessSettingsSetup: boolean
+  /** True when no business-name slot is mapped and the Settings name is used. */
+  businessNameFallbackUsed: boolean
+  /** True when no customer-name slot is mapped, so the entered name is for records only. */
+  customerNameRecordOnly: boolean
 }
 
 /**
@@ -701,6 +767,8 @@ export function resolveTemplateIssueIdentity(
   const missingCompanyName = !companyName
   const missingCustomerName = !customerName
   const requiresBusinessSettingsSetup = !hasCompanyNameSlot && missingCompanyName
+  const businessNameFallbackUsed = !hasCompanyNameSlot && Boolean(companyName)
+  const customerNameRecordOnly = !hasCustomerNameSlot
 
   return {
     companyName,
@@ -710,6 +778,8 @@ export function resolveTemplateIssueIdentity(
     missingCompanyName,
     missingCustomerName,
     requiresBusinessSettingsSetup,
+    businessNameFallbackUsed,
+    customerNameRecordOnly,
   }
 }
 

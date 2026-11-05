@@ -12,10 +12,11 @@ import {
   type TableColumnMapping,
   type TemplateSlotMapping,
   inferTableColumnRole,
+  formatTableColumnHeader,
   resolveTemplateIssueIdentity,
   templateHasDescriptionColumn,
 } from '../../../shared/invoice'
-import { amountInWords, calculateLineAmount, calculateLineTaxAmount, getLineTaxRateLabel, getCurrencyFractionDigits, MAX_AMOUNT, MAX_QUANTITY_MICROS } from '../../../shared/money'
+import { amountInWords, calculateLineAmount, calculateLineTaxAmount, formatMoneyPlain, getLineTaxRateLabel, getCurrencyFractionDigits, MAX_AMOUNT, MAX_QUANTITY_MICROS } from '../../../shared/money'
 import type { DocumentTypeEntry } from '../utils'
 import { localDate } from '../utils'
 import { POPULAR_CURRENCIES, WORLD_CURRENCIES } from '../../../shared/currencies'
@@ -282,8 +283,10 @@ export default function InvoiceEditor({
     previewMode === 'template' &&
     Boolean(
       matchingTemplate?.layoutPlan &&
-        ((matchingTemplate.layoutPlan.slots && matchingTemplate.layoutPlan.slots.length > 0) ||
-          matchingTemplate.layoutPlan.tableLayout),
+        (documentKind === 'other'
+          ? (matchingTemplate.layoutPlan.slots?.length ?? 0) > 0
+          : ((matchingTemplate.layoutPlan.slots?.length ?? 0) > 0 ||
+            matchingTemplate.layoutPlan.tableLayout)),
     )
 
   const templateIssueIdentity = resolveTemplateIssueIdentity(
@@ -294,6 +297,113 @@ export default function InvoiceEditor({
   const requiresLineItemDescription =
     previewMode !== 'template' || templateHasDescriptionColumn(matchingTemplate?.layoutPlan)
   const templateColumns = matchingTemplate?.layoutPlan?.tableLayout?.columns || []
+
+  const letterheadSlots = documentKind === 'other' ? matchingTemplate?.layoutPlan?.slots || [] : []
+  const hasLetterheadIssueDateSlot = letterheadSlots.some((slot) => {
+    const role = slot.role?.toLowerCase() || ''
+    const label = slot.label?.toLowerCase() || ''
+    return role === 'issue_date' || /\bdate\b/.test(label)
+  })
+  const hasLetterheadSubjectSlot = letterheadSlots.some((slot) => {
+    const role = slot.role?.toLowerCase() || ''
+    const label = slot.label?.toLowerCase() || ''
+    return role === 'po_number' || /\b(subject|reference|ref)\b/.test(label)
+  })
+  const hasLetterheadBodySlot = letterheadSlots.some((slot) => {
+    const role = slot.role?.toLowerCase() || ''
+    const label = slot.label?.toLowerCase() || ''
+    return (
+      ['notes', 'body', 'message', 'letter', 'content'].includes(role) ||
+      /\b(body|message|letter|content|paragraph|notes)\b/.test(label)
+    )
+  })
+
+  const renderLetterheadRecordFields = () => {
+    if (documentKind !== 'other') return null
+    const fields = []
+    if (!templateIssueIdentity.hasCustomerNameSlot) {
+      fields.push(
+        <label className="field" key="letterhead-record-customer">
+          Recipient / Addressee name (for records)
+          <input
+            name="customerName"
+            value={details.customerName}
+            onChange={updateDetails}
+            placeholder="Enter recipient name"
+          />
+        </label>,
+      )
+    }
+    if (!hasLetterheadIssueDateSlot) {
+      fields.push(
+        <label className="field" key="letterhead-record-date">
+          Letter date (for records)
+          <input
+            name="issueDate"
+            type="date"
+            value={details.issueDate}
+            onChange={updateDetails}
+          />
+        </label>,
+      )
+    }
+    if (!hasLetterheadSubjectSlot) {
+      fields.push(
+        <label className="field" key="letterhead-record-subject">
+          Subject / reference (for records)
+          <input
+            name="purchaseOrderNumber"
+            value={details.purchaseOrderNumber}
+            onChange={updateDetails}
+            placeholder="e.g. Official Proposal"
+          />
+        </label>,
+      )
+    }
+    if (!hasLetterheadBodySlot) {
+      fields.push(
+        <label className="field full-field" key="letterhead-record-body">
+          Letter body (for records)
+          <textarea
+            name="notes"
+            rows={6}
+            value={details.notes}
+            onChange={updateDetails}
+            placeholder="Saved for search. Map a body field in Templates to print it."
+            style={{ minHeight: '140px', resize: 'vertical' }}
+          />
+        </label>,
+      )
+    }
+    if (!fields.length) return null
+    return (
+      <section className="form-card">
+        <div className="form-section-heading">
+          <span className="step-number">02</span>
+          <div>
+            <h2>Record details</h2>
+            <p>Saved for search and history. These fields print only where the template has a mapped field.</p>
+          </div>
+        </div>
+        <div className="templated-slots-grid">{fields}</div>
+      </section>
+    )
+  }
+
+  const renderLetterheadMappingEmptyState = () => (
+    <section className="form-card">
+      <div className="form-section-heading">
+        <span className="step-number">01</span>
+        <div>
+          <h2>No fields mapped yet</h2>
+          <p>Map text fields in Templates so they appear here and print on your letterhead.</p>
+        </div>
+      </div>
+      <button type="button" className="secondary-button" onClick={onNavigateTemplates}>
+        Go to Templates
+      </button>
+    </section>
+  )
   const currencyDigits = (() => {
     try { return getCurrencyFractionDigits(details.currency) } catch { return 2 }
   })()
@@ -914,18 +1024,23 @@ export default function InvoiceEditor({
                 </div>
               )}
 
-              {previewMode === 'template' &&
-                (!templateIssueIdentity.hasCompanyNameSlot ||
-                  (documentKind !== 'other' && !templateIssueIdentity.hasCustomerNameSlot)) && (
-                  <div className="table-capacity-warning template-mapping-warning" role="alert">
-                    <span>
-                      {documentKind === 'other'
-                        ? 'Template mapping is incomplete. Map a business name before issuing.'
-                        : 'Template mapping is incomplete. Map a business name and a bill-to customer name before issuing.'}
-                    </span>
-                    <button type="button" onClick={onNavigateTemplates}>Go to Templates</button>
-                  </div>
-                )}
+              {previewMode === 'template' && (
+                <>
+                  {!templateIssueIdentity.hasCompanyNameSlot && (
+                    <div className="template-mapping-note">
+                      {templateIssueIdentity.missingCompanyName
+                        ? 'No business name slot is mapped. Set your business name in Settings before issuing.'
+                        : 'No business name slot is mapped. The business name from Settings will be used.'}
+                    </div>
+                  )}
+                  {documentKind !== 'other' && templateIssueIdentity.customerNameRecordOnly && (
+                    <div className="template-mapping-note">
+                      Customer name is not printed on this template. Enter it below for records; it is
+                      still required before issuing.
+                    </div>
+                  )}
+                </>
+              )}
 
               {isTemplatedMode ? (
                 <>
@@ -940,6 +1055,17 @@ export default function InvoiceEditor({
                     </div>
 
                     <div className="templated-slots-grid">
+                      {documentKind !== 'other' && templateIssueIdentity.customerNameRecordOnly && (
+                        <label className="field" key="__record-customer-name">
+                          Customer name (for records)
+                          <input
+                            name="customerName"
+                            value={details.customerName}
+                            onChange={updateDetails}
+                            placeholder="Enter customer name"
+                          />
+                        </label>
+                      )}
                       {matchingTemplate!.layoutPlan!.slots.map((slot) => {
                         const role = slot.role?.toLowerCase() || ''
                         const label = slot.label?.toLowerCase() || ''
@@ -1159,8 +1285,7 @@ export default function InvoiceEditor({
                           label.includes('content') ||
                           label.includes('paragraph') ||
                           label.includes('terms') ||
-                          label.includes('instructions') ||
-                          (slot.targetBox && slot.targetBox.height > 0.07)
+                          label.includes('instructions')
                         ) {
                           const isLargeBody = label.includes('body') || label.includes('message') || label.includes('letter') || label.includes('content') || role === 'body'
                           return (
@@ -1201,6 +1326,8 @@ export default function InvoiceEditor({
                       })}
                     </div>
                   </section>
+
+                  {documentKind === 'other' && renderLetterheadRecordFields()}
 
 {documentKind !== 'other' ? (
                   <section className="form-card">
@@ -1281,7 +1408,12 @@ export default function InvoiceEditor({
                           >
                             {templateColumns.map((col) => {
                               const role = col.role || inferTableColumnRole(col.label, col.key)
-                              const isNumeric = role === 'quantity' || role === 'unit_price' || role === 'total' || role === 'tax_amount' || role === 'tax_rate'
+                              const headerLabel = formatTableColumnHeader(
+                                col.label,
+                                role,
+                                details.currency,
+                                details.showCurrencySymbol !== false,
+                              )
                               return (
                                 <span
                                   key={col.id}
@@ -1291,9 +1423,9 @@ export default function InvoiceEditor({
                                     textOverflow: 'ellipsis',
                                     whiteSpace: 'nowrap',
                                   }}
-                                  title={col.label}
+                                  title={headerLabel}
                                 >
-                                  {col.label}
+                                  {headerLabel}
                                 </span>
                               )
                             })}
@@ -1317,7 +1449,7 @@ export default function InvoiceEditor({
                                 const role = col.role || inferTableColumnRole(col.label, col.key)
 
                                 if (role === 'total') {
-                                  const lineTotal = calculateLineAmount(item, details.currency).toFixed(currencyDigits)
+                                  const lineTotal = formatMoneyPlain(calculateLineAmount(item, details.currency), details.currency)
                                   return (
                                     <input
                                       key={col.id}
@@ -1334,7 +1466,7 @@ export default function InvoiceEditor({
                                 }
                                 if (role === 'tax_amount' || role === 'tax_rate') {
                                   const value = role === 'tax_amount'
-                                    ? calculateLineTaxAmount(item, details.taxRate, details.currency).toFixed(currencyDigits)
+                                    ? formatMoneyPlain(calculateLineTaxAmount(item, details.taxRate, details.currency), details.currency)
                                     : getLineTaxRateLabel(item, details.taxRate)
                                   return <input key={col.id} readOnly value={value} title="Calculated from this line's tax treatment" />
                                 }
@@ -1650,34 +1782,6 @@ export default function InvoiceEditor({
                         />
                         <span style={{ fontWeight: 600 }}>Show currency symbol</span>
                       </label>
-                      <label
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '8px',
-                          cursor: 'pointer',
-                          fontSize: '12px',
-                          color: 'var(--brand-ink)',
-                        }}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={details.showUnitColumn === true}
-                          style={{
-                            accentColor: 'var(--brand-accent)',
-                            width: '16px',
-                            height: '16px',
-                            cursor: 'pointer',
-                            margin: 0,
-                          }}
-                          onChange={(e) => {
-                            const checked = e.target.checked
-                            setDetails((curr) => (curr ? { ...curr, showUnitColumn: checked } : curr))
-                            setIsDirty(true)
-                          }}
-                        />
-                        <span style={{ fontWeight: 600 }}>Show Unit of Measure (UOM) column</span>
-                      </label>
                     </div>
                     <div style={{ marginTop: '16px', borderTop: '1px solid #e2e8f0', paddingTop: '14px' }}>
                       <div style={{ marginBottom: '10px' }}>
@@ -1787,30 +1891,12 @@ export default function InvoiceEditor({
                       </div>
                     </div>
                   </section>
-                  ) : (
-                    <section className="form-card">
-                      <div className="form-section-heading">
-                        <span className="step-number">02</span>
-                        <div>
-                          <h2>Document Notes & Remarks (Optional)</h2>
-                          <p>Internal remarks or references for your records.</p>
-                        </div>
-                      </div>
-                      <div className="form-grid">
-                        <label className="field full-field" style={{ gridColumn: '1 / -1' }}>
-                          <span>Notes / Remarks</span>
-                          <textarea
-                            name="notes"
-                            rows={3}
-                            value={details.notes || ''}
-                            onChange={updateDetails}
-                            placeholder="Optional internal remarks or reference"
-                            style={{ resize: 'vertical' }}
-                          />
-                        </label>
-                      </div>
-                    </section>
-                  )}
+                  ) : null}
+                </>
+              ) : previewMode === 'template' && documentKind === 'other' ? (
+                <>
+                  {renderLetterheadMappingEmptyState()}
+                  {renderLetterheadRecordFields()}
                 </>
               ) : (
                 <>
@@ -2817,6 +2903,12 @@ export default function InvoiceEditor({
                               {templateColumns.map((col) => {
                                 const role = col.role || inferTableColumnRole(col.label, col.key)
                                 const isNumeric = role === 'quantity' || role === 'unit_price' || role === 'total' || role === 'tax_amount' || role === 'tax_rate'
+                                const headerLabel = formatTableColumnHeader(
+                                  col.label,
+                                  role,
+                                  details.currency,
+                                  details.showCurrencySymbol !== false,
+                                )
                                 return (
                                   <div
                                     key={`enlarged-hdr-${col.id}`}
@@ -2829,7 +2921,7 @@ export default function InvoiceEditor({
                                     }}
                                   >
                                     <span style={{ fontWeight: 700, fontSize: '12px', color: '#1e293b' }}>
-                                      {col.label}
+                                      {headerLabel}
                                     </span>
                                     <span
                                       style={{
@@ -2861,7 +2953,7 @@ export default function InvoiceEditor({
                                     const role = col.role || inferTableColumnRole(col.label, col.key)
 
                                     if (role === 'total') {
-                                      const lineTotal = calculateLineAmount(item, details.currency).toFixed(currencyDigits)
+                                      const lineTotal = formatMoneyPlain(calculateLineAmount(item, details.currency), details.currency)
                                       return (
                                         <input
                                           key={`enlarged-${col.id}`}
@@ -2881,7 +2973,7 @@ export default function InvoiceEditor({
                                     }
                                     if (role === 'tax_amount' || role === 'tax_rate') {
                                       const value = role === 'tax_amount'
-                                        ? calculateLineTaxAmount(item, details.taxRate, details.currency).toFixed(currencyDigits)
+                                        ? formatMoneyPlain(calculateLineTaxAmount(item, details.taxRate, details.currency), details.currency)
                                         : getLineTaxRateLabel(item, details.taxRate)
                                       return <input key={`enlarged-${col.id}`} readOnly value={value} title="Calculated from this line's tax treatment" />
                                     }
@@ -3012,14 +3104,18 @@ export default function InvoiceEditor({
                               {details.showUnitColumn && (
                                 <span style={{ fontWeight: 700, fontSize: '12px', color: '#1e293b', textAlign: 'center' }}>UNIT</span>
                               )}
-                              <span style={{ fontWeight: 700, fontSize: '12px', color: '#1e293b', textAlign: 'center' }}>UNIT PRICE</span>
-                              <span style={{ fontWeight: 700, fontSize: '12px', color: '#1e293b', textAlign: 'center' }}>TOTAL</span>
+                              <span style={{ fontWeight: 700, fontSize: '12px', color: '#1e293b', textAlign: 'center' }}>
+                                {formatTableColumnHeader('UNIT PRICE', 'unit_price', details.currency, details.showCurrencySymbol !== false)}
+                              </span>
+                              <span style={{ fontWeight: 700, fontSize: '12px', color: '#1e293b', textAlign: 'center' }}>
+                                {formatTableColumnHeader('TOTAL', 'total', details.currency, details.showCurrencySymbol !== false)}
+                              </span>
                               <span style={{ width: '36px' }} />
                             </div>
 
                             <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                               {items.map((item) => {
-                                const lineTotal = calculateLineAmount(item, details.currency).toFixed(currencyDigits)
+                                const lineTotal = formatMoneyPlain(calculateLineAmount(item, details.currency), details.currency)
                                 return (
                                   <div
                                     className="enlarged-grid-row"

@@ -16,15 +16,18 @@ import {
   type TemplateFontWeight,
   type TemplateTextAlign,
   type TemplateTextColor,
+  type TemplateColumnLabelColor,
   type TemplateTypography,
   type ResolvedTemplateTypography,
   inferTableColumnRole,
   isCustomerNameLabel,
   isNumericTemplateField,
+  resolveTemplateColumnLabelColor,
   resolveTemplateColumnTypography,
   resolveTemplateFieldTypography,
   resolveTemplateTableGrid,
   resolveTemplateTextColor,
+  templateColumnLabelColorOptions,
   templateTextColorOptions,
   TEMPLATE_FONT_SIZE_MAX,
   TEMPLATE_FONT_SIZE_MIN,
@@ -49,6 +52,27 @@ type Props = {
   onGetTemplateContent: (id: string) => Promise<DocumentTemplateContent | null>
   onRunOcr: (id: string) => Promise<TemplateOcrResult>
   onSaveLayout?: (id: string, layout: TemplateLayoutPlan) => Promise<void>
+}
+
+const A4_ASPECT_RATIO = 297 / 210
+const A4_ASPECT_TOLERANCE = 0.028
+
+/**
+ * Warn when the uploaded artwork does not match A4's proportions. The print
+ * layout fits non-A4 templates inside the page, which can add margins.
+ */
+function getTemplateAspectWarning(template: DocumentTemplate | null | undefined): string | null {
+  const width = template?.ocrData?.imageWidth
+  const height = template?.ocrData?.imageHeight
+  if (!width || !height) return null
+  const ratio = height / width
+  const isA4 =
+    Math.abs(ratio - A4_ASPECT_RATIO) <= A4_ASPECT_TOLERANCE ||
+    Math.abs(1 / ratio - A4_ASPECT_RATIO) <= A4_ASPECT_TOLERANCE
+  if (isA4) return null
+  const marginText =
+    height >= width && ratio > A4_ASPECT_RATIO ? 'side margins' : 'top and bottom margins'
+  return `This template is not A4-proportioned. It will be fitted to the page with ${marginText}. For edge-to-edge output, upload A4-proportioned artwork.`
 }
 
 /**
@@ -740,6 +764,7 @@ export default function TemplatesView({
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [uploadError, setUploadError] = useState('')
   const [isDragging, setIsDragging] = useState(false)
+  const [dismissedAspectWarningId, setDismissedAspectWarningId] = useState<string | null>(null)
 
   // Split-view selection and live OCR state
   const [selectedTemplateId, setSelectedTemplateId] = useState<string | null>(null)
@@ -804,6 +829,7 @@ export default function TemplatesView({
         slots: activeLayoutPlan?.slots || [],
         tableLayout: activeLayoutPlan?.tableLayout || null,
         textColor: templateTextColor,
+        columnLabelColor,
         isCalibrated: true,
         updatedAt: new Date().toISOString(),
       }
@@ -848,6 +874,11 @@ export default function TemplatesView({
     filteredTemplates.find((t) => t.id === selectedTemplateId) ||
     filteredTemplates[0] ||
     null
+
+  const activeAspectWarning =
+    activeTemplate && activeTemplate.id !== dismissedAspectWarningId
+      ? getTemplateAspectWarning(activeTemplate)
+      : null
 
   useEffect(() => {
     setTableToolbarPosition(null)
@@ -936,6 +967,10 @@ export default function TemplatesView({
   }
 
   const templateTextColor = resolveTemplateTextColor(activeLayoutPlan?.textColor)
+  const columnLabelColor = resolveTemplateColumnLabelColor(
+    activeLayoutPlan?.columnLabelColor,
+    activeLayoutPlan?.textColor,
+  )
   const editingSlotTypography = editingSlot
     ? resolveTemplateFieldTypography(editingSlot.typography, isNumericTemplateField(editingSlot))
     : null
@@ -979,6 +1014,37 @@ export default function TemplatesView({
     }
   }
 
+  const handleUpdateTemplateColumnLabelColor = async (
+    columnLabelColorValue: TemplateColumnLabelColor,
+  ) => {
+    if (!activeTemplate || !onSaveLayout) return
+    if (activeLayoutPlan?.columnLabelColor === columnLabelColorValue) return
+    const updatedPlan: TemplateLayoutPlan = activeLayoutPlan
+      ? {
+          ...activeLayoutPlan,
+          columnLabelColor: columnLabelColorValue,
+          updatedAt: new Date().toISOString(),
+        }
+      : {
+          templateId: activeTemplate.id,
+          slots: [],
+          tableLayout: null,
+          textColor: templateTextColor,
+          columnLabelColor: columnLabelColorValue,
+          isCalibrated: false,
+          updatedAt: new Date().toISOString(),
+        }
+    setSelectedContent((previous) =>
+      previous ? { ...previous, layoutPlan: updatedPlan } : previous,
+    )
+    setLocalAiPlan((previous) => (previous ? updatedPlan : previous))
+    try {
+      await onSaveLayout(activeTemplate.id, updatedPlan)
+    } catch (err) {
+      setOcrError(err instanceof Error ? err.message : 'Could not save the column label color.')
+    }
+  }
+
   const handleUpdateTableGrid = async (patch: Partial<TemplateTableGrid>) => {
     if (!activeTemplate || !activeLayoutPlan?.tableLayout || !onSaveLayout) return
     const nextGrid = resolveTemplateTableGrid({
@@ -1009,6 +1075,7 @@ export default function TemplatesView({
   }
 
   const handleChooseFile = async () => {
+    if (isSubmitting) return
     setUploadError('')
     try {
       const file = await onSelectFile()
@@ -1027,6 +1094,7 @@ export default function TemplatesView({
   const handleDrop = (event: DragEvent<HTMLDivElement>) => {
     event.preventDefault()
     setIsDragging(false)
+    if (isSubmitting) return
     setUploadError('')
     const file = event.dataTransfer.files?.[0]
     if (!file) return
@@ -1118,6 +1186,10 @@ export default function TemplatesView({
               }
             : aiPlan.tableLayout,
         textColor: resolveTemplateTextColor(previousPlan?.textColor),
+        columnLabelColor: resolveTemplateColumnLabelColor(
+          previousPlan?.columnLabelColor,
+          previousPlan?.textColor,
+        ),
       }
       setLocalAiPlan(mergedPlan)
       const freshContent = await onGetTemplateContent(activeTemplate.id)
@@ -1303,6 +1375,7 @@ export default function TemplatesView({
       slots: updatedSlots,
       tableLayout: newTableLayout,
       textColor: templateTextColor,
+      columnLabelColor,
       isCalibrated: true,
       updatedAt: new Date().toISOString(),
     }
@@ -1334,6 +1407,7 @@ export default function TemplatesView({
       slots: [],
       tableLayout: null,
       textColor: templateTextColor,
+      columnLabelColor,
       isCalibrated: false,
       updatedAt: new Date().toISOString(),
     }
@@ -1506,6 +1580,7 @@ export default function TemplatesView({
           slots: activeLayoutPlan?.slots || [],
           tableLayout: newTableLayout,
           textColor: templateTextColor,
+          columnLabelColor,
           isCalibrated: true,
           updatedAt: new Date().toISOString(),
         }
@@ -1550,6 +1625,7 @@ export default function TemplatesView({
         slots: [...currentSlots, newSlot],
         tableLayout: activeLayoutPlan?.tableLayout || null,
         textColor: templateTextColor,
+        columnLabelColor,
         isCalibrated: true,
         updatedAt: new Date().toISOString(),
       }
@@ -1812,6 +1888,7 @@ export default function TemplatesView({
         slots: activeLayoutPlan?.slots || [],
         tableLayout: newTableLayout,
         textColor: templateTextColor,
+        columnLabelColor,
         isCalibrated: true,
         updatedAt: new Date().toISOString(),
       }
@@ -1869,6 +1946,7 @@ export default function TemplatesView({
       slots: [...currentSlots, newSlot],
       tableLayout: activeLayoutPlan?.tableLayout || null,
       textColor: templateTextColor,
+      columnLabelColor,
       isCalibrated: true,
       updatedAt: new Date().toISOString(),
     }
@@ -2099,6 +2177,7 @@ const handleReorderTableColumns = async (fromIndex: number, toIndex: number) => 
       slots: activeLayoutPlan?.slots || [],
       tableLayout: null,
       textColor: templateTextColor,
+      columnLabelColor,
       isCalibrated: true,
       updatedAt: new Date().toISOString(),
     }
@@ -2972,6 +3051,20 @@ const handleReorderTableColumns = async (fromIndex: number, toIndex: number) => 
         </button>
       </div>
 
+      {activeAspectWarning && (
+        <div className="template-aspect-warning" role="status">
+          <span>{activeAspectWarning}</span>
+          <button
+            type="button"
+            onClick={() => setDismissedAspectWarningId(activeTemplate?.id ?? null)}
+            aria-label="Dismiss template proportion warning"
+            title="Dismiss"
+          >
+            ×
+          </button>
+        </div>
+      )}
+
       {error && (
         <p className="storage-error" role="alert">
           {error}
@@ -2986,7 +3079,7 @@ const handleReorderTableColumns = async (fromIndex: number, toIndex: number) => 
             if (e.target === e.currentTarget && !isSubmitting) setIsUploadOpen(false)
           }}
         >
-          <section className="template-upload-dialog" role="dialog" aria-modal="true">
+          <section className="template-upload-dialog" role="dialog" aria-modal="true" aria-busy={isSubmitting}>
             <div className="template-dialog-header">
               <div>
                 <span className="void-dialog-eyebrow">UPLOAD DOCUMENT</span>
@@ -3002,7 +3095,8 @@ const handleReorderTableColumns = async (fromIndex: number, toIndex: number) => 
             </div>
 
             <div
-              className={`template-dropzone${isDragging ? ' drag-active' : ''}`}
+              className={`template-dropzone${isDragging ? ' drag-active' : ''}${isSubmitting ? ' is-uploading' : ''}`}
+              aria-disabled={isSubmitting}
               onDragOver={(e) => {
                 e.preventDefault()
                 setIsDragging(true)
@@ -3035,6 +3129,7 @@ const handleReorderTableColumns = async (fromIndex: number, toIndex: number) => 
                   value={templateName}
                   onChange={(e) => setTemplateName(e.target.value)}
                   placeholder="e.g. Invoice Standard Layout"
+                  disabled={isSubmitting}
                 />
               </label>
 
@@ -3043,6 +3138,7 @@ const handleReorderTableColumns = async (fromIndex: number, toIndex: number) => 
                 <select
                   value={templateKind}
                   onChange={(e) => setTemplateKind(e.target.value as TemplateKind)}
+                  disabled={isSubmitting}
                 >
                   <option value="commercial">Invoice</option>
                   <option value="proforma">Proforma invoice</option>
@@ -3055,6 +3151,20 @@ const handleReorderTableColumns = async (fromIndex: number, toIndex: number) => 
               <p className="storage-error" role="alert">
                 {uploadError}
               </p>
+            )}
+
+            {isSubmitting && (
+              <div className="template-upload-progress" role="status" aria-live="polite">
+                <span className="template-upload-spinner" aria-hidden="true" />
+                <div>
+                  <strong>
+                    {selectedFile?.mimeType === 'application/pdf'
+                      ? 'Converting and scanning your template…'
+                      : 'Uploading and scanning your template…'}
+                  </strong>
+                  <span>Detecting text and input boxes. This usually takes a few seconds.</span>
+                </div>
+              </div>
             )}
 
             <div className="void-dialog-actions">
@@ -3184,10 +3294,15 @@ const handleReorderTableColumns = async (fromIndex: number, toIndex: number) => 
 
                       <div className="all-doc-meta-tags">
                         <span className="ocr-pill-status">
-                          {blockCount > 0 ? (
+                          {slotCount > 0 ? (
                             <>
                               <i className="status-dot dot-active" />
-                              {slotCount > 0 ? `${slotCount} fields mapped` : `${blockCount} areas read`}
+                              {slotCount} fields mapped
+                            </>
+                          ) : blockCount > 0 ? (
+                            <>
+                              <i className="status-dot dot-active" />
+                              {blockCount} areas read
                             </>
                           ) : (
                             <>
@@ -3298,10 +3413,15 @@ const handleReorderTableColumns = async (fromIndex: number, toIndex: number) => 
 
                     <div className="compact-card-footer">
                       <span className="ocr-pill-status">
-                        {blockCount > 0 ? (
+                        {slotCount > 0 ? (
                           <>
                             <i className="status-dot dot-active" />
-                            {slotCount > 0 ? `${slotCount} slots mapped` : `${blockCount} areas read`}
+                            {slotCount} slots mapped
+                          </>
+                        ) : blockCount > 0 ? (
+                          <>
+                            <i className="status-dot dot-active" />
+                            {blockCount} areas read
                           </>
                         ) : (
                           <>
@@ -3579,12 +3699,45 @@ const handleReorderTableColumns = async (fromIndex: number, toIndex: number) => 
                       </label>
                     </div>
 
+                    <div className="printed-grid-label-color">
+                      <div className="printed-grid-label-color-heading">
+                        <span>Column label color</span>
+                        <small>Used when Column labels is enabled</small>
+                      </div>
+                      <div
+                        className="builder-text-color-options"
+                        role="radiogroup"
+                        aria-label="Column label color"
+                      >
+                        {templateColumnLabelColorOptions.map((option) => {
+                          const isSelected = columnLabelColor === option.value
+                          return (
+                            <button
+                              key={option.id}
+                              type="button"
+                              role="radio"
+                              aria-checked={isSelected}
+                              className={`builder-text-color-swatch${isSelected ? ' is-selected' : ''}`}
+                              onClick={() => void handleUpdateTemplateColumnLabelColor(option.value)}
+                              title={`Use ${option.name} for printed column labels`}
+                            >
+                              <span
+                                className="builder-text-color-chip"
+                                style={{ backgroundColor: option.value }}
+                              />
+                              <span>{option.name}</span>
+                            </button>
+                          )
+                        })}
+                      </div>
+                    </div>
+
                     <div
                       className={`printed-grid-preview${activeGridSettings.enabled ? '' : ' is-off'}`}
                       aria-hidden="true"
                     >
                       {gridPreviewLabels && (
-                        <div className="printed-grid-preview-head" style={{ color: templateTextColor }}>
+                        <div className="printed-grid-preview-head" style={{ color: columnLabelColor }}>
                           <span>ITEM</span>
                           <span>QTY</span>
                           <span>TOTAL</span>
@@ -3634,10 +3787,10 @@ const handleReorderTableColumns = async (fromIndex: number, toIndex: number) => 
                     </div>
 
                     <p className="printed-grid-note">
-                      Lines use the template Text color. Column labels use each column&rsquo;s saved
-                      name and typography. Header separator defaults off; enable it if the stationery
-                      has no header rule. Shown in the live document preview and PDF, inside the saved
-                      table boundary and following the real row heights.
+                      Lines use the template Text color. Column labels use their own color and each
+                      column&rsquo;s saved name and typography. Header separator defaults off; enable it
+                      if the stationery has no header rule. Shown in the live document preview and PDF,
+                      inside the saved table boundary and following the real row heights.
                     </p>
                   </div>
                 </>

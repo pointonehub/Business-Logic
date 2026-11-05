@@ -5,10 +5,10 @@ export interface CurrencyInfo {
 }
 
 export const POPULAR_CURRENCIES: CurrencyInfo[] = [
+  { code: 'NGN', name: 'Nigerian Naira', symbol: '₦' },
   { code: 'USD', name: 'US Dollar', symbol: '$' },
   { code: 'EUR', name: 'Euro', symbol: '€' },
   { code: 'GBP', name: 'British Pound', symbol: '£' },
-  { code: 'NGN', name: 'Nigerian Naira', symbol: '₦' },
   { code: 'CAD', name: 'Canadian Dollar', symbol: 'CA$' },
   { code: 'AUD', name: 'Australian Dollar', symbol: 'A$' },
   { code: 'JPY', name: 'Japanese Yen', symbol: '¥' },

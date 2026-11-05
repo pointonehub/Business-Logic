@@ -555,28 +555,41 @@ if (!gotSingleInstanceLock) {
     // newly uploaded template is immediately ready for OCR suggestions and
     // OpenCV auto-snap when the renderer reads it back.
     let ocrResult: TemplateOcrResult | null = null
-    try {
-      ocrResult = await runOcrOnTemplate(templateId, mimeType, buffer)
-      try {
-        const geometry = await detectDocumentGeometry(buffer)
-        const allBoxes = [
-          ...geometry.boxes.map((b) => ({ x: b.x, y: b.y, width: b.width, height: b.height })),
-          ...geometry.checkboxes.map((cb) => ({ x: cb.x, y: cb.y, width: cb.width, height: cb.height })),
-        ]
-        // 1. Subtraction reasoning: remove OpenCV boxes that contain OCR text detect, leaving only empty input slots
-        const emptyBoxes = filterEmptyBoxesWithoutOcrText(allBoxes, ocrResult.blocks)
+    // OCR runs in a child process while OpenCV runs in the main process, so run
+    // them concurrently. The upload still waits for both before returning.
+    const [ocrSettled, geometrySettled] = await Promise.allSettled([
+      runOcrOnTemplate(templateId, mimeType, buffer),
+      detectDocumentGeometry(buffer),
+    ])
 
-        // 2. Identify Table Grid strictly on the surviving empty boxes requiring >= 3 contiguous columns
-        const { tableBoundary } = identifyTableGrid(emptyBoxes)
+    if (geometrySettled.status === 'rejected') {
+      console.warn('OpenCV box detection on upload failed:', geometrySettled.reason)
+    }
 
-        ocrResult.openCvBoxes = emptyBoxes
-        ocrResult.tableBoundary = tableBoundary
-      } catch (e) {
-        console.warn('OpenCV box detection on upload failed:', e)
-      }
-    } catch (err) {
+    if (ocrSettled.status === 'rejected') {
       // Upload should still succeed; the user can run an explicit scan later.
-      console.warn('OCR scan error on upload:', err)
+      console.warn('OCR scan error on upload:', ocrSettled.reason)
+    } else {
+      ocrResult = ocrSettled.value
+      if (geometrySettled.status === 'fulfilled') {
+        try {
+          const geometry = geometrySettled.value
+          const allBoxes = [
+            ...geometry.boxes.map((b) => ({ x: b.x, y: b.y, width: b.width, height: b.height })),
+            ...geometry.checkboxes.map((cb) => ({ x: cb.x, y: cb.y, width: cb.width, height: cb.height })),
+          ]
+          // 1. Subtraction reasoning: remove OpenCV boxes that contain OCR text detect, leaving only empty input slots
+          const emptyBoxes = filterEmptyBoxesWithoutOcrText(allBoxes, ocrResult.blocks)
+
+          // 2. Identify Table Grid strictly on the surviving empty boxes requiring >= 3 contiguous columns
+          const { tableBoundary } = identifyTableGrid(emptyBoxes)
+
+          ocrResult.openCvBoxes = emptyBoxes
+          ocrResult.tableBoundary = tableBoundary
+        } catch (e) {
+          console.warn('OpenCV box detection on upload failed:', e)
+        }
+      }
     }
 
     const saved = documents.saveTemplate({

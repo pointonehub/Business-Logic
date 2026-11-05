@@ -11,12 +11,14 @@ import {
   type TemplateSlotMapping,
   inferTableColumnRole,
   isNumericTemplateField,
+  formatTableColumnHeader,
   resolveTemplateColumnTypography,
   resolveTemplateFieldTypography,
   resolveTemplateTableGrid,
   resolveTemplateTextColor,
+  resolveTemplateColumnLabelColor,
 } from '../../../shared/invoice'
-import { amountInWords, calculateLineAmount, calculateLineTaxAmount, getLineTaxRateLabel } from '../../../shared/money'
+import { amountInWords, calculateLineAmount, calculateLineTaxAmount, formatMoneyPlain, getLineTaxRateLabel } from '../../../shared/money'
 
 export type Totals = {
   subtotal: number
@@ -380,21 +382,6 @@ export function getColumnPreviewValue(
   invoiceRate = '0',
 ): string {
   const role = col.role || inferTableColumnRole(col.label, col.key)
-  const currencyCode = (_currency || 'USD').toUpperCase().trim()
-  let currencyFormat: Intl.NumberFormat
-  try {
-    currencyFormat = new Intl.NumberFormat(undefined, {
-      style: 'currency',
-      currency: currencyCode,
-      currencyDisplay: 'code',
-    })
-  } catch {
-    currencyFormat = new Intl.NumberFormat(undefined, {
-      style: 'currency',
-      currency: 'USD',
-      currencyDisplay: 'code',
-    })
-  }
 
   if (role === 'item_no') {
     const customVal = item.customColumns?.[col.key] || item.customColumns?.[col.id]
@@ -417,7 +404,7 @@ export function getColumnPreviewValue(
   }
   if (role === 'unit_price') {
     const p = Number(item.unitPrice)
-    return Number.isFinite(p) ? currencyFormat.format(p) : item.unitPrice
+    return Number.isFinite(p) ? formatMoneyPlain(p, _currency) : item.unitPrice
   }
   if (role === 'discount') {
     if (item.discount) {
@@ -426,12 +413,12 @@ export function getColumnPreviewValue(
     return item.customColumns?.[col.key] || item.customColumns?.[col.id] || ''
   }
   if (role === 'total') {
-    try { return currencyFormat.format(calculateLineAmount(item, _currency)) }
+    try { return formatMoneyPlain(calculateLineAmount(item, _currency), _currency) }
     catch { return '0' }
   }
   if (role === 'tax_rate') return getLineTaxRateLabel(item, invoiceRate)
   if (role === 'tax_amount') {
-    try { return currencyFormat.format(calculateLineTaxAmount(item, invoiceRate, _currency)) }
+    try { return formatMoneyPlain(calculateLineTaxAmount(item, invoiceRate, _currency), _currency) }
     catch { return '0' }
   }
   return item.customColumns?.[col.key] || item.customColumns?.[col.id] || ''
@@ -454,11 +441,23 @@ function AutoFitTemplateField({
 
   const isNumeric = isNumericTemplateField(slot)
   const typography = resolveTemplateFieldTypography(slot.typography, isNumeric)
+  const slotRole = slot.role?.toLowerCase() || ''
+  const slotLabel = slot.label?.toLowerCase() || ''
+  const isMultiline =
+    ['notes', 'body', 'message', 'letter', 'content'].includes(slotRole) ||
+    ['body', 'message', 'letter', 'content', 'paragraph', 'notes'].some((term) =>
+      slotLabel.includes(term),
+    )
 
   useLayoutEffect(() => {
     const container = containerRef.current
     const textEl = textRef.current
     if (!container || !textEl) return
+
+    if (isMultiline) {
+      setIsOverflowing(false)
+      return
+    }
 
     const availableWidth = container.clientWidth
     const contentWidth = textEl.scrollWidth
@@ -476,16 +475,19 @@ function AutoFitTemplateField({
     typography.align,
     templatePreviewScale,
     slot.targetBox.width,
+    isMultiline,
   ])
 
   // When overflowing, anchor to left so excess text extends rightward into margins without scaling down
-  const justifyContent = isOverflowing
+  const justifyContent = isMultiline
     ? 'flex-start'
-    : typography.align === 'center'
-      ? 'center'
-      : typography.align === 'right'
-        ? 'flex-end'
-        : 'flex-start'
+    : isOverflowing
+      ? 'flex-start'
+      : typography.align === 'center'
+        ? 'center'
+        : typography.align === 'right'
+          ? 'flex-end'
+          : 'flex-start'
 
   return (
     <div
@@ -499,10 +501,13 @@ function AutoFitTemplateField({
         width: `${slot.targetBox.width}%`,
         height: `${slot.targetBox.height}%`,
         display: 'flex',
-        alignItems: 'center',
+        alignItems: isMultiline ? 'flex-start' : 'center',
         justifyContent,
-        overflow: isOverflowing ? 'visible' : 'hidden',
-        whiteSpace: 'nowrap',
+        overflow: isMultiline ? 'hidden' : isOverflowing ? 'visible' : 'hidden',
+        whiteSpace: isMultiline ? 'pre-wrap' : 'nowrap',
+        wordBreak: isMultiline ? 'break-word' : undefined,
+        textAlign: isMultiline ? typography.align : undefined,
+        lineHeight: isMultiline ? 1.35 : undefined,
         fontFamily: 'var(--app-font-family, sans-serif)',
         fontSize: `${typography.fontSize * templatePreviewScale}px`,
         fontWeight: typography.fontWeight,
@@ -515,8 +520,10 @@ function AutoFitTemplateField({
       <span
         ref={textRef}
         style={{
-          display: 'inline-block',
-          whiteSpace: 'nowrap',
+          display: isMultiline ? 'block' : 'inline-block',
+          width: isMultiline ? '100%' : undefined,
+          whiteSpace: isMultiline ? 'pre-wrap' : 'nowrap',
+          wordBreak: isMultiline ? 'break-word' : undefined,
         }}
       >
         {val}
@@ -575,6 +582,10 @@ export default function InvoicePreview({
   const activeScale = details.companyLogoScale ?? companyLogoScale ?? 100
   // One template-level color drives mapped field text, table text, and printed grid lines.
   const templateTextColor = resolveTemplateTextColor(matchingTemplate?.layoutPlan?.textColor)
+  const templateColumnLabelColor = resolveTemplateColumnLabelColor(
+    matchingTemplate?.layoutPlan?.columnLabelColor,
+    matchingTemplate?.layoutPlan?.textColor,
+  )
   // Alignment guides are an explicit, default-off editing aid. Read-only previews,
   // print, and PDF exports always render the clean document.
   const showTableGuides = showAlignmentGuides
@@ -588,6 +599,8 @@ export default function InvoicePreview({
   const standardPreviewBaseWidthRef = useRef(0)
   const [expandedTemplateSize, setExpandedTemplateSize] = useState<{ width: number; height: number } | null>(null)
   const [templateCanvasWidth, setTemplateCanvasWidth] = useState<number>(0)
+  const [standardPaperWidth, setStandardPaperWidth] = useState<number>(0)
+  const standardA4Height = standardPaperWidth > 0 ? standardPaperWidth * (297 / 210) : 0
   const templatePreviewScale =
     templateCanvasWidth > 0 ? templateCanvasWidth / A4_BASE_WIDTH_PX : 1
 
@@ -615,6 +628,7 @@ export default function InvoicePreview({
       if (width <= 0) return
       if (!isPreviewExpanded) {
         standardPreviewBaseWidthRef.current = width
+        setStandardPaperWidth((previous) => (Math.abs(previous - width) > 1 ? width : previous))
         paper.style.removeProperty('--app-font-scale')
         return
       }
@@ -715,8 +729,26 @@ export default function InvoicePreview({
         const head = table.tHead
         const marginTop = Number.parseFloat(window.getComputedStyle(table).marginTop) || 0
         measure = () => {
+          const paperWidth = paper.getBoundingClientRect().width
+          const a4HeightDisplay = paperWidth * (297 / 210)
+          // Match the print layout's 15mm page padding so the capacity check
+          // reflects the real A4 table area, not the smaller screen padding.
+          const printPaddingDisplay = paperWidth * (15 / 210)
+          const topHeight = top.getBoundingClientRect().height
+          const bottomHeight = bottom.getBoundingClientRect().height
           const headHeight = head?.getBoundingClientRect().height || 0
-          publish('standard', Math.max(0, area.clientHeight - headHeight - marginTop), rows)
+          const availableDisplay = Math.max(
+            0,
+            a4HeightDisplay -
+              printPaddingDisplay * 2 -
+              topHeight -
+              bottomHeight -
+              headHeight -
+              marginTop,
+          )
+          // Standard preview rows are real CSS pixels, not scaled with the
+          // paper width, so do not apply the template preview scale here.
+          publish('standard', availableDisplay, rows)
         }
         observedElements.push(paper, top, area, table, bottom, ...rows)
       }
@@ -1039,6 +1071,13 @@ export default function InvoicePreview({
                             >
                               {table.columns.map((col) => {
                                 const typography = resolveTemplateColumnTypography(col)
+                                const role = col.role || inferTableColumnRole(col.label, col.key)
+                                const headerLabel = formatTableColumnHeader(
+                                  col.label,
+                                  role,
+                                  details.currency,
+                                  details.showCurrencySymbol !== false,
+                                )
                                 return (
                                   <div
                                     key={`printed-column-label-${col.id}`}
@@ -1051,14 +1090,14 @@ export default function InvoicePreview({
                                       whiteSpace: 'nowrap',
                                       textOverflow: 'ellipsis',
                                       textAlign: 'center',
-                                      color: templateTextColor,
+                                      color: templateColumnLabelColor,
                                       fontSize: `${typography.fontSize * templatePreviewScale}px`,
                                       fontWeight: typography.fontWeight,
                                       lineHeight: 1.1,
                                       '--template-cell-font-size': `${typography.fontSize}px`,
                                     } as CSSProperties}
                                   >
-                                    {col.label}
+                                    {headerLabel}
                                   </div>
                                 )
                               })}
@@ -1281,7 +1320,15 @@ export default function InvoicePreview({
   const paperContent = (
     <article
       ref={standardPaperRef}
-      className={`invoice-paper${isPreviewExpanded ? ' invoice-paper-expanded' : interactive ? ' invoice-paper-interactive' : ''}`}
+      className={`invoice-paper${isPreviewExpanded ? ' invoice-paper-expanded' : interactive ? ' invoice-paper-interactive invoice-paper-grow' : ''}`}
+      style={
+        !isPreviewExpanded && interactive && standardA4Height > 0
+          ? ({
+              minHeight: `${standardA4Height}px`,
+              '--invoice-paper-padding': `${standardPaperWidth * (15 / 210)}px`,
+            } as CSSProperties)
+          : undefined
+      }
       aria-label={documentKind === 'proforma' ? 'Pro forma invoice preview' : 'Invoice preview'}
       role={interactive && !isPreviewExpanded ? 'button' : undefined}
       tabIndex={interactive && !isPreviewExpanded ? 0 : undefined}
@@ -1457,16 +1504,20 @@ export default function InvoicePreview({
       ) : (
         <>
       <div className="invoice-paper-table-area" ref={standardTableAreaRef}>
-      <table className={`preview-items ${details.showUnitColumn ? 'has-unit-col' : ''}`} ref={standardTableRef}>
+      <table className={`preview-items ${details.showUnitColumn ? 'has-unit-col' : ''} ${details.showDiscountColumn ? 'has-disc-col' : ''}`} ref={standardTableRef}>
         <thead>
           <tr>
             <th style={{ textAlign: 'center' }}>DESCRIPTION</th>
             <th style={{ textAlign: 'center' }}>QTY</th>
             {details.showUnitColumn && <th style={{ textAlign: 'center' }}>UNIT</th>}
-            <th style={{ textAlign: 'center' }}>UNIT PRICE</th>
+            <th style={{ textAlign: 'center' }}>
+              {formatTableColumnHeader('UNIT PRICE', 'unit_price', details.currency, details.showCurrencySymbol !== false)}
+            </th>
             {details.showDiscountColumn && <th style={{ textAlign: 'center' }}>DISC %</th>}
             <th style={{ textAlign: 'center' }}>TAX</th>
-            <th style={{ textAlign: 'center' }}>AMOUNT</th>
+            <th style={{ textAlign: 'center' }}>
+              {formatTableColumnHeader('AMOUNT', 'total', details.currency, details.showCurrencySymbol !== false)}
+            </th>
           </tr>
         </thead>
         <tbody>
@@ -1475,7 +1526,7 @@ export default function InvoicePreview({
               <td>{item.description || 'Item description'}</td>
               <td>{item.quantity || '0'}</td>
               {details.showUnitColumn && <td style={{ textAlign: 'center' }}>{item.unit || '—'}</td>}
-              <td>{currencyFormat.format(Number(item.unitPrice) || 0)}</td>
+              <td>{formatMoneyPlain(Number(item.unitPrice) || 0, details.currency)}</td>
               {details.showDiscountColumn && (
                 <td style={{ textAlign: 'center', color: item.discount ? '#059669' : 'inherit' }}>
                   {item.discount ? (item.discount.endsWith('%') ? item.discount : `${item.discount}%`) : '—'}
@@ -1483,7 +1534,7 @@ export default function InvoicePreview({
               )}
               <td>{getLineTaxRateLabel(item, details.taxRate)}</td>
               <td>
-                {currencyFormat.format(calculateLineAmount(item, details.currency))}
+                {formatMoneyPlain(calculateLineAmount(item, details.currency), details.currency)}
               </td>
             </tr>
           ))}
@@ -1573,6 +1624,14 @@ export default function InvoicePreview({
           <span>⛶</span>
           <span>Click to Enlarge</span>
         </button>
+      )}
+      {interactive && !isPreviewExpanded && standardA4Height > 0 && (
+        <div
+          className="invoice-paper-a4-boundary"
+          style={{ top: `calc(${standardA4Height}px - 1px)` }}
+        >
+          <span>A4 page limit</span>
+        </div>
       )}
     </article>
   )

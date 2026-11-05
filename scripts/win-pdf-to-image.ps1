@@ -67,9 +67,14 @@ try {
     $limitScale = [Math]::Min(1.0, [Math]::Min(2400.0 / $naturalWidth, 3400.0 / $naturalHeight))
     $targetWidth = [Math]::Max(1, [Math]::Round($naturalWidth * $limitScale))
     $targetHeight = [Math]::Max(1, [Math]::Round($naturalHeight * $limitScale))
+    # Windows.Data.Pdf renders at 2x the requested DestinationWidth/Height.
+    # Request half the target so the renderer produces the intended pixel size
+    # directly instead of rendering four times the pixels and downscaling.
+    $renderWidth = [Math]::Max(1, [Math]::Round($targetWidth / 2.0))
+    $renderHeight = [Math]::Max(1, [Math]::Round($targetHeight / 2.0))
     $renderOptions = [Windows.Data.Pdf.PdfPageRenderOptions]::new()
-    $renderOptions.DestinationWidth = [uint32]$targetWidth
-    $renderOptions.DestinationHeight = [uint32]$targetHeight
+    $renderOptions.DestinationWidth = [uint32]$renderWidth
+    $renderOptions.DestinationHeight = [uint32]$renderHeight
     Await-Action ($page.RenderToStreamAsync($stream, $renderOptions))
 
     # Read bytes from stream
@@ -84,6 +89,46 @@ try {
     $ms = New-Object System.IO.MemoryStream(,$bytes)
     $img = [System.Drawing.Image]::FromStream($ms)
 
+    # If this Windows build does not apply the expected 2x supersampling, retry
+    # at the full target size so the template never ends up at half resolution.
+    if ($img.Width -lt [Math]::Floor($targetWidth * 0.9) -or $img.Height -lt [Math]::Floor($targetHeight * 0.9)) {
+        $img.Dispose()
+        $ms.Dispose()
+        $stream = [Windows.Storage.Streams.InMemoryRandomAccessStream]::new()
+        $renderOptions.DestinationWidth = [uint32]$targetWidth
+        $renderOptions.DestinationHeight = [uint32]$targetHeight
+        Await-Action ($page.RenderToStreamAsync($stream, $renderOptions))
+        $size = [uint32]$stream.Size
+        $reader = [Windows.Storage.Streams.DataReader]::new($stream.GetInputStreamAt(0))
+        $loadOp = $reader.LoadAsync($size)
+        Await-WinRt $loadOp ([uint32]) | Out-Null
+        $bytes = New-Object byte[] $size
+        $reader.ReadBytes($bytes)
+        $ms = New-Object System.IO.MemoryStream(,$bytes)
+        $img = [System.Drawing.Image]::FromStream($ms)
+    }
+
+    # Safety net: if the renderer returns a larger image than the target
+    # (for example, a Windows build that ignores the half-size request),
+    # downscale it to the intended size so the ~200 DPI target and cap hold.
+    $finalImage = $img
+    if ($img.Width -gt $targetWidth -or $img.Height -gt $targetHeight) {
+        $resized = New-Object System.Drawing.Bitmap([int]$targetWidth, [int]$targetHeight)
+        $graphics = [System.Drawing.Graphics]::FromImage($resized)
+        try {
+            $graphics.Clear([System.Drawing.Color]::White)
+            $graphics.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+            $graphics.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::HighQuality
+            $graphics.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
+            $graphics.CompositingQuality = [System.Drawing.Drawing2D.CompositingQuality]::HighQuality
+            $graphics.DrawImage($img, 0, 0, [int]$targetWidth, [int]$targetHeight)
+        } finally {
+            $graphics.Dispose()
+        }
+        $img.Dispose()
+        $finalImage = $resized
+    }
+
     $encoder = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.FormatDescription -eq 'JPEG' }
     $params = New-Object System.Drawing.Imaging.EncoderParameters(1)
     $params.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter([System.Drawing.Imaging.Encoder]::Quality, [long]$Quality)
@@ -94,10 +139,10 @@ try {
         [System.IO.Directory]::CreateDirectory($outDir) | Out-Null
     }
 
-    $img.Save($outFull, $encoder, $params)
-    $width = $img.Width
-    $height = $img.Height
-    $img.Dispose()
+    $finalImage.Save($outFull, $encoder, $params)
+    $width = $finalImage.Width
+    $height = $finalImage.Height
+    $finalImage.Dispose()
     $ms.Dispose()
 
     $result = @{

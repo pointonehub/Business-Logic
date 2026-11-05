@@ -1245,16 +1245,26 @@ export default function App() {
     setIsSaving(true)
     setStorageError('')
     try {
+      const isTemplateMode = previewMode === 'template'
+      const resolvedCompanyName = isTemplateMode
+        ? (templateIssueIdentity?.companyName ||
+          details.companyName.trim() ||
+          businessSettings.companyName.trim() ||
+          'Business')
+        : details.companyName.trim() || businessSettings.companyName.trim() || 'Business'
+      const resolvedCustomerName = isTemplateMode
+        ? (templateIssueIdentity?.customerName ||
+          (documentKind === 'other' ? '' : 'Customer'))
+        : documentKind === 'other'
+          ? details.customerName.trim()
+          : details.customerName.trim() ||
+            details.customFields?.customer_name?.trim() ||
+            details.customFields?.client_name?.trim() ||
+            'Customer'
       const ensuredDetails: InvoiceDetails = {
         ...details,
-        companyName: details.companyName.trim() || businessSettings.companyName.trim() || 'Business',
-        customerName:
-          documentKind === 'other'
-            ? details.customerName.trim()
-            : details.customerName.trim() ||
-              details.customFields?.customer_name?.trim() ||
-              details.customFields?.client_name?.trim() ||
-              'Customer',
+        companyName: resolvedCompanyName,
+        customerName: resolvedCustomerName,
       }
       const input: InvoiceDraftInput = {
         ...(currentId ? { id: currentId } : {}),
@@ -1305,7 +1315,11 @@ export default function App() {
       if (templateIssueIdentity?.requiresBusinessSettingsSetup) {
         setStorageError('Set your business name in Settings before issuing this document.')
       } else if (documentKind !== 'other' && templateIssueIdentity?.missingCustomerName) {
-        setStorageError('Enter a bill-to customer name before issuing this document.')
+        setStorageError(
+          templateIssueIdentity.customerNameRecordOnly
+            ? 'Enter the customer name for records before issuing this document.'
+            : 'Enter a bill-to customer name before issuing this document.',
+        )
       } else {
         setStorageError('Enter a valid business name before issuing this document.')
       }
@@ -1325,10 +1339,10 @@ export default function App() {
         companyName: previewMode === 'template'
           ? (templateIssueIdentity!.companyName || details.companyName.trim() || businessSettings.companyName.trim() || 'Business')
           : details.companyName.trim() || businessSettings.companyName.trim() || 'Business',
-        customerName: documentKind === 'other'
-          ? details.customerName.trim()
-          : previewMode === 'template'
-            ? templateIssueIdentity!.customerName
+        customerName: previewMode === 'template'
+          ? templateIssueIdentity!.customerName
+          : documentKind === 'other'
+            ? details.customerName.trim()
             : details.customerName.trim() || details.customFields?.customer_name?.trim() || details.customFields?.client_name?.trim() || 'Customer',
       }
       const issued = await window.pointOne.issueInvoice({
