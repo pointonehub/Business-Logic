@@ -201,6 +201,7 @@ type Props = {
   onExportPdf: (doc: SavedInvoice) => void
   onRevealPdf: (doc: SavedInvoice) => void
   onReturnToWorkspace: () => void
+  onNavigateView: (view: ActiveView) => void
   onOpenSettings: () => void
   onOpenAppearance: () => void
 }
@@ -257,6 +258,7 @@ export default function InvoiceEditor({
   onExportPdf,
   onRevealPdf,
   onReturnToWorkspace,
+  onNavigateView,
   onOpenSettings,
   onOpenAppearance,
 }: Props) {
@@ -919,13 +921,13 @@ export default function InvoiceEditor({
   return (
     <div className="app-shell">
       <Sidebar
-        isEditorMode={true}
+        isEditorMode={false}
         activeView={activeView}
-        onNavigateInvoices={onReturnToWorkspace}
-        onNavigateLetterhead={onReturnToWorkspace}
-        onNavigateSearch={() => {}}
-        onNavigateTemplates={onNavigateTemplates}
-        onNavigateHistory={() => {}}
+        onNavigateInvoices={() => onNavigateView('invoices')}
+        onNavigateLetterhead={() => onNavigateView('letterhead')}
+        onNavigateTemplates={() => onNavigateView('templates')}
+        onNavigateSearch={() => onNavigateView('search')}
+        onNavigateHistory={() => onNavigateView('history')}
         onOpenSettings={onOpenSettings}
         onOpenAppearance={onOpenAppearance}
       />
@@ -2867,7 +2869,7 @@ export default function InvoiceEditor({
                       </button>
                     </>
                   )}
-                  {documentStatus === 'issued' && (
+                  {documentStatus === 'issued' && documentKind !== 'other' && (
                     <button
                       className="danger-button"
                       disabled={isIssuing}

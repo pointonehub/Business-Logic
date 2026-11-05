@@ -1,5 +1,5 @@
 import type { DocumentTemplate, SavedInvoice, DocumentKind } from '../../../shared/invoice'
-import { formatCurrency } from '../utils'
+import { formatCurrency, formatStatusLabel } from '../utils'
 import { isMeaningfulPartyName } from '../../../shared/invoice'
 
 type Props = {
@@ -228,7 +228,7 @@ export default function LetterheadView({
                     </span>
                     <b>
                       {document.kind === 'other'
-                        ? 'Correspondence'
+                        ? formatStatusLabel(document.status)
                         : formatCurrency(document.total, document.details.currency)}
                     </b>
                   </button>

@@ -444,8 +444,9 @@ function AutoFitTemplateField({
   const slotRole = slot.role?.toLowerCase() || ''
   const slotLabel = slot.label?.toLowerCase() || ''
   const isMultiline =
+    val.includes('\n') ||
     ['notes', 'body', 'message', 'letter', 'content'].includes(slotRole) ||
-    ['body', 'message', 'letter', 'content', 'paragraph', 'notes'].some((term) =>
+    ['body', 'message', 'letter', 'content', 'paragraph', 'notes', 'sign', 'signatory', 'valediction', 'regards'].some((term) =>
       slotLabel.includes(term),
     )
 

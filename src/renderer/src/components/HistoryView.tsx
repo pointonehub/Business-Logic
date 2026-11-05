@@ -1,6 +1,6 @@
 import type { SavedInvoice } from '../../../shared/invoice'
 import { isMeaningfulPartyName } from '../../../shared/invoice'
-import { formatCurrency } from '../utils'
+import { formatCurrency, formatStatusLabel } from '../utils'
 
 type HistoryGroup = {
   key: 'drafts' | 'invoices' | 'proforma' | 'letterhead'
@@ -161,7 +161,7 @@ export default function HistoryView({
                     </span>
                     <b>
                       {document.kind === 'other'
-                        ? 'Correspondence'
+                        ? formatStatusLabel(document.status)
                         : formatCurrency(document.total, document.details.currency)}
                     </b>
                     <span className="history-open-chevron" aria-hidden="true">›</span>

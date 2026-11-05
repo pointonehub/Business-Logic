@@ -2665,9 +2665,35 @@ button:disabled { cursor: not-allowed; }
   background: rgba(37, 99, 235, 0.08);
   border-radius: 3px;
   box-sizing: border-box;
-  cursor: pointer;
+  cursor: move;
   transition: all 0.12s ease;
   z-index: 31;
+}
+
+.configured-user-slot.is-dragging {
+  transition: none;
+  opacity: 0.92;
+  z-index: 50;
+}
+
+.configured-slot-resize-handle {
+  position: absolute;
+  right: -5px;
+  bottom: -5px;
+  width: 11px;
+  height: 11px;
+  background: #ffffff;
+  border: 2px solid #2563eb;
+  border-radius: 2px;
+  cursor: nwse-resize;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+  z-index: 2;
+}
+
+.configured-user-slot:hover .configured-slot-resize-handle,
+.configured-user-slot.is-selected .configured-slot-resize-handle {
+  opacity: 1;
 }
 
 .configured-user-slot:hover {

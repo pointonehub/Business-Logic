@@ -709,6 +709,13 @@ export default function App() {
     setDocumentKind(null)
   }
 
+  const navigateFromEditor = (view: ActiveView) => {
+    if (isDirty && !window.confirm('You have unsaved changes. Leave without saving?')) return
+    setDocumentKind(null)
+    setHistoryPreview(null)
+    setActiveView(view)
+  }
+
   const appearanceHasUnsavedChanges =
     appearanceForm.themeId !== appearanceSettings.themeId ||
     appearanceForm.fontFamily !== appearanceSettings.fontFamily ||
@@ -1592,6 +1599,7 @@ export default function App() {
         onExportPdf={(doc) => void exportPdf(doc)}
         onRevealPdf={(doc) => void revealPdf(doc)}
         onReturnToWorkspace={returnToWorkspace}
+        onNavigateView={navigateFromEditor}
         onOpenSettings={openSettingsView}
         onOpenAppearance={openAppearanceView}
       />

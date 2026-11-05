@@ -1,6 +1,6 @@
 import { useState, useMemo, useRef, useEffect } from 'react'
 import { type SavedInvoice, isMeaningfulPartyName } from '../../../shared/invoice'
-import { formatCurrency } from '../utils'
+import { formatCurrency, formatStatusLabel } from '../utils'
 
 type Props = {
   savedDocuments: SavedInvoice[]
@@ -87,7 +87,7 @@ export default function SearchView({
       // Letterheads carry no financial values, so never expose a total for them.
       const totalStr = doc.kind === 'other' ? '' : String(doc.total || '')
       const formattedTotal =
-        doc.kind === 'other' ? 'Correspondence' : formatCurrency(doc.total, d.currency)
+        doc.kind === 'other' ? formatStatusLabel(doc.status) : formatCurrency(doc.total, d.currency)
 
       const kindAliases =
         doc.kind === 'commercial'
@@ -415,7 +415,7 @@ export default function SearchView({
               : 'Unnamed customer'
             const invoiceNum = doc.details.invoiceNumber || 'No number'
             const formattedTotal =
-              doc.kind === 'other' ? 'Correspondence' : formatCurrency(doc.total, doc.details.currency)
+              doc.kind === 'other' ? formatStatusLabel(doc.status) : formatCurrency(doc.total, doc.details.currency)
             const dateStr = new Date(doc.updatedAt || doc.createdAt).toLocaleDateString(undefined, {
               year: 'numeric',
               month: 'short',

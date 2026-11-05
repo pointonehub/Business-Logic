@@ -1,4 +1,4 @@
-import type { BusinessSettings, DocumentDefaults, DocumentKind, InvoiceDetails, LineItem, OsLockCredentialAssertion } from '../../shared/invoice'
+import type { BusinessSettings, DocumentDefaults, DocumentKind, DocumentStatus, InvoiceDetails, LineItem, OsLockCredentialAssertion } from '../../shared/invoice'
 
 export type DocumentTypeEntry = {
   kind: DocumentKind
@@ -33,6 +33,12 @@ export function localDate(date = new Date()): string {
   const month = String(date.getMonth() + 1).padStart(2, '0')
   const day = String(date.getDate()).padStart(2, '0')
   return `${year}-${month}-${day}`
+}
+
+export function formatStatusLabel(status: DocumentStatus): string {
+  if (status === 'draft') return 'Draft'
+  if (status === 'void') return 'Void'
+  return 'Issued'
 }
 
 export const createLineItem = (): LineItem => ({

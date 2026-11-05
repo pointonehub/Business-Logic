@@ -809,6 +809,8 @@ export default function TemplatesView({
 
   const [hoveredSlotId, setHoveredSlotId] = useState<string | null>(null)
   const [editingSlot, setEditingSlot] = useState<TemplateSlotMapping | null>(null)
+  const [slotDragPreview, setSlotDragPreview] = useState<{ slotId: string; box: OcrBoundingBox } | null>(null)
+  const slotDragMovedRef = useRef(false)
   const [popoverPos, setPopoverPos] = useState<{ x: number; y: number } | null>(null)
   const isDraggingPopoverRef = useRef(false)
   const popoverDragStartRef = useRef<{ mouseX: number; mouseY: number; startX: number; startY: number } | null>(null)
@@ -1435,6 +1437,87 @@ export default function TemplatesView({
     }
     await onSaveLayout(activeTemplate.id, updatedPlan)
     applyLayoutPlan(updatedPlan)
+  }
+
+  const beginSlotDrag = (
+    event: React.MouseEvent<HTMLElement>,
+    slot: TemplateSlotMapping,
+    mode: 'move' | 'resize',
+  ) => {
+    if (!activeTemplate || !activeLayoutPlan || !onSaveLayout) return
+    if (event.button !== 0) return
+    const container = (event.currentTarget as HTMLElement).closest(
+      '.ocr-canvas-container',
+    ) as HTMLDivElement | null
+    if (!container) return
+    event.preventDefault()
+    event.stopPropagation()
+
+    const rect = container.getBoundingClientRect()
+    const startClientX = event.clientX
+    const startClientY = event.clientY
+    const startBox = { ...slot.targetBox }
+    let moved = false
+    let latestBox = { ...startBox }
+
+    const onMove = (moveEvent: MouseEvent) => {
+      const dx = ((moveEvent.clientX - startClientX) / rect.width) * 100
+      const dy = ((moveEvent.clientY - startClientY) / rect.height) * 100
+      if (
+        !moved &&
+        Math.abs(moveEvent.clientX - startClientX) < 3 &&
+        Math.abs(moveEvent.clientY - startClientY) < 3
+      ) {
+        return
+      }
+      moved = true
+      let x = startBox.x
+      let y = startBox.y
+      let width = startBox.width
+      let height = startBox.height
+      if (mode === 'move') {
+        x = Math.max(0, Math.min(100 - width, startBox.x + dx))
+        y = Math.max(0, Math.min(100 - height, startBox.y + dy))
+      } else {
+        width = Math.max(2, Math.min(95, 100 - x, startBox.width + dx))
+        height = Math.max(1, Math.min(50, 100 - y, startBox.height + dy))
+      }
+      latestBox = {
+        x: Number(x.toFixed(2)),
+        y: Number(y.toFixed(2)),
+        width: Number(width.toFixed(2)),
+        height: Number(height.toFixed(2)),
+      }
+      setSlotDragPreview({ slotId: slot.id, box: latestBox })
+    }
+
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove)
+      window.removeEventListener('mouseup', onUp)
+      setSlotDragPreview(null)
+      slotDragMovedRef.current = moved
+      window.setTimeout(() => {
+        slotDragMovedRef.current = false
+      }, 0)
+      if (!moved) return
+
+      const updatedSlot = { ...slot, targetBox: latestBox }
+      const updatedSlots = activeLayoutPlan.slots.map((s) => (s.id === slot.id ? updatedSlot : s))
+      const updatedPlan: TemplateLayoutPlan = {
+        ...activeLayoutPlan,
+        slots: updatedSlots,
+        isCalibrated: true,
+        updatedAt: new Date().toISOString(),
+      }
+      setEditingSlot((current) => (current?.id === slot.id ? updatedSlot : current))
+      applyLayoutPlan(updatedPlan)
+      void onSaveLayout(activeTemplate.id, updatedPlan).catch((err) => {
+        setOcrError(err instanceof Error ? err.message : 'Could not save the field position.')
+      })
+    }
+
+    window.addEventListener('mousemove', onMove)
+    window.addEventListener('mouseup', onUp)
   }
 
   // Active Click & Drag Drawing mouse listener on window with Edge Auto-Scroll
@@ -2828,21 +2911,25 @@ const handleReorderTableColumns = async (fromIndex: number, toIndex: number) => 
             {activeLayoutPlan.slots.map((slot) => {
               const isSelected = editingSlot?.id === slot.id
               const isCheckbox = slot.role === 'checkbox'
+              const box =
+                slotDragPreview?.slotId === slot.id ? slotDragPreview.box : slot.targetBox
               return (
                 <div
                   key={slot.id}
-                  className={`configured-user-slot${isCheckbox ? ' is-checkbox' : ''}${isSelected ? ' is-selected' : ''}`}
+                  className={`configured-user-slot${isCheckbox ? ' is-checkbox' : ''}${isSelected ? ' is-selected' : ''}${slotDragPreview?.slotId === slot.id ? ' is-dragging' : ''}`}
                   style={{
-                    left: `${slot.targetBox.x}%`,
-                    top: `${slot.targetBox.y}%`,
-                    width: `${slot.targetBox.width}%`,
-                    height: `${slot.targetBox.height}%`,
+                    left: `${box.x}%`,
+                    top: `${box.y}%`,
+                    width: `${box.width}%`,
+                    height: `${box.height}%`,
                   }}
+                  onMouseDown={(e) => beginSlotDrag(e, slot, 'move')}
                   onClick={(e) => {
                     e.stopPropagation()
+                    if (slotDragMovedRef.current) return
                     setEditingSlot(slot)
                   }}
-                  title={`Click to configure: ${slot.label} (${slot.role})`}
+                  title={`Drag to move, or click to configure: ${slot.label} (${slot.role})`}
                 >
                   <span className={`configured-slot-badge${isCheckbox ? ' badge-purple' : ''}`}>
                     {slot.label || slot.role}
@@ -2850,6 +2937,7 @@ const handleReorderTableColumns = async (fromIndex: number, toIndex: number) => 
                   <button
                     type="button"
                     className="configured-slot-quick-del"
+                    onMouseDown={(e) => e.stopPropagation()}
                     onClick={(e) => {
                       e.stopPropagation()
                       void handleDeleteSlot(slot.id)
@@ -2858,6 +2946,11 @@ const handleReorderTableColumns = async (fromIndex: number, toIndex: number) => 
                   >
                     ×
                   </button>
+                  <span
+                    className="configured-slot-resize-handle"
+                    onMouseDown={(e) => beginSlotDrag(e, slot, 'resize')}
+                    title="Drag to resize this field"
+                  />
                 </div>
               )
             })}
