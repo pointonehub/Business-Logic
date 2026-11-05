@@ -199,6 +199,7 @@ type Props = {
   onDeleteDraft: (doc: SavedInvoice) => void
   onVoidIssuedInvoice: () => void
   onExportPdf: (doc: SavedInvoice) => void
+  onRevealPdf: (doc: SavedInvoice) => void
   onReturnToWorkspace: () => void
   onOpenSettings: () => void
   onOpenAppearance: () => void
@@ -254,6 +255,7 @@ export default function InvoiceEditor({
   onDeleteDraft,
   onVoidIssuedInvoice,
   onExportPdf,
+  onRevealPdf,
   onReturnToWorkspace,
   onOpenSettings,
   onOpenAppearance,
@@ -449,6 +451,12 @@ export default function InvoiceEditor({
       Number(item.quantity) !== 1 ||
       Boolean(item.customColumns && Object.values(item.customColumns).some((value) => value.trim())),
   )
+
+  const currentDocument = savedDocuments.find((entry) => entry.id === currentId)
+  const hasCurrentPdf =
+    Boolean(currentDocument?.pdfPath) &&
+    (currentDocument?.status !== 'void' ||
+      (currentDocument?.voidedAt ?? '') < (currentDocument?.updatedAt ?? ''))
 
   const commitTableItems = (nextItems: LineItem[]) => {
     if (hasActiveBoundedTable) {
@@ -1951,6 +1959,36 @@ export default function InvoiceEditor({
                             placeholder="Street, City, State, Country"
                           />
                         </label>
+                        <label
+                          className="full-field"
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '8px',
+                            cursor: 'pointer',
+                            fontSize: '12.5px',
+                            color: 'var(--brand-ink)',
+                            userSelect: 'none',
+                          }}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={details.showRegistrationNumber === true}
+                            style={{
+                              accentColor: 'var(--brand-accent)',
+                              width: '16px',
+                              height: '16px',
+                              cursor: 'pointer',
+                              margin: 0,
+                            }}
+                            onChange={(e) => {
+                              const checked = e.target.checked
+                              setDetails((curr) => (curr ? { ...curr, showRegistrationNumber: checked } : curr))
+                              setIsDirty(true)
+                            }}
+                          />
+                          <span style={{ fontWeight: 600 }}>Show registration number on letterhead</span>
+                        </label>
                       </section>
 
                       <section className="form-card">
@@ -2846,14 +2884,18 @@ export default function InvoiceEditor({
                       className={`export-button${pdfExportSuccessId === currentId ? ' export-button-success' : ''}`}
                       disabled={!currentId || isExportingPdf || isSaving || isIssuing}
                       onClick={() => {
-                        const document = savedDocuments.find((entry) => entry.id === currentId)
-                        if (document) onExportPdf(document)
+                        if (!currentDocument) return
+                        if (hasCurrentPdf) {
+                          onRevealPdf(currentDocument)
+                        } else {
+                          onExportPdf(currentDocument)
+                        }
                       }}
                     >
                       {isExportingPdf
                         ? 'Preparing PDF…'
-                        : pdfExportSuccessId === currentId
-                          ? 'PDF exported'
+                        : hasCurrentPdf
+                          ? 'View in Explorer'
                           : documentStatus === 'void'
                             ? 'Export void copy'
                             : 'Export issued PDF'}{' '}

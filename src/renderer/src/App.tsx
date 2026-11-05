@@ -1590,6 +1590,7 @@ export default function App() {
         onDeleteDraft={(draft) => void deleteDraft(draft)}
         onVoidIssuedInvoice={() => void voidIssuedInvoice()}
         onExportPdf={(doc) => void exportPdf(doc)}
+        onRevealPdf={(doc) => void revealPdf(doc)}
         onReturnToWorkspace={returnToWorkspace}
         onOpenSettings={openSettingsView}
         onOpenAppearance={openAppearanceView}

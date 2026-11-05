@@ -1378,12 +1378,18 @@ export default function InvoicePreview({
           {details.companyAddress && <p>{details.companyAddress}</p>}
           {details.companyEmail && <p>{details.companyEmail}</p>}
           {details.companyPhone && <p>{details.companyPhone}</p>}
-          {details.companyTaxId && <p>{details.taxLabel || 'Tax'} ID: {details.companyTaxId}</p>}
-          {details.companyRegistrationNumber && <p>Registration no.: {details.companyRegistrationNumber}</p>}
+          {documentKind !== 'other' && details.companyTaxId && <p>{details.taxLabel || 'Tax'} ID: {details.companyTaxId}</p>}
+          {(documentKind !== 'other' || details.showRegistrationNumber === true) && details.companyRegistrationNumber && (
+            <p>Registration no.: {details.companyRegistrationNumber}</p>
+          )}
         </div>
         <div className="invoice-heading">
-          <span>{documentKind === 'other' ? 'OFFICIAL CORRESPONDENCE' : documentKind === 'proforma' ? 'PRO FORMA' : 'INVOICE'}</span>
-          <strong>{documentKind === 'other' ? 'Letterhead' : documentKind === 'proforma' ? 'Pro forma invoice' : 'Invoice'}</strong>
+          {documentKind !== 'other' && (
+            <>
+              <span>{documentKind === 'proforma' ? 'PRO FORMA' : 'INVOICE'}</span>
+              <strong>{documentKind === 'proforma' ? 'Pro forma invoice' : 'Invoice'}</strong>
+            </>
+          )}
           {documentStatus === 'draft' && (
             <em className="printed-draft">
               {documentKind === 'other'
@@ -1460,29 +1466,18 @@ export default function InvoicePreview({
       </div>
       )}
       {documentKind === 'other' && (
-        <div
-          className={`letterhead-recipient-details${
-            details.customerName || details.customerAddress || details.customerPhone || details.customerEmail
-              ? ' has-recipient'
-              : ''
-          }`}
-        >
-          {(details.customerName ||
-            details.customerAddress ||
-            details.customerPhone ||
-            details.customerEmail) && (
-            <div className="letterhead-recipient-block">
-              <span className="letterhead-recipient-label">TO:</span>
-              {details.customerName && (
-                <strong className="letterhead-recipient-name">{details.customerName}</strong>
-              )}
-              {details.customerAddress && (
-                <div className="letterhead-recipient-address">{details.customerAddress}</div>
-              )}
-              {details.customerPhone && <div>{details.customerPhone}</div>}
-              {details.customerEmail && <div>{details.customerEmail}</div>}
-            </div>
-          )}
+        <div className="letterhead-recipient-details">
+          <div className="letterhead-recipient-block">
+            <span className="letterhead-recipient-label">TO:</span>
+            {details.customerName && (
+              <strong className="letterhead-recipient-name">{details.customerName}</strong>
+            )}
+            {details.customerAddress && (
+              <div className="letterhead-recipient-address">{details.customerAddress}</div>
+            )}
+            {details.customerPhone && <div>{details.customerPhone}</div>}
+            {details.customerEmail && <div>{details.customerEmail}</div>}
+          </div>
           {details.issueDate && (
             <div className="letterhead-recipient-date">
               Date:{' '}

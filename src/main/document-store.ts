@@ -200,6 +200,7 @@ function normalizeInput(
     showCurrencySymbol: details.showCurrencySymbol !== false,
     showUnitColumn: details.showUnitColumn === true,
     showDiscountColumn: details.showDiscountColumn === true,
+    showRegistrationNumber: details.showRegistrationNumber === true,
     discountType: details.discountType === 'percent' ? 'percent' : 'fixed',
     // Letterheads are not financial documents, so never retain modifiers that
     // could produce a total if a stale renderer or forged IPC call sends them.
@@ -353,6 +354,7 @@ function toSavedInvoice(row: InvoiceRow, itemRows: ItemRow[]): SavedInvoice {
     showCurrencySymbol: invoiceMetadata.showCurrencySymbol !== false,
     showUnitColumn: invoiceMetadata.showUnitColumn === true,
     showDiscountColumn: invoiceMetadata.showDiscountColumn === true,
+    showRegistrationNumber: invoiceMetadata.showRegistrationNumber === true,
     discountType: invoiceMetadata.discountType === 'percent' ? 'percent' : 'fixed',
     discountValue: typeof invoiceMetadata.discountValue === 'string' ? invoiceMetadata.discountValue : '',
     shippingAmount: typeof invoiceMetadata.shippingAmount === 'string' ? invoiceMetadata.shippingAmount : '',
@@ -1351,6 +1353,7 @@ export function createDocumentStore(getUserDataPath: () => string) {
         showCurrencySymbol: details.showCurrencySymbol !== false,
         showUnitColumn: details.showUnitColumn === true,
         showDiscountColumn: details.showDiscountColumn === true,
+        showRegistrationNumber: details.showRegistrationNumber === true,
         discountType: details.discountType === 'percent' ? 'percent' : 'fixed',
         discountValue: details.discountValue || '',
         shippingAmount: details.shippingAmount || '',

@@ -653,6 +653,7 @@ export type InvoiceDetails = {
   showCurrencySymbol?: boolean
   showUnitColumn?: boolean
   showDiscountColumn?: boolean
+  showRegistrationNumber?: boolean
   discountType?: 'percent' | 'fixed'
   discountValue?: string
   shippingAmount?: string

@@ -112,8 +112,7 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .letterhead-recipient-label { color: #475569; font-size: calc(11px * var(--app-font-scale)); letter-spacing: .04em; }
 .letterhead-recipient-name { color: #0f172a; font-weight: 700; font-size: calc(13px * var(--app-font-scale)); }
 .letterhead-recipient-address { white-space: pre-wrap; }
-.letterhead-recipient-date { color: #0f172a; font-weight: 700; white-space: nowrap; }
-.letterhead-recipient-details.has-recipient .letterhead-recipient-date { padding-top: calc(18px * var(--app-font-scale)); }
+.letterhead-recipient-date { color: #0f172a; font-weight: 700; white-space: nowrap; margin-left: auto; padding-top: calc(18px * var(--app-font-scale)); }
 .items-label-row, .line-item-input { display: grid; grid-template-columns: minmax(120px, 1fr) 54px 88px 24px; gap: 7px; align-items: center; grid-column: 1 / -1; }
 .items-label-row.has-unit-col, .line-item-input.has-unit-col { grid-template-columns: minmax(120px, 1fr) 54px 54px 88px 24px; }
 .items-label-row.has-disc-col, .line-item-input.has-disc-col { grid-template-columns: minmax(120px, 1fr) 54px 88px 54px 24px; }

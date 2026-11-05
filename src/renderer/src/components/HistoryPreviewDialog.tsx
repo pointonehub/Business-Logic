@@ -34,6 +34,11 @@ export default function HistoryPreviewDialog({
 }: Props) {
   if (!historyPreview) return null
 
+  const hasCurrentPdf =
+    Boolean(historyPreview.pdfPath) &&
+    (historyPreview.status !== 'void' ||
+      (historyPreview.voidedAt ?? '') < (historyPreview.updatedAt ?? ''))
+
   const isTemplateEntry = Boolean(historyPreview.templateId)
   const currency = historyPreview.details.currency || 'USD'
   const showSymbol = historyPreview.details.showCurrencySymbol !== false
@@ -123,27 +128,31 @@ export default function HistoryPreviewDialog({
             </button>
           ) : (
             <>
-              <button
-                className="secondary-button"
-                disabled={!historyPreview.pdfPath}
-                title={historyPreview.pdfPath || 'Export the PDF first to save a file location.'}
-                onClick={() => void onRevealPdf(historyPreview)}
-              >
-                Open PDF location
-              </button>
-              <button
-                className={`export-button${pdfExportSuccessId === historyPreview.id ? ' export-button-success' : ''}`}
-                disabled={isExportingPdf}
-                onClick={() => void onExportPdf(historyPreview, true)}
-              >
-                {isExportingPdf
-                  ? 'Preparing PDF…'
-                  : pdfExportSuccessId === historyPreview.id
-                    ? 'PDF exported'
-                    : historyPreview.pdfPath
-                      ? 'Export PDF again'
-                      : 'Export PDF'}
-              </button>
+              {hasCurrentPdf ? (
+                <>
+                  <button
+                    className="secondary-button"
+                    disabled={isExportingPdf}
+                    onClick={() => void onExportPdf(historyPreview, true)}
+                  >
+                    {isExportingPdf ? 'Preparing PDF…' : 'Export again'}
+                  </button>
+                  <button
+                    className={`export-button${pdfExportSuccessId === historyPreview.id ? ' export-button-success' : ''}`}
+                    onClick={() => void onRevealPdf(historyPreview)}
+                  >
+                    View in Explorer
+                  </button>
+                </>
+              ) : (
+                <button
+                  className="export-button"
+                  disabled={isExportingPdf}
+                  onClick={() => void onExportPdf(historyPreview, true)}
+                >
+                  {isExportingPdf ? 'Preparing PDF…' : 'Export PDF'}
+                </button>
+              )}
             </>
           )}
         </div>

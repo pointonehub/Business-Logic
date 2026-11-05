@@ -405,16 +405,90 @@ const CALCULATION_ROLES: SpecialFunctionRole[] = [
   'balance_due',
 ]
 
+const LETTERHEAD_APP_FILLED_ROLES: SpecialFunctionRole[] = [
+  'issue_date',
+  'company_name',
+  'company_address',
+  'company_phone',
+  'company_email',
+  'company_tax_id',
+  'company_registration_number',
+  'customer_name',
+  'customer_address',
+  'customer_phone',
+  'customer_email',
+  'po_number',
+  'delivery_terms',
+  'notes',
+]
+
+const LETTERHEAD_META: Partial<
+  Record<SpecialFunctionRole, { label: string; description: string; source: string }>
+> = {
+  issue_date: {
+    label: 'Letter date',
+    description: 'The date printed on the letter.',
+    source: 'Recipient & document details',
+  },
+  customer_name: {
+    label: 'Recipient name',
+    description: 'Name of the person or organization receiving the letter.',
+    source: 'Recipient details',
+  },
+  customer_address: {
+    label: 'Recipient address',
+    description: 'Postal address of the letter recipient.',
+    source: 'Recipient details',
+  },
+  customer_phone: {
+    label: 'Recipient phone',
+    description: 'Phone number of the letter recipient.',
+    source: 'Recipient details',
+  },
+  customer_email: {
+    label: 'Recipient email',
+    description: 'Email address of the letter recipient.',
+    source: 'Recipient details',
+  },
+  po_number: {
+    label: 'Subject / reference',
+    description: 'Subject or reference line printed above the letter body.',
+    source: 'Letter content',
+  },
+  delivery_terms: {
+    label: 'Sign-off & signatory',
+    description: 'Valediction and signatory block printed near the bottom of the letter.',
+    source: 'Letter content',
+  },
+  notes: {
+    label: 'Letter body',
+    description: 'Main body text of the letter.',
+    source: 'Letter content',
+  },
+  company_tax_id: {
+    label: 'VAT / Tax ID',
+    description: "Your organization's VAT or tax identification number.",
+    source: 'Business Setup (Settings)',
+  },
+  company_registration_number: {
+    label: 'Registration number',
+    description: 'Corporate registration or company incorporation number.',
+    source: 'Business Setup (Settings)',
+  },
+}
+
 interface SpecialFunctionSelectProps {
   value: SpecialFunctionRole
   onChange: (role: SpecialFunctionRole) => void
   disabled?: boolean
+  documentKind?: 'commercial' | 'proforma' | 'other'
 }
 
 export const SpecialFunctionSelect: React.FC<SpecialFunctionSelectProps> = ({
   value,
   onChange,
   disabled = false,
+  documentKind,
 }) => {
   const [isOpen, setIsOpen] = useState(false)
   const [hoveredRole, setHoveredRole] = useState<SpecialFunctionRole | null>(null)
@@ -436,8 +510,14 @@ export const SpecialFunctionSelect: React.FC<SpecialFunctionSelectProps> = ({
   const containerRef = useRef<HTMLDivElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
 
-  const activeMeta = SPECIAL_FUNCTION_DEFINITIONS[value] || SPECIAL_FUNCTION_DEFINITIONS.manual_value
   const hoveredMeta = hoveredRole ? SPECIAL_FUNCTION_DEFINITIONS[hoveredRole] : null
+  const isLetterhead = documentKind === 'other'
+  const appFilledRoles = isLetterhead ? LETTERHEAD_APP_FILLED_ROLES : APP_FILLED_ROLES
+  const letterheadMetaFor = (role: SpecialFunctionRole) => (isLetterhead ? LETTERHEAD_META[role] : undefined)
+  const labelForRole = (role: SpecialFunctionRole) =>
+    letterheadMetaFor(role)?.label || SPECIAL_FUNCTION_DEFINITIONS[role].label
+  const activeLabel = labelForRole(value)
+  const hoveredLetterheadMeta = hoveredRole ? letterheadMetaFor(hoveredRole) : undefined
 
   // Calculate fixed screen position for the portal dropdown menu: NEVER overlaps the trigger button
   useEffect(() => {
@@ -556,7 +636,7 @@ export const SpecialFunctionSelect: React.FC<SpecialFunctionSelectProps> = ({
         aria-haspopup="listbox"
         aria-expanded={isOpen}
       >
-        <span className="trigger-label">{activeMeta.label}</span>
+        <span className="trigger-label">{activeLabel}</span>
         <svg
           className="trigger-chevron"
           width="14"
@@ -596,7 +676,7 @@ export const SpecialFunctionSelect: React.FC<SpecialFunctionSelectProps> = ({
               {/* App-filled values */}
               <div className="dropdown-group">
                 <div className="dropdown-group-header">App-filled values</div>
-                {APP_FILLED_ROLES.map((role) => {
+                {appFilledRoles.map((role) => {
                   const item = SPECIAL_FUNCTION_DEFINITIONS[role]
                   const isSelected = value === role
                   return (
@@ -609,35 +689,37 @@ export const SpecialFunctionSelect: React.FC<SpecialFunctionSelectProps> = ({
                       role="option"
                       aria-selected={isSelected}
                     >
-                      <span className="option-label">{item.label}</span>
+                      <span className="option-label">{labelForRole(role)}</span>
                       {isSelected && <span className="option-check">✓</span>}
                     </button>
                   )
                 })}
               </div>
 
-              {/* Calculations */}
-              <div className="dropdown-group">
-                <div className="dropdown-group-header">Calculated values</div>
-                {CALCULATION_ROLES.map((role) => {
-                  const item = SPECIAL_FUNCTION_DEFINITIONS[role]
-                  const isSelected = value === role
-                  return (
-                    <button
-                      key={role}
-                      type="button"
-                      className={`dropdown-option-item${isSelected ? ' selected' : ''}`}
-                      onClick={() => handleSelectRole(role)}
-                      onMouseEnter={(e) => handleItemHover(role, e)}
-                      role="option"
-                      aria-selected={isSelected}
-                    >
-                      <span className="option-label">{item.label}</span>
-                      {isSelected && <span className="option-check">✓</span>}
-                    </button>
-                  )
-                })}
-              </div>
+              {/* Calculations are only relevant to financial documents. */}
+              {!isLetterhead && (
+                <div className="dropdown-group">
+                  <div className="dropdown-group-header">Calculated values</div>
+                  {CALCULATION_ROLES.map((role) => {
+                    const item = SPECIAL_FUNCTION_DEFINITIONS[role]
+                    const isSelected = value === role
+                    return (
+                      <button
+                        key={role}
+                        type="button"
+                        className={`dropdown-option-item${isSelected ? ' selected' : ''}`}
+                        onClick={() => handleSelectRole(role)}
+                        onMouseEnter={(e) => handleItemHover(role, e)}
+                        role="option"
+                        aria-selected={isSelected}
+                      >
+                        <span className="option-label">{item.label}</span>
+                        {isSelected && <span className="option-check">✓</span>}
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
 
               {/* Manual entry */}
               <div className="dropdown-group">
@@ -676,15 +758,21 @@ export const SpecialFunctionSelect: React.FC<SpecialFunctionSelectProps> = ({
             role="tooltip"
           >
             <div className="helper-flyout-header">
-              <span className="helper-flyout-title">{hoveredMeta.label}</span>
+              <span className="helper-flyout-title">
+                {hoveredLetterheadMeta?.label || hoveredMeta.label}
+              </span>
               <span className={`helper-flyout-badge ${hoveredMeta.category}`}>
                 {hoveredMeta.categoryLabel}
               </span>
             </div>
-            <p className="helper-flyout-desc">{hoveredMeta.description}</p>
+            <p className="helper-flyout-desc">
+              {hoveredLetterheadMeta?.description || hoveredMeta.description}
+            </p>
             <div className="helper-flyout-source">
               <span className="source-label">Source:</span>
-              <span className="source-value">{hoveredMeta.source}</span>
+              <span className="source-value">
+                {hoveredLetterheadMeta?.source || hoveredMeta.source}
+              </span>
             </div>
           </div>,
           document.body,

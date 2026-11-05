@@ -2966,6 +2966,7 @@ const handleReorderTableColumns = async (fromIndex: number, toIndex: number) => 
                 <SpecialFunctionSelect
                   value={getSpecialFunctionRole(editingSlot.role)}
                   onChange={(role) => void handleSetSlotSpecialFunction(role)}
+                  documentKind={activeTemplate?.kind}
                 />
               </div>
             )}
