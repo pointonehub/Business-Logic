@@ -1461,9 +1461,11 @@ export default function InvoicePreview({
       )}
       {documentKind === 'other' && (
         <div className="letterhead-recipient-details">
-          <div><strong>Recipient name:</strong> {details.customerName || ''}</div>
-          <div><strong>Recipient Address:</strong> {details.customerAddress || ''}</div>
-          <div><strong>Date:</strong> {details.issueDate ? new Date(`${details.issueDate}T00:00:00`).toLocaleDateString() : ''}</div>
+          {details.customerName && <div>{details.customerName}</div>}
+          {details.customerAddress && <div>{details.customerAddress}</div>}
+          {details.issueDate && (
+            <div>{new Date(`${details.issueDate}T00:00:00`).toLocaleDateString()}</div>
+          )}
         </div>
       )}
       </div>

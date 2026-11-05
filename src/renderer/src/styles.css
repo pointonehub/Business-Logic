@@ -108,7 +108,6 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .letterhead-inline-field input { width: 100%; min-width: 0; box-sizing: border-box; border: 1px solid var(--brand-text); border-radius: 5px; background: #fff; color: var(--brand-ink); padding: 9px 10px; font: 400 12px 'Segoe UI', sans-serif; outline: none; }
 .letterhead-inline-field input:focus { border-color: var(--brand-accent); box-shadow: 0 0 0 2px var(--brand-accent)55; }
 .letterhead-recipient-details { margin: 18px 0 8px; display: flex; flex-direction: column; gap: 6px; color: #1e293b; font-size: calc(12px * var(--app-font-scale)); line-height: 1.5; }
-.letterhead-recipient-details strong { color: #0f172a; font-weight: 700; }
 .items-label-row, .line-item-input { display: grid; grid-template-columns: minmax(120px, 1fr) 54px 88px 24px; gap: 7px; align-items: center; grid-column: 1 / -1; }
 .items-label-row.has-unit-col, .line-item-input.has-unit-col { grid-template-columns: minmax(120px, 1fr) 54px 54px 88px 24px; }
 .items-label-row.has-disc-col, .line-item-input.has-disc-col { grid-template-columns: minmax(120px, 1fr) 54px 88px 54px 24px; }
