@@ -220,14 +220,12 @@ export default function LetterheadView({
                       className="recent-document is-letterhead"
                       onClick={() => onOpenSavedDocument(document)}
                     >
-                      <span className="recent-document-primary">
-                        <strong>
-                          {isMeaningfulPartyName(document.details.customerName)
-                            ? document.details.customerName
-                            : 'Unnamed recipient'}
-                        </strong>
-                        <span className="recent-document-subtitle">{letterheadTitle}</span>
-                      </span>
+                      <strong>
+                        {isMeaningfulPartyName(document.details.customerName)
+                          ? document.details.customerName
+                          : 'Unnamed recipient'}
+                      </strong>
+                      <span className="recent-document-title">{letterheadTitle}</span>
                       <span className="recent-document-meta">
                         {document.details.invoiceNumber || 'No reference number'} ·{' '}
                         {new Date(document.updatedAt).toLocaleDateString()}

@@ -309,12 +309,11 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .recent-document-type { color: var(--brand-ink); font-size: calc(7px * var(--app-font-scale)); font-weight: 800; letter-spacing: .5px; }
 .recent-document strong { overflow: hidden; color: var(--brand-ink); font-size: calc(9px * var(--app-font-scale)); text-overflow: ellipsis; white-space: nowrap; }
 .recent-document span:nth-of-type(2) { overflow: hidden; font-size: calc(8px * var(--app-font-scale)); text-overflow: ellipsis; white-space: nowrap; }
-.recent-document.is-letterhead { grid-template-columns: minmax(150px, 1.2fr) minmax(130px, 1.4fr) auto; }
-.recent-document-primary { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.recent-document-subtitle { overflow: hidden; color: #647080; font-size: calc(8px * var(--app-font-scale)); text-overflow: ellipsis; white-space: nowrap; }
+.recent-document.is-letterhead { grid-template-columns: minmax(90px, 0.8fr) minmax(120px, 1.2fr) minmax(130px, 1.4fr) auto; }
+.recent-document-title { overflow: hidden; color: #647080; font-size: calc(8px * var(--app-font-scale)); text-overflow: ellipsis; white-space: nowrap; }
 .recent-document b { color: var(--brand-ink); font-size: calc(9px * var(--app-font-scale)); text-align: right; white-space: nowrap; }
 button:disabled { opacity: .48; }
-@media (max-width: 1260px) { .recent-document { grid-template-columns: 72px minmax(80px, 1fr) auto; } .recent-document span:nth-of-type(2) { display: none; } .recent-document.is-letterhead { grid-template-columns: minmax(120px, 1fr) auto; } .recent-document.is-letterhead .recent-document-meta { display: none; } }
+@media (max-width: 1260px) { .recent-document { grid-template-columns: 72px minmax(80px, 1fr) auto; } .recent-document span:nth-of-type(2) { display: none; } .recent-document.is-letterhead { grid-template-columns: minmax(80px, 0.8fr) minmax(100px, 1fr) auto; } .recent-document.is-letterhead .recent-document-meta { display: none; } }
 @media print { .save-feedback, .storage-error { display: none !important; } .printed-draft { color: #555; } }
 
 /* Draft lifecycle and issue controls */
