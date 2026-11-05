@@ -1398,13 +1398,12 @@ export default function InvoicePreview({
           )}
         </div>
       </div>
+      {documentKind !== 'other' && (
       <div className="invoice-reference">
-        {documentKind !== 'other' && (
-          <div>
-            <span>{documentKind === 'proforma' ? 'PRO FORMA NUMBER' : 'INVOICE NUMBER'}</span>
-            <strong>{details.invoiceNumber || 'Assigned when issued'}</strong>
-          </div>
-        )}
+        <div>
+          <span>{documentKind === 'proforma' ? 'PRO FORMA NUMBER' : 'INVOICE NUMBER'}</span>
+          <strong>{details.invoiceNumber || 'Assigned when issued'}</strong>
+        </div>
         <div>
           <span>ISSUE DATE</span>
           <strong>
@@ -1435,28 +1434,18 @@ export default function InvoicePreview({
             </strong>
           </div>
         )}
-        {documentKind !== 'other' && details.purchaseOrderNumber && (
+        {details.purchaseOrderNumber && (
           <div>
             <span>PO / REFERENCE</span>
             <strong>{details.purchaseOrderNumber}</strong>
           </div>
         )}
       </div>
-      {!(documentKind === 'other' &&
-        !details.customerName &&
-        !details.customerId &&
-        !details.customerAddress &&
-        !details.customerEmail &&
-        !details.customerPhone &&
-        !details.customerTaxId &&
-        !details.shippingAddress) && (
+      )}
+      {documentKind !== 'other' && (
       <div className="bill-to">
-        <span>{documentKind === 'other' ? 'RECIPIENT / TO' : 'BILL TO'}</span>
-        {documentKind === 'other' ? (
-          details.customerName ? <strong>{details.customerName}</strong> : null
-        ) : (
-          <strong>{details.customerName || 'Customer name'}</strong>
-        )}
+        <span>BILL TO</span>
+        <strong>{details.customerName || 'Customer name'}</strong>
         {details.customerId && <p>Customer ID: {details.customerId}</p>}
         {details.customerAddress && <p>{details.customerAddress}</p>}
         {details.customerEmail && <p>{details.customerEmail}</p>}
@@ -1470,12 +1459,36 @@ export default function InvoicePreview({
         )}
       </div>
       )}
+      {documentKind === 'other' && (
+        <div className="letterhead-recipient-details">
+          <div><strong>Recipient name:</strong> {details.customerName || ''}</div>
+          <div><strong>Recipient Address:</strong> {details.customerAddress || ''}</div>
+          <div><strong>Date:</strong> {details.issueDate ? new Date(`${details.issueDate}T00:00:00`).toLocaleDateString() : ''}</div>
+        </div>
+      )}
       </div>
 {documentKind === 'other' ? (
-        <div className="letterhead-standard-content" style={{ padding: '24px 0', minHeight: '380px' }}>
+        <div
+          className="letterhead-standard-content"
+          style={{
+            padding: '24px 0',
+            minHeight: '380px',
+            flex: 1,
+            display: 'flex',
+            flexDirection: 'column',
+          }}
+        >
           {details.purchaseOrderNumber && (
-            <div style={{ marginBottom: '22px', fontWeight: 700, fontSize: '15px', color: '#0f172a' }}>
-              Subject: {details.purchaseOrderNumber}
+            <div
+              style={{
+                marginBottom: '22px',
+                fontWeight: 700,
+                fontSize: '15px',
+                color: '#0f172a',
+                textAlign: 'center',
+              }}
+            >
+              {details.purchaseOrderNumber}
             </div>
           )}
           <div
@@ -1485,20 +1498,23 @@ export default function InvoicePreview({
               color: '#1e293b',
               whiteSpace: 'pre-wrap',
               minHeight: '240px',
+              flex: 1,
+              overflow: 'hidden',
             }}
           >
             {details.notes || (documentStatus === 'draft' ? 'Your letter content will appear here.' : '')}
           </div>
-          <div style={{ marginTop: '40px', paddingTop: '16px' }}>
-            <p style={{ margin: '0 0 48px 0', color: '#334155' }}>
-              {details.deliveryTerms || 'Sincerely,'}
-            </p>
-            <strong style={{ display: 'block', fontSize: '14px', color: '#0f172a' }}>
-              {details.paymentTerms || details.companyName || 'Authorized Signatory'}
-            </strong>
-            {details.companyName && (
-              <span style={{ fontSize: '12px', color: '#64748b' }}>{details.companyName}</span>
-            )}
+          <div style={{ marginTop: 'auto', paddingTop: '16px' }}>
+            <div
+              style={{
+                whiteSpace: 'pre-wrap',
+                color: '#334155',
+                fontSize: '14px',
+                lineHeight: 1.6,
+              }}
+            >
+              {details.deliveryTerms || (documentStatus === 'draft' ? 'Sincerely,' : '')}
+            </div>
           </div>
         </div>
       ) : (

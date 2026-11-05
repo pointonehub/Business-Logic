@@ -441,7 +441,7 @@ export default function InvoiceEditor({
       : previewMode === 'generated'
         ? 'standard'
         : null
-  const hasActiveBoundedTable = activeTableMode !== null
+  const hasActiveBoundedTable = documentKind !== 'other' && activeTableMode !== null
   const hasTableEntryContent = items.some(
     (item) =>
       item.description.trim() ||
@@ -1961,13 +1961,27 @@ export default function InvoiceEditor({
                             <p>Who is this official letter addressed to?</p>
                           </div>
                         </div>
-                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '12px' }}>
-                          <label className="field">
-                            Internal reference (not printed)
-                            <input value={details.invoiceNumber || 'Assigned when issued (e.g. LTR-0001)'} readOnly />
+                        <div className="letterhead-inline-fields">
+                          <label className="letterhead-inline-field">
+                            <span>Recipient name</span>
+                            <input
+                              name="customerName"
+                              value={details.customerName}
+                              onChange={updateDetails}
+                              placeholder="e.g. The Managing Director, John Doe"
+                            />
                           </label>
-                          <label className="field">
-                            Letter date
+                          <label className="letterhead-inline-field">
+                            <span>Recipient Address</span>
+                            <input
+                              name="customerAddress"
+                              value={details.customerAddress}
+                              onChange={updateDetails}
+                              placeholder="Organization name, street address, city"
+                            />
+                          </label>
+                          <label className="letterhead-inline-field">
+                            <span>Date</span>
                             <input
                               name="issueDate"
                               type="date"
@@ -1976,33 +1990,6 @@ export default function InvoiceEditor({
                             />
                           </label>
                         </div>
-                        <label className="field full-field">
-                          Recipient / Addressee name
-                          <input
-                            name="customerName"
-                            value={details.customerName}
-                            onChange={updateDetails}
-                            placeholder="e.g. The Managing Director, John Doe"
-                          />
-                        </label>
-                        <label className="field full-field">
-                          Recipient organization / address
-                          <input
-                            name="customerAddress"
-                            value={details.customerAddress}
-                            onChange={updateDetails}
-                            placeholder="Organization name, street address, city"
-                          />
-                        </label>
-                        <label className="field full-field">
-                          Subject / Reference
-                          <input
-                            name="purchaseOrderNumber"
-                            value={details.purchaseOrderNumber}
-                            onChange={updateDetails}
-                            placeholder="e.g. Official Proposal / Recommendation Letter"
-                          />
-                        </label>
                       </section>
 
                       <section className="form-card">
@@ -2013,6 +2000,16 @@ export default function InvoiceEditor({
                             <p>Type the body of your letter and signatory information.</p>
                           </div>
                         </div>
+                        <label className="field full-field">
+                          Subject
+                          <input
+                            name="purchaseOrderNumber"
+                            value={details.purchaseOrderNumber}
+                            onChange={updateDetails}
+                            placeholder="e.g. Official Proposal / Recommendation Letter"
+                            style={{ textAlign: 'center' }}
+                          />
+                        </label>
                         <label className="field full-field">
                           <span>Letter body</span>
                           <textarea
@@ -2030,26 +2027,17 @@ export default function InvoiceEditor({
                             }}
                           />
                         </label>
-                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '12px', marginTop: '12px' }}>
-                          <label className="field">
-                            Valediction / Sign-off
-                            <input
-                              name="deliveryTerms"
-                              value={details.deliveryTerms}
-                              onChange={updateDetails}
-                              placeholder="e.g. Sincerely, / Best regards,"
-                            />
-                          </label>
-                          <label className="field">
-                            Signatory name & title
-                            <input
-                              name="paymentTerms"
-                              value={details.paymentTerms}
-                              onChange={updateDetails}
-                              placeholder="e.g. Authorized Signatory / Director"
-                            />
-                          </label>
-                        </div>
+                        <label className="field full-field" style={{ marginTop: '12px' }}>
+                          <span>Sign-off & signatory</span>
+                          <textarea
+                            name="deliveryTerms"
+                            rows={4}
+                            value={details.deliveryTerms}
+                            onChange={updateDetails}
+                            placeholder={'e.g. Sincerely,\n\nJade Mfon\nDirector'}
+                            style={{ minHeight: '110px', resize: 'vertical', lineHeight: 1.5 }}
+                          />
+                        </label>
                       </section>
                     </>
                   ) : (
