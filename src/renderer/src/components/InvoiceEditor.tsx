@@ -1635,8 +1635,16 @@ export default function InvoiceEditor({
                       <button
                         className="add-item-button"
                         type="button"
-                        title="Add another row"
+                        disabled={tableCapacityInfo.isAtCapacity}
+                        title={
+                          !tableCapacityInfo.isMeasurementReady
+                            ? 'Measuring the A4 table space'
+                            : tableCapacityInfo.isAtCapacity
+                              ? 'The A4 table area is full. Remove a row or shorten an entry to add more.'
+                              : 'Add another row'
+                        }
                         onClick={() => {
+                          if (!tableCapacityInfo.isMeasurementReady || tableCapacityInfo.isAtCapacity) return
                           commitTableItems([
                             ...items,
                             {
@@ -1656,7 +1664,7 @@ export default function InvoiceEditor({
                       )}
                       {tableCapacityInfo.isMeasurementReady && tableCapacityInfo.isAtCapacity && (
                         <span className="table-capacity-warning">
-                          ⚠️ A4 table area reached ({tableCapacityInfo.currentRows} items). You can still add rows, but the printed table may be clipped.
+                          ⚠️ A4 table area full ({tableCapacityInfo.currentRows} items). Remove a row or shorten an entry to add more.
                         </span>
                       )}
                     </div>
@@ -2361,8 +2369,16 @@ export default function InvoiceEditor({
                     <button
                       className="add-item-button"
                       type="button"
-                      title="Add another row"
+                      disabled={tableCapacityInfo.isAtCapacity}
+                      title={
+                        !tableCapacityInfo.isMeasurementReady
+                          ? 'Measuring the A4 table space'
+                          : tableCapacityInfo.isAtCapacity
+                            ? 'The A4 table area is full. Remove a row or shorten an entry to add more.'
+                            : 'Add another row'
+                      }
                       onClick={() => {
+                        if (!tableCapacityInfo.isMeasurementReady || tableCapacityInfo.isAtCapacity) return
                         commitTableItems([
                           ...items,
                           {
@@ -2382,7 +2398,7 @@ export default function InvoiceEditor({
                     )}
                     {tableCapacityInfo.isMeasurementReady && tableCapacityInfo.isAtCapacity && (
                       <span className="table-capacity-warning">
-                        A4 table area reached ({tableCapacityInfo.currentRows} items). You can still add rows, but the printed table may be clipped.
+                        A4 table area full ({tableCapacityInfo.currentRows} items). Remove a row or shorten an entry to add more.
                       </span>
                     )}
                     <div className="pricing-options">
@@ -3183,8 +3199,16 @@ export default function InvoiceEditor({
                         <button
                           type="button"
                           className="enlarged-add-btn"
-                          title="Add another row"
+                          disabled={tableCapacityInfo.isAtCapacity}
+                          title={
+                            !tableCapacityInfo.isMeasurementReady
+                              ? 'Measuring the A4 table space'
+                              : tableCapacityInfo.isAtCapacity
+                                ? 'The A4 table area is full. Remove a row or shorten an entry to add more.'
+                                : 'Add another row'
+                          }
                           onClick={() => {
+                            if (!tableCapacityInfo.isMeasurementReady || tableCapacityInfo.isAtCapacity) return
                             commitTableItems([
                               ...items,
                               {
@@ -3204,7 +3228,7 @@ export default function InvoiceEditor({
                         )}
                         {tableCapacityInfo.isMeasurementReady && tableCapacityInfo.isAtCapacity && (
                           <span className="table-capacity-warning">
-                            ⚠️ A4 table area reached ({tableCapacityInfo.currentRows} items). You can still add rows, but the printed table may be clipped.
+                            ⚠️ A4 table area full ({tableCapacityInfo.currentRows} items). Remove a row or shorten an entry to add more.
                           </span>
                         )}
                       </div>
