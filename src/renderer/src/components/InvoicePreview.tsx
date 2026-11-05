@@ -1386,10 +1386,7 @@ export default function InvoicePreview({
         </div>
         <div className="invoice-heading">
           {documentKind !== 'other' && (
-            <>
-              <span>{documentKind === 'proforma' ? 'PRO FORMA' : 'INVOICE'}</span>
-              <strong>{documentKind === 'proforma' ? 'Pro forma invoice' : 'Invoice'}</strong>
-            </>
+            <span>{documentKind === 'proforma' ? 'PRO FORMA' : 'INVOICE'}</span>
           )}
           {documentStatus === 'draft' && (
             <em className="printed-draft">
@@ -1630,9 +1627,10 @@ export default function InvoicePreview({
           </>
         )}
       </div>
-      {(details.paymentTerms || details.paymentInstructions || details.deliveryTerms) && (
+      {(details.paymentTerms || details.paymentMethod || details.paymentInstructions || details.deliveryTerms) && (
         <div className="invoice-payment-details">
           {details.paymentTerms && <p><strong>Payment terms:</strong> {details.paymentTerms}</p>}
+          {details.paymentMethod && <p><strong>Payment method:</strong> {details.paymentMethod}</p>}
           {details.paymentInstructions && <p><strong>Payment instructions:</strong> {details.paymentInstructions}</p>}
           {details.deliveryTerms && <p><strong>Delivery / fulfillment:</strong> {details.deliveryTerms}</p>}
         </div>
