@@ -1,5 +1,5 @@
 import type { DocumentTemplate, SavedInvoice, DocumentKind } from '../../../shared/invoice'
-import { formatCurrency, formatStatusLabel } from '../utils'
+import { formatStatusLabel } from '../utils'
 import { isMeaningfulPartyName } from '../../../shared/invoice'
 
 type Props = {
@@ -208,32 +208,35 @@ export default function LetterheadView({
 
           {letterheadDocuments.length ? (
             <div className="recent-list">
-              {letterheadDocuments.slice(0, 5).map((document) => (
-                <div className="recent-document-row" key={document.id}>
-                  <button
-                    className="recent-document"
-                    onClick={() => onOpenSavedDocument(document)}
-                  >
-                    <span className="recent-document-type">
-                      LETTERHEAD · {document.status.toUpperCase()}
-                    </span>
-                    <strong>
-                      {isMeaningfulPartyName(document.details.customerName)
-                        ? document.details.customerName
-                        : 'Unnamed recipient'}
-                    </strong>
-                    <span>
-                      {document.details.invoiceNumber || 'No reference number'} ·{' '}
-                      {new Date(document.updatedAt).toLocaleDateString()}
-                    </span>
-                    <b>
-                      {document.kind === 'other'
-                        ? formatStatusLabel(document.status)
-                        : formatCurrency(document.total, document.details.currency)}
-                    </b>
-                  </button>
-                </div>
-              ))}
+              {letterheadDocuments.slice(0, 5).map((document) => {
+                const templateName = document.templateId
+                  ? templates.find((template) => template.id === document.templateId)?.name
+                  : ''
+                const letterheadTitle =
+                  document.details.purchaseOrderNumber?.trim() || templateName || 'Letterhead'
+                return (
+                  <div className="recent-document-row" key={document.id}>
+                    <button
+                      className="recent-document is-letterhead"
+                      onClick={() => onOpenSavedDocument(document)}
+                    >
+                      <span className="recent-document-primary">
+                        <strong>
+                          {isMeaningfulPartyName(document.details.customerName)
+                            ? document.details.customerName
+                            : 'Unnamed recipient'}
+                        </strong>
+                        <span className="recent-document-subtitle">{letterheadTitle}</span>
+                      </span>
+                      <span className="recent-document-meta">
+                        {document.details.invoiceNumber || 'No reference number'} ·{' '}
+                        {new Date(document.updatedAt).toLocaleDateString()}
+                      </span>
+                      <b>{formatStatusLabel(document.status)}</b>
+                    </button>
+                  </div>
+                )
+              })}
             </div>
           ) : (
             <div className="empty-state">
