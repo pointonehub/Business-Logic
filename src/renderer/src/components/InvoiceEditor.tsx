@@ -577,10 +577,6 @@ export default function InvoiceEditor({
     }
   })()
 
-  const tableFitsWithinPage =
-    !hasActiveBoundedTable ||
-    (tableCapacityInfo.isMeasurementReady && tableCapacityInfo.remainder >= -0.25)
-
   useLayoutEffect(() => {
     if (!hasActiveBoundedTable) {
       pendingTableEditRef.current = null
@@ -2835,7 +2831,7 @@ export default function InvoiceEditor({
                     <>
                       <button
                         className="save-button"
-                        disabled={!canSave || (previewMode !== 'template' && !tableFitsWithinPage)}
+                        disabled={!canSave}
                         onClick={onSaveDraft}
                       >
                         {isSaving
@@ -2858,7 +2854,7 @@ export default function InvoiceEditor({
                       )}
                       <button
                         className="issue-button"
-                        disabled={!canExport || isSaving || isIssuing || (documentKind !== 'other' && !tableFitsWithinPage)}
+                        disabled={!canExport || isSaving || isIssuing}
                         onClick={onIssueInvoice}
                       >
                         {isIssuing

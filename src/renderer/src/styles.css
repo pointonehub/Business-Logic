@@ -235,6 +235,11 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .preview-totals strong { color: var(--brand-ink); font-weight: 650; }
 .preview-totals .grand-total { border-top: 1px solid var(--brand-ink); margin-top: 4px; padding-top: 9px; color: var(--brand-ink); font-size: calc(11px * var(--app-font-scale)); font-weight: 800; }
 .preview-totals .grand-total strong { font-size: calc(12px * var(--app-font-scale)); }
+.preview-totals strong.amount-discount, .preview-items td.amount-discount { color: #059669; }
+.preview-totals strong.amount-paid { color: #2563eb; }
+.preview-totals .balance-due-row { border-top: 2px solid #0284c7; }
+.balance-due-label { font-weight: 700; color: #dc2626; }
+.preview-totals strong.balance-due-amount { color: #dc2626; }
 .preview-notes { border-top: 1px solid var(--brand-text); margin-top: 8px; padding-top: 6px; }
 .preview-notes p { margin: 5px 0; color: #38404b; font-size: calc(9px * var(--app-font-scale)); white-space: pre-wrap; }
 .preview-disclaimer { color: #697381; font-size: calc(10px * var(--app-font-scale)); line-height: 1.45; margin: 10px 1px 0; }
@@ -273,6 +278,8 @@ button:disabled { cursor: not-allowed; opacity: .5; }
   .preview-totals .grand-total strong { font-size: 13pt; }
   .preview-notes { margin-top: 3mm; padding-top: 2mm; }
   .preview-notes p { font-size: 9pt; }
+  .amount-discount, .amount-paid, .balance-due-label, .balance-due-amount { color: var(--brand-ink) !important; }
+  .balance-due-row { border-top-color: var(--brand-ink) !important; }
 }
 /* Final palette contrast and interaction states */
 .topbar, .date-chip, .document-card, .recent-panel { background: var(--brand-surface); }

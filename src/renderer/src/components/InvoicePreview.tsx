@@ -1566,7 +1566,7 @@ export default function InvoicePreview({
               {details.showUnitColumn && <td style={{ textAlign: 'center' }}>{item.unit || '—'}</td>}
               <td>{formatMoneyPlain(Number(item.unitPrice) || 0, details.currency)}</td>
               {details.showDiscountColumn && (
-                <td style={{ textAlign: 'center', color: item.discount ? '#059669' : 'inherit' }}>
+                <td className={item.discount ? 'amount-discount' : undefined} style={{ textAlign: 'center' }}>
                   {item.discount ? (item.discount.endsWith('%') ? item.discount : `${item.discount}%`) : '—'}
                 </td>
               )}
@@ -1588,7 +1588,7 @@ export default function InvoicePreview({
         {Boolean(totals.discountAmount && totals.discountAmount > 0) && (
           <div>
             <span>Discount {details.discountType === 'percent' && details.discountValue ? `(${details.discountValue}%)` : ''}</span>
-            <strong style={{ color: '#059669' }}>−{currencyFormat.format(totals.discountAmount ?? 0)}</strong>
+            <strong className="amount-discount">−{currencyFormat.format(totals.discountAmount ?? 0)}</strong>
           </div>
         )}
         {Boolean(totals.shippingAmount && totals.shippingAmount > 0) && (
@@ -1618,11 +1618,11 @@ export default function InvoicePreview({
           <>
             <div>
               <span>Amount paid / Deposit</span>
-              <strong style={{ color: '#2563eb' }}>−{currencyFormat.format(totals.amountPaid ?? 0)}</strong>
+              <strong className="amount-paid">−{currencyFormat.format(totals.amountPaid ?? 0)}</strong>
             </div>
-            <div className="grand-total" style={{ borderTop: '2px solid #0284c7', marginTop: '6px', paddingTop: '6px' }}>
-              <span style={{ fontWeight: 700, color: '#dc2626' }}>Balance due</span>
-              <strong style={{ color: '#dc2626' }}>{currencyFormat.format(totals.balanceDue ?? (totals.total - (totals.amountPaid ?? 0)))}</strong>
+            <div className="grand-total balance-due-row" style={{ marginTop: '6px', paddingTop: '6px' }}>
+              <span className="balance-due-label">Balance due</span>
+              <strong className="balance-due-amount">{currencyFormat.format(totals.balanceDue ?? (totals.total - (totals.amountPaid ?? 0)))}</strong>
             </div>
           </>
         )}
@@ -1663,14 +1663,6 @@ export default function InvoicePreview({
           <span>⛶</span>
           <span>Click to Enlarge</span>
         </button>
-      )}
-      {interactive && !isPreviewExpanded && standardA4Height > 0 && (
-        <div
-          className="invoice-paper-a4-boundary"
-          style={{ top: `calc(${standardA4Height}px - 1px)` }}
-        >
-          <span>A4 page limit</span>
-        </div>
       )}
     </article>
   )
