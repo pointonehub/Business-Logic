@@ -1460,11 +1460,38 @@ export default function InvoicePreview({
       </div>
       )}
       {documentKind === 'other' && (
-        <div className="letterhead-recipient-details">
-          {details.customerName && <div>{details.customerName}</div>}
-          {details.customerAddress && <div>{details.customerAddress}</div>}
+        <div
+          className={`letterhead-recipient-details${
+            details.customerName || details.customerAddress || details.customerPhone || details.customerEmail
+              ? ' has-recipient'
+              : ''
+          }`}
+        >
+          {(details.customerName ||
+            details.customerAddress ||
+            details.customerPhone ||
+            details.customerEmail) && (
+            <div className="letterhead-recipient-block">
+              <span className="letterhead-recipient-label">TO:</span>
+              {details.customerName && (
+                <strong className="letterhead-recipient-name">{details.customerName}</strong>
+              )}
+              {details.customerAddress && (
+                <div className="letterhead-recipient-address">{details.customerAddress}</div>
+              )}
+              {details.customerPhone && <div>{details.customerPhone}</div>}
+              {details.customerEmail && <div>{details.customerEmail}</div>}
+            </div>
+          )}
           {details.issueDate && (
-            <div>{new Date(`${details.issueDate}T00:00:00`).toLocaleDateString()}</div>
+            <div className="letterhead-recipient-date">
+              Date:{' '}
+              {new Date(`${details.issueDate}T00:00:00`).toLocaleDateString('en-GB', {
+                day: 'numeric',
+                month: 'long',
+                year: 'numeric',
+              })}
+            </div>
           )}
         </div>
       )}

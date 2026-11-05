@@ -1981,6 +1981,24 @@ export default function InvoiceEditor({
                             />
                           </label>
                           <label className="letterhead-inline-field">
+                            <span>Recipient phone</span>
+                            <input
+                              name="customerPhone"
+                              value={details.customerPhone}
+                              onChange={updateDetails}
+                              placeholder="e.g. +234 801 234 5678"
+                            />
+                          </label>
+                          <label className="letterhead-inline-field">
+                            <span>Recipient email</span>
+                            <input
+                              name="customerEmail"
+                              value={details.customerEmail}
+                              onChange={updateDetails}
+                              placeholder="recipient@company.com"
+                            />
+                          </label>
+                          <label className="letterhead-inline-field">
                             <span>Date</span>
                             <input
                               name="issueDate"
