@@ -554,6 +554,8 @@ type Props = {
   onTableMeasurementsChange?: (measurement: TableHeightMeasurement | null) => void
   showAlignmentGuides?: boolean
   interactive?: boolean
+  /** Render an off-screen A4 surface using print typography for capacity measurement. */
+  printMeasure?: boolean
 }
 
 const A4_BASE_WIDTH_PX = 794
@@ -578,6 +580,7 @@ export default function InvoicePreview({
   onTableMeasurementsChange,
   showAlignmentGuides = false,
   interactive = true,
+  printMeasure = false,
 }: Props) {
   const activeLogo = details.companyLogo || companyLogo
   const activeScale = details.companyLogoScale ?? companyLogoScale ?? 100
@@ -1321,7 +1324,7 @@ export default function InvoicePreview({
   const paperContent = (
     <article
       ref={standardPaperRef}
-      className={`invoice-paper${isPreviewExpanded ? ' invoice-paper-expanded' : interactive ? ' invoice-paper-interactive invoice-paper-grow' : ''}`}
+      className={`invoice-paper${printMeasure ? ' print-measure' : ''}${isPreviewExpanded ? ' invoice-paper-expanded' : interactive ? ' invoice-paper-interactive invoice-paper-grow' : ''}`}
       style={
         !isPreviewExpanded && interactive && standardA4Height > 0
           ? ({

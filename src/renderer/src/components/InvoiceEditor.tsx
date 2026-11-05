@@ -1,4 +1,4 @@
-import { useState, useEffect, useLayoutEffect, useRef, type ChangeEvent } from 'react'
+import { useState, useEffect, useLayoutEffect, useRef, useCallback, type ChangeEvent } from 'react'
 import {
   type DocumentDefaults,
   type DocumentKind,
@@ -263,7 +263,9 @@ export default function InvoiceEditor({
   onOpenAppearance,
 }: Props) {
   const [isTableEnlarged, setIsTableEnlarged] = useState(false)
-  const [tableMeasurement, setTableMeasurement] = useState<TableHeightMeasurement | null>(null)
+  const [screenTableMeasurement, setScreenTableMeasurement] = useState<TableHeightMeasurement | null>(null)
+  const [printTableMeasurement, setPrintTableMeasurement] = useState<TableHeightMeasurement | null>(null)
+  const tableMeasurement = previewMode === 'template' ? screenTableMeasurement : printTableMeasurement
   const [tableCapacityMessage, setTableCapacityMessage] = useState('')
   const [showAlignmentGuides, setShowAlignmentGuides] = useState(false)
   const pendingTableEditRef = useRef<{
@@ -551,6 +553,13 @@ export default function InvoiceEditor({
         </label>
       )}
     </div>
+  )
+
+  const handleScreenTableMeasurement = useCallback(
+    (measurement: TableHeightMeasurement | null) => {
+      if (previewMode === 'template') setScreenTableMeasurement(measurement)
+    },
+    [previewMode],
   )
 
   const tableCapacityInfo = (() => {
@@ -3394,8 +3403,34 @@ export default function InvoiceEditor({
                 companyLogo={companyLogo}
                 companyLogoScale={companyLogoScale}
                 showAlignmentGuides={showAlignmentGuides}
-                onTableMeasurementsChange={setTableMeasurement}
+                onTableMeasurementsChange={handleScreenTableMeasurement}
               />
+
+              {documentKind !== 'other' && previewMode === 'generated' && (
+                <div className="print-measure-host" aria-hidden="true">
+                  <InvoicePreview
+                    details={details}
+                    items={items}
+                    documentKind={documentKind}
+                    documentStatus={documentStatus}
+                    voidReason={voidReason}
+                    totals={totals}
+                    currencyFormat={currencyFormat}
+                    isPreviewExpanded={false}
+                    onSetExpanded={() => {}}
+                    previewMode="generated"
+                    matchingTemplate={matchingTemplate}
+                    templateContent={templateContent}
+                    templateLoading={templateLoading}
+                    onNavigateTemplates={onNavigateTemplates}
+                    companyLogo={companyLogo}
+                    companyLogoScale={companyLogoScale}
+                    onTableMeasurementsChange={setPrintTableMeasurement}
+                    printMeasure
+                    interactive={false}
+                  />
+                </div>
+              )}
 
               <p className="preview-disclaimer">
                 {documentStatus === 'void'

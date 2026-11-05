@@ -281,6 +281,84 @@ button:disabled { cursor: not-allowed; opacity: .5; }
   .amount-discount, .amount-paid, .balance-due-label, .balance-due-amount { color: var(--brand-ink) !important; }
   .balance-due-row { border-top-color: var(--brand-ink) !important; }
 }
+
+/* Off-screen A4 measurement surface: mirrors the print layout so the table
+   capacity check is based on the real printed page, not the scaled preview. */
+.print-measure-host {
+  position: fixed;
+  left: -10000px;
+  top: 0;
+  width: 210mm;
+  height: 297mm;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: -1;
+}
+.print-measure.invoice-paper {
+  width: 210mm;
+  height: 297mm;
+  min-height: 0;
+  aspect-ratio: auto;
+  box-sizing: border-box;
+  overflow: hidden;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  padding: 15mm;
+  background: #fff;
+  color: var(--brand-ink);
+  font-size: 10pt;
+}
+.print-measure .invoice-paper-header { gap: 8mm; padding-bottom: 4mm; }
+.print-measure .invoice-paper-header h2 { font-size: 16pt; }
+.print-measure .invoice-paper-header p,
+.print-measure .bill-to p { font-size: 9pt; }
+.print-measure .preview-brand-mark { width: 10mm; height: 10mm; font-size: 9pt; }
+.print-measure .preview-brand-mark.custom-logo {
+  width: auto !important;
+  height: min(18mm, var(--print-logo-height)) !important;
+  max-width: min(55mm, var(--print-logo-max-width)) !important;
+  max-height: 18mm !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  border-radius: 0 !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: flex-start !important;
+  margin-bottom: 3mm !important;
+}
+.print-measure .preview-brand-mark.custom-logo img {
+  height: 100% !important;
+  width: auto !important;
+  max-width: 100% !important;
+  max-height: 100% !important;
+  object-fit: contain !important;
+}
+.print-measure .invoice-heading span { font-size: 22pt; }
+.print-measure .invoice-heading strong { font-size: 10pt; }
+.print-measure .printed-draft { font-size: 8pt; }
+.print-measure .printed-void { font-size: 9pt; }
+.print-measure .invoice-reference { gap: 3mm 5mm; padding: 3mm 0; }
+.print-measure .invoice-reference span,
+.print-measure .bill-to > span,
+.print-measure .preview-notes > span { font-size: 8pt; }
+.print-measure .invoice-reference strong,
+.print-measure .bill-to strong { font-size: 10pt; }
+.print-measure .bill-to { padding: 3mm 0; }
+.print-measure .preview-items { margin-top: 2mm; }
+.print-measure .preview-items th { padding: 2mm 2mm; font-size: 8pt; text-align: center; }
+.print-measure .preview-items td { padding: 2.5mm 2mm; font-size: 9pt; }
+.print-measure .preview-items tr { break-inside: avoid; page-break-inside: avoid; }
+.print-measure .preview-totals { width: 58%; margin-top: 3mm; }
+.print-measure .preview-totals div { padding: 1mm 0; font-size: 9pt; }
+.print-measure .preview-totals .grand-total { font-size: 12pt; }
+.print-measure .preview-totals .grand-total strong { font-size: 13pt; }
+.print-measure .preview-notes { margin-top: 3mm; padding-top: 2mm; }
+.print-measure .preview-notes p { font-size: 9pt; }
+@media print {
+  .print-measure-host { display: none !important; }
+}
 /* Final palette contrast and interaction states */
 .topbar, .date-chip, .document-card, .recent-panel { background: var(--brand-surface); }
 .local-badge { color: var(--brand-ink); }
