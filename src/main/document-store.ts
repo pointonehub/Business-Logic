@@ -106,9 +106,9 @@ function normalizeInput(
       }
       description = item.description
     } else if (!requireLineItemDescription) {
-      description = text(item.description ?? '', `Line item ${index + 1} description`, 200)
+      description = text(item.description ?? '', `Line item ${index + 1} description`, 5000)
     } else {
-      description = text(item.description, `Line item ${index + 1} description`, 200, true)
+      description = text(item.description, `Line item ${index + 1} description`, 5000, true)
     }
     const quantityInput = typeof item.quantity === 'string' ? item.quantity.trim() : ''
     const unitPriceInput = typeof item.unitPrice === 'string' ? item.unitPrice.trim() : ''
