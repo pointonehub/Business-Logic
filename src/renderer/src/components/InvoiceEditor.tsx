@@ -268,11 +268,6 @@ export default function InvoiceEditor({
   const tableMeasurement = previewMode === 'template' ? screenTableMeasurement : printTableMeasurement
   const [tableCapacityMessage, setTableCapacityMessage] = useState('')
   const [showAlignmentGuides, setShowAlignmentGuides] = useState(false)
-  const pendingTableEditRef = useRef<{
-    signature: string
-    rollbackItems: LineItem[]
-    rollbackRemainder: number | null
-  } | null>(null)
 
   useEffect(() => {
     if (!isTableEnlarged) return
@@ -463,23 +458,7 @@ export default function InvoiceEditor({
       (currentDocument?.voidedAt ?? '') < (currentDocument?.updatedAt ?? ''))
 
   const commitTableItems = (nextItems: LineItem[]) => {
-    if (hasActiveBoundedTable) {
-      const existingPendingEdit = pendingTableEditRef.current
-      const itemsAreMeasured =
-        tableMeasurement?.itemsSignature === getTableItemsSignature(items)
-      const measuredTotalHeight = itemsAreMeasured && tableMeasurement
-        ? tableMeasurement.rowHeights.reduce((sum, height) => sum + height, 0)
-        : null
-      const measuredRemainder = itemsAreMeasured && tableMeasurement && measuredTotalHeight !== null
-        ? tableMeasurement.tableBodyHeight - measuredTotalHeight
-        : null
-      pendingTableEditRef.current = {
-        signature: getTableItemsSignature(nextItems),
-        rollbackItems: existingPendingEdit?.rollbackItems || items,
-        rollbackRemainder: existingPendingEdit?.rollbackRemainder ?? measuredRemainder,
-      }
-      setTableCapacityMessage('')
-    }
+    setTableCapacityMessage('')
     setItems(nextItems)
     setIsDirty(true)
   }
@@ -587,13 +566,7 @@ export default function InvoiceEditor({
   })()
 
   useLayoutEffect(() => {
-    if (!hasActiveBoundedTable) {
-      pendingTableEditRef.current = null
-      setTableCapacityMessage('')
-      return
-    }
-    if (!hasTableEntryContent) {
-      pendingTableEditRef.current = null
+    if (!hasActiveBoundedTable || !hasTableEntryContent) {
       setTableCapacityMessage('')
       return
     }
@@ -608,41 +581,12 @@ export default function InvoiceEditor({
 
     const totalRowsHeight = tableMeasurement.rowHeights.reduce((sum, height) => sum + height, 0)
     const fits = totalRowsHeight <= tableMeasurement.tableBodyHeight + 0.25
-    const currentRemainder = tableMeasurement.tableBodyHeight - totalRowsHeight
-    const pendingEdit = pendingTableEditRef.current
-
-    if (fits) {
-      if (pendingEdit?.signature === tableMeasurement.itemsSignature) {
-        pendingTableEditRef.current = null
-      }
-      setTableCapacityMessage('')
-      return
-    }
-
-    if (pendingEdit?.signature === tableMeasurement.itemsSignature) {
-      pendingTableEditRef.current = null
-      const improvesExistingTemplateOverflow =
-        activeTableMode === 'template' &&
-        pendingEdit.rollbackRemainder !== null &&
-        pendingEdit.rollbackRemainder < -0.25 &&
-        currentRemainder >= pendingEdit.rollbackRemainder - 0.25
-      if (improvesExistingTemplateOverflow) {
-        setTableCapacityMessage(
-          'This draft still exceeds the table boundary. Keep shortening entries or remove rows before issuing.',
-        )
-        return
-      }
-      setItems(pendingEdit.rollbackItems)
-      setIsDirty(true)
-      setTableCapacityMessage(
-        'That change would extend the entries past the table boundary. Shorten it or remove another row.',
-      )
-    } else {
-      setTableCapacityMessage(
-        'These entries exceed the table boundary. Shorten an entry or remove a row to make them fit.',
-      )
-    }
-  }, [activeTableMode, hasActiveBoundedTable, hasTableEntryContent, items, setIsDirty, setItems, tableMeasurement])
+    setTableCapacityMessage(
+      fits
+        ? ''
+        : 'These entries exceed the A4 table area. The printed table may be clipped — shorten an entry or remove a row if needed.',
+    )
+  }, [activeTableMode, hasActiveBoundedTable, hasTableEntryContent, items, tableMeasurement])
 
   const getSlotValue = (slot: TemplateSlotMapping): string => {
     const role = slot.role?.toLowerCase() || ''
@@ -1691,16 +1635,8 @@ export default function InvoiceEditor({
                       <button
                         className="add-item-button"
                         type="button"
-                        disabled={tableCapacityInfo.isAtCapacity}
-                        title={
-                          !tableCapacityInfo.isMeasurementReady
-                            ? 'Measuring the rendered table layout'
-                            : tableCapacityInfo.isAtCapacity
-                              ? 'Less than 37 px remains inside the table boundary'
-                              : 'Add another row'
-                        }
+                        title="Add another row"
                         onClick={() => {
-                          if (!tableCapacityInfo.isMeasurementReady || tableCapacityInfo.isAtCapacity) return
                           commitTableItems([
                             ...items,
                             {
@@ -1720,7 +1656,7 @@ export default function InvoiceEditor({
                       )}
                       {tableCapacityInfo.isMeasurementReady && tableCapacityInfo.isAtCapacity && (
                         <span className="table-capacity-warning">
-                          ⚠️ Table boundary full ({tableCapacityInfo.currentRows} items fill the drawn table area)
+                          ⚠️ A4 table area reached ({tableCapacityInfo.currentRows} items). You can still add rows, but the printed table may be clipped.
                         </span>
                       )}
                     </div>
@@ -2425,16 +2361,8 @@ export default function InvoiceEditor({
                     <button
                       className="add-item-button"
                       type="button"
-                      disabled={tableCapacityInfo.isAtCapacity}
-                      title={
-                        !tableCapacityInfo.isMeasurementReady
-                          ? 'Measuring the A4 table space'
-                          : tableCapacityInfo.isAtCapacity
-                            ? 'Less than 37 px remains in the A4 table area'
-                            : 'Add another row'
-                      }
+                      title="Add another row"
                       onClick={() => {
-                        if (!tableCapacityInfo.isMeasurementReady || tableCapacityInfo.isAtCapacity) return
                         commitTableItems([
                           ...items,
                           {
@@ -2454,7 +2382,7 @@ export default function InvoiceEditor({
                     )}
                     {tableCapacityInfo.isMeasurementReady && tableCapacityInfo.isAtCapacity && (
                       <span className="table-capacity-warning">
-                        Table boundary full ({tableCapacityInfo.currentRows} items fill the A4 page table area)
+                        A4 table area reached ({tableCapacityInfo.currentRows} items). You can still add rows, but the printed table may be clipped.
                       </span>
                     )}
                     <div className="pricing-options">
@@ -3255,16 +3183,8 @@ export default function InvoiceEditor({
                         <button
                           type="button"
                           className="enlarged-add-btn"
-                          disabled={tableCapacityInfo.isAtCapacity}
-                          title={
-                            !tableCapacityInfo.isMeasurementReady
-                              ? 'Measuring the rendered table layout'
-                              : tableCapacityInfo.isAtCapacity
-                                ? 'Less than 37 px remains inside the table boundary'
-                                : 'Add another row'
-                          }
+                          title="Add another row"
                           onClick={() => {
-                            if (!tableCapacityInfo.isMeasurementReady || tableCapacityInfo.isAtCapacity) return
                             commitTableItems([
                               ...items,
                               {
@@ -3284,7 +3204,7 @@ export default function InvoiceEditor({
                         )}
                         {tableCapacityInfo.isMeasurementReady && tableCapacityInfo.isAtCapacity && (
                           <span className="table-capacity-warning">
-                            ⚠️ Table boundary full ({tableCapacityInfo.currentRows} items fill the drawn table area)
+                            ⚠️ A4 table area reached ({tableCapacityInfo.currentRows} items). You can still add rows, but the printed table may be clipped.
                           </span>
                         )}
                       </div>
