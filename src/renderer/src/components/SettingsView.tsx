@@ -5,6 +5,7 @@ import { POPULAR_CURRENCIES, WORLD_CURRENCIES } from '../../../shared/currencies
 type Props = {
   settingsForm: BusinessSettings
   savedNumbering: DocumentNumberingSettings
+  hasIssuedDocuments: boolean
   settingsError: string
   settingsMessage: string
   isSavingSettings: boolean
@@ -18,6 +19,7 @@ type Props = {
 export default function SettingsView({
   settingsForm,
   savedNumbering,
+  hasIssuedDocuments,
   settingsError,
   settingsMessage,
   isSavingSettings,
@@ -52,20 +54,22 @@ export default function SettingsView({
 
   const detectLockedFormatChanges = (): string[] => {
     const changed: string[] = []
-    if (locks.standardInvoice && numbering.standardInvoicePrefix !== savedNumbering.standardInvoicePrefix) changed.push('Standard Invoice')
-    if (locks.templatedInvoice && numbering.templatedInvoicePrefix !== savedNumbering.templatedInvoicePrefix) changed.push('Templated Invoice')
-    if (locks.standardProforma && numbering.standardProformaPrefix !== savedNumbering.standardProformaPrefix) changed.push('Standard Proforma')
-    if (locks.templatedProforma && numbering.templatedProformaPrefix !== savedNumbering.templatedProformaPrefix) changed.push('Templated Proforma')
-    if (locks.standardLetterhead && (numbering.standardLetterheadPrefix ?? 'LTR') !== (savedNumbering.standardLetterheadPrefix ?? 'LTR')) changed.push('Standard Letterhead')
-    if (locks.templatedLetterhead && (numbering.templatedLetterheadPrefix ?? 'T-LTR') !== (savedNumbering.templatedLetterheadPrefix ?? 'T-LTR')) changed.push('Templated Letterhead')
-    if (
-      locks.global &&
-      (numbering.separator !== savedNumbering.separator ||
-        numbering.includeYear !== savedNumbering.includeYear ||
-        numbering.paddingDigits !== savedNumbering.paddingDigits)
-    ) {
-      changed.push('numbering format (separator, year, padding)')
+    const warnIfChanged = (guard: boolean, isChanged: boolean, label: string) => {
+      if (guard && isChanged) changed.push(label)
     }
+    warnIfChanged(locks.standardInvoice || hasIssuedDocuments, numbering.standardInvoicePrefix !== savedNumbering.standardInvoicePrefix, 'Standard Invoice')
+    warnIfChanged(locks.templatedInvoice || hasIssuedDocuments, numbering.templatedInvoicePrefix !== savedNumbering.templatedInvoicePrefix, 'Templated Invoice')
+    warnIfChanged(locks.standardProforma || hasIssuedDocuments, numbering.standardProformaPrefix !== savedNumbering.standardProformaPrefix, 'Standard Proforma')
+    warnIfChanged(locks.templatedProforma || hasIssuedDocuments, numbering.templatedProformaPrefix !== savedNumbering.templatedProformaPrefix, 'Templated Proforma')
+    warnIfChanged(locks.standardLetterhead || hasIssuedDocuments, (numbering.standardLetterheadPrefix ?? 'LTR') !== (savedNumbering.standardLetterheadPrefix ?? 'LTR'), 'Standard Letterhead')
+    warnIfChanged(locks.templatedLetterhead || hasIssuedDocuments, (numbering.templatedLetterheadPrefix ?? 'T-LTR') !== (savedNumbering.templatedLetterheadPrefix ?? 'T-LTR'), 'Templated Letterhead')
+    warnIfChanged(
+      locks.global || hasIssuedDocuments,
+      numbering.separator !== savedNumbering.separator ||
+        numbering.includeYear !== savedNumbering.includeYear ||
+        numbering.paddingDigits !== savedNumbering.paddingDigits,
+      'numbering format (separator, year, padding)',
+    )
     return changed
   }
 

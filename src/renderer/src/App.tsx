@@ -831,6 +831,13 @@ export default function App() {
       } catch {
         setSettingsForm(businessSettings)
       }
+      // Refresh the document list so numbering-change warnings reflect issued docs.
+      try {
+        const docs = await window.pointOne.listInvoices()
+        setSavedDocuments(docs)
+      } catch {
+        // Keep the in-memory list if the refresh fails.
+      }
       setActiveView('settings')
     }
     if (activeView === 'appearance') void navigateWithSettingsGuard(navigate)
@@ -1733,6 +1740,7 @@ export default function App() {
             <SettingsView
               settingsForm={settingsForm}
               savedNumbering={businessSettings.numbering ?? DEFAULT_NUMBERING_SETTINGS}
+              hasIssuedDocuments={savedDocuments.some((d) => d.status === 'issued' || d.status === 'void')}
               settingsError={settingsError}
               settingsMessage={settingsMessage}
               isSavingSettings={isSavingSettings}
