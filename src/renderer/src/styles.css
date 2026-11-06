@@ -197,6 +197,9 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .bill-to p { margin: -1px 0 0; color: #647080; font-size: calc(9px * var(--app-font-scale)); }
 .invoice-ship-to { display: flex; flex-direction: column; gap: 2px; margin-top: 4px; }
 .invoice-ship-to > span { color: #798391; font-size: calc(8px * var(--app-font-scale)); font-weight: 800; letter-spacing: .8px; }
+.invoice-bill-row { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.invoice-bill-row .bill-to { flex: 1 1 auto; min-width: 0; }
+.invoice-bill-row .invoice-reference { flex: 0 0 auto; grid-template-columns: repeat(2, auto); justify-content: end; text-align: right; border-bottom: 0; }
 .invoice-payment-details { border-top: 1px solid var(--brand-muted-surface); margin-top: 5px; padding-top: 4px; color: #38404b; font-size: calc(8px * var(--app-font-scale)); line-height: 1.3; overflow-wrap: anywhere; }
 .invoice-payment-details p { margin: 2px 0; }
 .preview-items { width: 100%; border-collapse: collapse; margin-top: 4px; }
@@ -251,9 +254,9 @@ button:disabled { cursor: not-allowed; opacity: .5; }
   .sidebar, .topbar, .editor-heading, .invoice-form, .preview-toolbar, .export-hint, .preview-disclaimer { display: none !important; }
   .app-shell, .main-content, .editor-page, .editor-grid, .preview-column { display: block; width: 100%; max-width: none; min-height: 0; margin: 0; padding: 0; }
   .preview-column { position: static; }
-  .invoice-paper { width: 210mm; height: 297mm; min-height: 0; aspect-ratio: auto; box-sizing: border-box; overflow: hidden; margin: 0; border: 0; border-radius: 0; box-shadow: none; padding: 15mm; background: #fff !important; color: var(--brand-ink); }
+  .invoice-paper { width: 210mm; height: 297mm; min-height: 0; aspect-ratio: auto; box-sizing: border-box; overflow: hidden; margin: 0; border: 0; border-radius: 0; box-shadow: none; padding: 12mm; background: #fff !important; color: var(--brand-ink); }
   .invoice-paper-expanded { --app-font-scale: 1 !important; }
-  .invoice-paper-header { gap: 8mm; padding-bottom: 4mm; }
+  .invoice-paper-header { gap: 4mm; padding-bottom: 3mm; }
   .invoice-paper-header h2 { font-size: 16pt; }
   .invoice-paper-header p, .bill-to p { font-size: 9pt; }
   .preview-brand-mark { width: 10mm; height: 10mm; font-size: 9pt; }
@@ -264,19 +267,23 @@ button:disabled { cursor: not-allowed; opacity: .5; }
   .invoice-heading strong { font-size: 10pt; }
   .printed-draft { font-size: 8pt; }
   .printed-void { font-size: 9pt; }
-  .invoice-reference { gap: 3mm 5mm; padding: 3mm 0; }
+  .invoice-reference { gap: 2mm 4mm; padding: 2mm 0; }
   .invoice-reference span, .bill-to > span, .preview-notes > span { font-size: 8pt; }
   .invoice-reference strong, .bill-to strong { font-size: 10pt; }
-  .bill-to { padding: 3mm 0; }
+  .bill-to { padding: 2mm 0; }
+  .invoice-bill-row { display: flex; justify-content: space-between; align-items: flex-start; gap: 8mm; }
+  .invoice-bill-row .bill-to { flex: 1 1 auto; min-width: 0; }
+  .invoice-bill-row .invoice-reference { flex: 0 0 auto; grid-template-columns: repeat(2, auto); justify-content: end; text-align: right; border-bottom: 0; }
+  .invoice-payment-details { margin-top: 1.5mm; padding-top: 1.5mm; }
   .preview-items { margin-top: 2mm; }
   .preview-items th { padding: 2mm 2mm; font-size: 8pt; text-align: center; }
   .preview-items td { padding: 2.5mm 2mm; font-size: 9pt; }
   .preview-items tr { break-inside: avoid; page-break-inside: avoid; }
   .preview-totals { width: 58%; margin-top: 3mm; }
-  .preview-totals div { padding: 1mm 0; font-size: 9pt; }
+  .preview-totals div { padding: 0.6mm 0; font-size: 9pt; }
   .preview-totals .grand-total { font-size: 12pt; }
   .preview-totals .grand-total strong { font-size: 13pt; }
-  .preview-notes { margin-top: 3mm; padding-top: 2mm; }
+  .preview-notes { margin-top: 2mm; padding-top: 1.5mm; }
   .preview-notes p { font-size: 9pt; }
   .amount-discount, .amount-paid, .balance-due-label, .balance-due-amount { color: var(--brand-ink) !important; }
   .balance-due-row { border-top-color: var(--brand-ink) !important; }
@@ -305,12 +312,12 @@ button:disabled { cursor: not-allowed; opacity: .5; }
   border: 0;
   border-radius: 0;
   box-shadow: none;
-  padding: 15mm;
+  padding: 12mm;
   background: #fff;
   color: var(--brand-ink);
   font-size: 10pt;
 }
-.print-measure .invoice-paper-header { gap: 8mm; padding-bottom: 4mm; }
+.print-measure .invoice-paper-header { gap: 4mm; padding-bottom: 3mm; }
 .print-measure .invoice-paper-header h2 { font-size: 16pt; }
 .print-measure .invoice-paper-header p,
 .print-measure .bill-to p { font-size: 9pt; }
@@ -339,22 +346,26 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .print-measure .invoice-heading strong { font-size: 10pt; }
 .print-measure .printed-draft { font-size: 8pt; }
 .print-measure .printed-void { font-size: 9pt; }
-.print-measure .invoice-reference { gap: 3mm 5mm; padding: 3mm 0; }
+.print-measure .invoice-reference { gap: 2mm 4mm; padding: 2mm 0; }
 .print-measure .invoice-reference span,
 .print-measure .bill-to > span,
 .print-measure .preview-notes > span { font-size: 8pt; }
 .print-measure .invoice-reference strong,
 .print-measure .bill-to strong { font-size: 10pt; }
-.print-measure .bill-to { padding: 3mm 0; }
+.print-measure .bill-to { padding: 2mm 0; }
+.print-measure .invoice-bill-row { display: flex; justify-content: space-between; align-items: flex-start; gap: 8mm; }
+.print-measure .invoice-bill-row .bill-to { flex: 1 1 auto; min-width: 0; }
+.print-measure .invoice-bill-row .invoice-reference { flex: 0 0 auto; grid-template-columns: repeat(2, auto); justify-content: end; text-align: right; border-bottom: 0; }
+.print-measure .invoice-payment-details { margin-top: 1.5mm; padding-top: 1.5mm; }
 .print-measure .preview-items { margin-top: 2mm; }
 .print-measure .preview-items th { padding: 2mm 2mm; font-size: 8pt; text-align: center; }
 .print-measure .preview-items td { padding: 2.5mm 2mm; font-size: 9pt; }
 .print-measure .preview-items tr { break-inside: avoid; page-break-inside: avoid; }
 .print-measure .preview-totals { width: 58%; margin-top: 3mm; }
-.print-measure .preview-totals div { padding: 1mm 0; font-size: 9pt; }
+.print-measure .preview-totals div { padding: 0.6mm 0; font-size: 9pt; }
 .print-measure .preview-totals .grand-total { font-size: 12pt; }
 .print-measure .preview-totals .grand-total strong { font-size: 13pt; }
-.print-measure .preview-notes { margin-top: 3mm; padding-top: 2mm; }
+.print-measure .preview-notes { margin-top: 2mm; padding-top: 1.5mm; }
 .print-measure .preview-notes p { font-size: 9pt; }
 .invoice-preview-backdrop .invoice-paper-enlarged {
   margin: 0 auto;

@@ -726,9 +726,9 @@ export default function InvoicePreview({
         measure = () => {
           const paperWidth = paper.getBoundingClientRect().width
           const a4HeightDisplay = paperWidth * (297 / 210)
-          // Match the print layout's 15mm page padding so the capacity check
+          // Match the print layout's 12mm page padding so the capacity check
           // reflects the real A4 table area, not the smaller screen padding.
-          const printPaddingDisplay = paperWidth * (15 / 210)
+          const printPaddingDisplay = paperWidth * (12 / 210)
           const topHeight = top.getBoundingClientRect().height
           const bottomHeight = bottom.getBoundingClientRect().height
           const headHeight = head?.getBoundingClientRect().height || 0
@@ -1320,7 +1320,7 @@ export default function InvoicePreview({
         !isPreviewExpanded && interactive && standardA4Height > 0
           ? ({
               minHeight: `${standardA4Height}px`,
-              '--invoice-paper-padding': `${standardPaperWidth * (15 / 210)}px`,
+              '--invoice-paper-padding': `${standardPaperWidth * (12 / 210)}px`,
             } as CSSProperties)
           : undefined
       }
@@ -1371,11 +1371,19 @@ export default function InvoicePreview({
           ) : null}
           <h2>{details.companyName || 'Your business'}</h2>
           {details.companyAddress && <p>{details.companyAddress}</p>}
-          {details.companyEmail && <p>{details.companyEmail}</p>}
-          {details.companyPhone && <p>{details.companyPhone}</p>}
-          {documentKind !== 'other' && details.companyTaxId && <p>{details.taxLabel || 'Tax'} ID: {details.companyTaxId}</p>}
-          {(documentKind !== 'other' || details.showRegistrationNumber === true) && details.companyRegistrationNumber && (
-            <p>Registration no.: {details.companyRegistrationNumber}</p>
+          {(details.companyEmail || details.companyPhone) && (
+            <p>{[details.companyEmail, details.companyPhone].filter(Boolean).join(' · ')}</p>
+          )}
+          {documentKind !== 'other' && (details.companyTaxId || details.companyRegistrationNumber) && (
+            <p>
+              {[
+                details.companyTaxId ? `${details.taxLabel || 'Tax'} ID: ${details.companyTaxId}` : '',
+                details.companyRegistrationNumber ? `Reg. no.: ${details.companyRegistrationNumber}` : '',
+              ].filter(Boolean).join(' · ')}
+            </p>
+          )}
+          {documentKind === 'other' && details.showRegistrationNumber === true && details.companyRegistrationNumber && (
+            <p>Reg. no.: {details.companyRegistrationNumber}</p>
           )}
         </div>
         <div className="invoice-heading">
@@ -1397,65 +1405,65 @@ export default function InvoicePreview({
         </div>
       </div>
       {documentKind !== 'other' && (
-      <div className="invoice-reference">
-        <div>
-          <span>{documentKind === 'proforma' ? 'PRO FORMA NUMBER' : 'INVOICE NUMBER'}</span>
-          <strong>{details.invoiceNumber || 'Assigned when issued'}</strong>
+        <div className="invoice-bill-row">
+          <div className="bill-to">
+            <span>BILL TO</span>
+            <strong>{details.customerName || 'Customer name'}</strong>
+            {details.customerId && <p>Customer ID: {details.customerId}</p>}
+            {details.customerAddress && <p>{details.customerAddress}</p>}
+            {details.customerEmail && <p>{details.customerEmail}</p>}
+            {details.customerPhone && <p>{details.customerPhone}</p>}
+            {details.customerTaxId && <p>Tax ID: {details.customerTaxId}</p>}
+            {details.shippingAddress && (
+              <div className="invoice-ship-to">
+                <span>SHIP TO</span>
+                <p>{details.shippingAddress}</p>
+              </div>
+            )}
+          </div>
+          <div className="invoice-reference">
+            <div>
+              <span>{documentKind === 'proforma' ? 'PRO FORMA NUMBER' : 'INVOICE NUMBER'}</span>
+              <strong>{details.invoiceNumber || 'Assigned when issued'}</strong>
+            </div>
+            <div>
+              <span>ISSUE DATE</span>
+              <strong>
+                {details.issueDate
+                  ? new Date(`${details.issueDate}T00:00:00`).toLocaleDateString()
+                  : '—'}
+              </strong>
+            </div>
+            {details.supplyDate && (
+              <div>
+                <span>{documentKind === 'proforma' ? 'EXPECTED SUPPLY' : 'DATE OF SUPPLY'}</span>
+                <strong>{new Date(`${details.supplyDate}T00:00:00`).toLocaleDateString()}</strong>
+              </div>
+            )}
+            {details.dueDate && (
+              <div>
+                <span>DUE DATE</span>
+                <strong>
+                  {new Date(`${details.dueDate}T00:00:00`).toLocaleDateString()}
+                </strong>
+              </div>
+            )}
+            {details.validUntilDate && (
+              <div>
+                <span>VALID UNTIL</span>
+                <strong>
+                  {new Date(`${details.validUntilDate}T00:00:00`).toLocaleDateString()}
+                </strong>
+              </div>
+            )}
+            {details.purchaseOrderNumber && (
+              <div>
+                <span>PO / REFERENCE</span>
+                <strong>{details.purchaseOrderNumber}</strong>
+              </div>
+            )}
+          </div>
         </div>
-        <div>
-          <span>ISSUE DATE</span>
-          <strong>
-            {details.issueDate
-              ? new Date(`${details.issueDate}T00:00:00`).toLocaleDateString()
-              : '—'}
-          </strong>
-        </div>
-        {details.supplyDate && (
-          <div>
-            <span>{documentKind === 'proforma' ? 'EXPECTED SUPPLY' : 'DATE OF SUPPLY'}</span>
-            <strong>{new Date(`${details.supplyDate}T00:00:00`).toLocaleDateString()}</strong>
-          </div>
-        )}
-        {details.dueDate && (
-          <div>
-            <span>DUE DATE</span>
-            <strong>
-              {new Date(`${details.dueDate}T00:00:00`).toLocaleDateString()}
-            </strong>
-          </div>
-        )}
-        {details.validUntilDate && (
-          <div>
-            <span>VALID UNTIL</span>
-            <strong>
-              {new Date(`${details.validUntilDate}T00:00:00`).toLocaleDateString()}
-            </strong>
-          </div>
-        )}
-        {details.purchaseOrderNumber && (
-          <div>
-            <span>PO / REFERENCE</span>
-            <strong>{details.purchaseOrderNumber}</strong>
-          </div>
-        )}
-      </div>
-      )}
-      {documentKind !== 'other' && (
-      <div className="bill-to">
-        <span>BILL TO</span>
-        <strong>{details.customerName || 'Customer name'}</strong>
-        {details.customerId && <p>Customer ID: {details.customerId}</p>}
-        {details.customerAddress && <p>{details.customerAddress}</p>}
-        {details.customerEmail && <p>{details.customerEmail}</p>}
-        {details.customerPhone && <p>{details.customerPhone}</p>}
-        {details.customerTaxId && <p>Tax ID: {details.customerTaxId}</p>}
-        {details.shippingAddress && (
-          <div className="invoice-ship-to">
-            <span>SHIP TO</span>
-            <p>{details.shippingAddress}</p>
-          </div>
-        )}
-      </div>
       )}
       {documentKind === 'other' && (
         <div className="letterhead-recipient-details">
