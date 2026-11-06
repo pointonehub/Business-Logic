@@ -630,18 +630,9 @@ export default function InvoicePreview({
     const measure = () => {
       const width = paper.getBoundingClientRect().width
       if (width <= 0) return
-      if (!isPreviewExpanded) {
-        standardPreviewBaseWidthRef.current = width
-        setStandardPaperWidth((previous) => (Math.abs(previous - width) > 1 ? width : previous))
-        paper.style.removeProperty('--app-font-scale')
-        return
-      }
-      if (standardPreviewBaseWidthRef.current <= 0) return
-      const appScale = Number.parseFloat(
-        getComputedStyle(document.documentElement).getPropertyValue('--app-font-scale'),
-      ) || 1
-      const previewScale = width / standardPreviewBaseWidthRef.current
-      paper.style.setProperty('--app-font-scale', String(appScale * previewScale))
+      standardPreviewBaseWidthRef.current = width
+      setStandardPaperWidth((previous) => (Math.abs(previous - width) > 1 ? width : previous))
+      paper.style.removeProperty('--app-font-scale')
     }
     measure()
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure)
@@ -652,7 +643,7 @@ export default function InvoicePreview({
       window.removeEventListener('resize', measure)
       paper.style.removeProperty('--app-font-scale')
     }
-  }, [isPreviewExpanded, previewMode])
+  }, [previewMode])
 
   useLayoutEffect(() => {
     if (previewMode !== 'template') return
@@ -1324,7 +1315,7 @@ export default function InvoicePreview({
   const paperContent = (
     <article
       ref={standardPaperRef}
-      className={`invoice-paper${printMeasure ? ' print-measure' : ''}${isPreviewExpanded ? ' invoice-paper-expanded' : interactive ? ' invoice-paper-interactive invoice-paper-grow' : ''}`}
+      className={`invoice-paper${printMeasure ? ' print-measure' : isPreviewExpanded ? ' print-measure invoice-paper-enlarged' : interactive ? ' invoice-paper-interactive invoice-paper-grow' : ''}`}
       style={
         !isPreviewExpanded && interactive && standardA4Height > 0
           ? ({

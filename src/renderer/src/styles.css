@@ -356,6 +356,10 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .print-measure .preview-totals .grand-total strong { font-size: 13pt; }
 .print-measure .preview-notes { margin-top: 3mm; padding-top: 2mm; }
 .print-measure .preview-notes p { font-size: 9pt; }
+.invoice-preview-backdrop .invoice-paper-enlarged {
+  margin: 0 auto;
+  flex: 0 0 auto;
+}
 @media print {
   .print-measure-host { display: none !important; }
 }
