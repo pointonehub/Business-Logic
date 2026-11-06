@@ -1418,7 +1418,8 @@ export function createDocumentStore(getUserDataPath: () => string) {
         db.prepare(`UPDATE business_settings SET
           company_name = '', company_email = '', company_phone = '', company_address = '',
           company_tax_id = '', company_registration_number = '', currency = 'NGN',
-          tax_rate = 0, tax_label = 'VAT', company_logo = '', company_logo_scale = 100
+          tax_rate = 0, tax_label = 'VAT', company_logo = '', company_logo_scale = 100,
+          numbering_settings = NULL
           WHERE id = 1`).run()
         db.prepare(`UPDATE document_defaults SET
           use_due_date = 1, due_days = 30, use_valid_until = 1, valid_until_days = 30,
