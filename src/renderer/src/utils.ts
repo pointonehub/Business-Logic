@@ -41,6 +41,10 @@ export function formatStatusLabel(status: DocumentStatus): string {
   return 'Issued'
 }
 
+export function formatStatusWithMode(status: DocumentStatus, templated: boolean): string {
+  return `${formatStatusLabel(status)} - ${templated ? 'Templated' : 'Standard'}`
+}
+
 export const createLineItem = (): LineItem => ({
   id: `${Date.now()}-${Math.random()}`,
   description: '',
