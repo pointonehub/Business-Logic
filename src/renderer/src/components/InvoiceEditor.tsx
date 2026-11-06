@@ -1785,18 +1785,20 @@ export default function InvoiceEditor({
                             placeholder="0.00"
                           />
                         </label>
-                        <label className="field">
-                          Amount Paid / Deposit
-                          <input
-                            name="amountPaid"
-                            type="number"
-                            min="0"
-                            step="any"
-                            value={details.amountPaid || ''}
-                            onChange={updateDetails}
-                            placeholder="0.00"
-                          />
-                        </label>
+                        {documentKind !== 'proforma' && (
+                          <label className="field">
+                            Amount Paid / Deposit
+                            <input
+                              name="amountPaid"
+                              type="number"
+                              min="0"
+                              step="any"
+                              value={details.amountPaid || ''}
+                              onChange={updateDetails}
+                              placeholder="0.00"
+                            />
+                          </label>
+                        )}
                       </div>
 
                       {/* Live Calculation Summary */}
@@ -1835,7 +1837,7 @@ export default function InvoiceEditor({
                           <span style={{ fontWeight: 700 }}>Total:</span>
                           <span style={{ fontWeight: 700 }}>{currencyFormat.format(totals.total)}</span>
                         </div>
-                        {Boolean(totals.amountPaid && totals.amountPaid > 0) && (
+                        {documentKind !== 'proforma' && Boolean(totals.amountPaid && totals.amountPaid > 0) && (
                           <>
                             <div style={{ display: 'flex', justifyContent: 'space-between', color: '#2563eb' }}>
                               <span>Amount Paid / Deposit:</span>
@@ -2548,18 +2550,20 @@ export default function InvoiceEditor({
                             placeholder="0.00"
                           />
                         </label>
-                        <label className="field">
-                          Amount Paid / Deposit
-                          <input
-                            name="amountPaid"
-                            type="number"
-                            min="0"
-                            step="any"
-                            value={details.amountPaid || ''}
-                            onChange={updateDetails}
-                            placeholder="0.00"
-                          />
-                        </label>
+                        {documentKind !== 'proforma' && (
+                          <label className="field">
+                            Amount Paid / Deposit
+                            <input
+                              name="amountPaid"
+                              type="number"
+                              min="0"
+                              step="any"
+                              value={details.amountPaid || ''}
+                              onChange={updateDetails}
+                              placeholder="0.00"
+                            />
+                          </label>
+                        )}
                       </div>
 
                       {/* Live Calculation Summary */}
@@ -2598,7 +2602,7 @@ export default function InvoiceEditor({
                           <span style={{ fontWeight: 700 }}>Total:</span>
                           <span style={{ fontWeight: 700 }}>{currencyFormat.format(totals.total)}</span>
                         </div>
-                        {Boolean(totals.amountPaid && totals.amountPaid > 0) && (
+                        {documentKind !== 'proforma' && Boolean(totals.amountPaid && totals.amountPaid > 0) && (
                           <>
                             <div style={{ display: 'flex', justifyContent: 'space-between', color: '#2563eb' }}>
                               <span>Amount Paid / Deposit:</span>

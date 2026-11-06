@@ -1616,7 +1616,7 @@ export default function InvoicePreview({
           <span>{documentKind === 'proforma' ? 'Estimated total' : 'Total'}</span>
           <strong>{currencyFormat.format(totals.total)}</strong>
         </div>
-        {Boolean(totals.amountPaid && totals.amountPaid > 0) && (
+        {documentKind !== 'proforma' && Boolean(totals.amountPaid && totals.amountPaid > 0) && (
           <>
             <div>
               <span>Amount paid / Deposit</span>
