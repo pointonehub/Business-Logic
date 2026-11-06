@@ -801,8 +801,35 @@ function numberingPrefixFor(
     : (numbering.standardInvoicePrefix ?? 'INV')
 }
 
-function trailingSequence(number: string | null | undefined): number | null {
-  const match = /(\d+)\s*$/.exec(number || '')
+function trailingSequence(
+  number: string | null | undefined,
+  prefix: string,
+  includeYear: boolean,
+  year: number,
+): number | null {
+  let source = (number || '').trim()
+  // Strip the series prefix when present so its letters/digits can't be
+  // mistaken for part of the sequence.
+  if (prefix && source.toLowerCase().startsWith(prefix.toLowerCase())) {
+    source = source.slice(prefix.length)
+  }
+  // Drop any leading separators between the prefix and the number body.
+  source = source.replace(/^\D+/, '')
+  // When the year is part of the number, remove it before reading the
+  // sequence. This is essential for separator-less numbers such as
+  // "T-INV20260001", where the year and sequence run together.
+  if (includeYear) {
+    const yearPrefix = String(year)
+    if (source.startsWith(yearPrefix)) {
+      source = source.slice(yearPrefix.length)
+    } else {
+      // Defensive fallback for a changed prefix/format: strip 4 leading digits.
+      source = source.replace(/^\d{4}/, '')
+    }
+  }
+  // Drop any remaining separators and read the trailing digits as the sequence.
+  source = source.replace(/^\D+/, '')
+  const match = /^(\d+)\s*$/.exec(source)
   if (!match) return null
   const value = Number(match[1])
   return Number.isSafeInteger(value) && value >= 0 ? value : null
@@ -886,7 +913,7 @@ function repairDocumentNumbering(database: Database.Database): void {
     const year = documentYear(row.issued_at, row.created_at, currentYear)
     // mode_sequences is keyed by 0 when the year is not part of the number.
     const sequenceYear = numbering.includeYear ? year : 0
-    const sequence = trailingSequence(number)
+    const sequence = trailingSequence(number, prefix, numbering.includeYear, year)
     // Letterhead rows that still carry an invoice/proforma reference must not
     // seed the letterhead series; all other rows count even if the user has
     // since changed the prefix.
