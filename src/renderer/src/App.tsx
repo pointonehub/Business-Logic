@@ -816,18 +816,25 @@ export default function App() {
 
   const openSettingsView = () => {
     if (activeView === 'settings') return
-    const navigate = () => {
+    const navigate = async () => {
       if (documentKind && isDirty && !window.confirm('You have unsaved changes. Leave without saving?'))
         return
       setDocumentKind(null)
       setHistoryPreview(null)
-      setSettingsForm(businessSettings)
       setSettingsMessage('')
       setSettingsError('')
+      // Re-fetch fresh settings so the numbering counter and lock state are live.
+      try {
+        const fresh = await window.pointOne.getBusinessSettings()
+        setBusinessSettings(fresh)
+        setSettingsForm(fresh)
+      } catch {
+        setSettingsForm(businessSettings)
+      }
       setActiveView('settings')
     }
     if (activeView === 'appearance') void navigateWithSettingsGuard(navigate)
-    else navigate()
+    else void navigate()
   }
 
   const openAppearanceView = () => {
