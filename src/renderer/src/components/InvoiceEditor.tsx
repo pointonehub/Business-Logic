@@ -3307,11 +3307,22 @@ export default function InvoiceEditor({
                     ? previewMode === 'template'
                       ? 'Fill in the mapped stationery fields above before issuing.'
                       : 'Enter recipient name and letter date before issuing.'
-                    : requiresLineItemDescription && items.some((item) => !item.description.trim())
-                      ? 'Enter a description in every line-item row before issuing.'
-                      : previewMode === 'template'
-                        ? 'Templated drafts can be saved with partial details. To issue, complete the required values for your mapped document.'
-                        : 'Enter your business name, customer name, and at least one complete item to save or issue.'}
+                    : amountValidationError
+                      ? 'Fix the amount error shown below before issuing.'
+                      : (() => {
+                          if (!details.companyName?.trim()) return 'Enter a business name before issuing.'
+                          if (!details.customerName?.trim()) return 'Enter a customer name before issuing.'
+                          if (items.some((item) => !item.description.trim()))
+                            return 'Enter a description in every line-item row before issuing.'
+                          if (items.some((item) => !item.unitPrice.trim()))
+                            return 'Enter a unit price in every line-item row before issuing.'
+                          if (items.some((item) => !(Number(item.quantity) > 0)))
+                            return 'Enter a quantity greater than zero in every line-item row before issuing.'
+                          if (!details.issueDate?.trim()) return 'Enter an issue date before issuing.'
+                          if (documentKind === 'commercial' && !details.supplyDate?.trim())
+                            return 'Enter a supply date before issuing.'
+                          return 'Complete the required fields to issue.'
+                        })()}
                 </p>
               )}
               {amountValidationError && (

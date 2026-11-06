@@ -1436,7 +1436,7 @@ export default function App() {
     }
   }
 
-  const hasTemplatedDraftContent = Boolean(
+  const hasDraftContent = Boolean(
     details && (
       Object.values(details.customFields || {}).some((value) => value.trim()) ||
       [
@@ -1512,11 +1512,7 @@ export default function App() {
 
 
 
-  const canSaveDraftContent = documentKind === 'other'
-    ? hasLetterheadContent
-    : previewMode === 'template'
-      ? hasTemplatedDraftContent
-      : canExport
+  const canSaveDraftContent = documentKind === 'other' ? hasLetterheadContent : hasDraftContent
 
   const canSave = Boolean(
     canSaveDraftContent && isDirty && !isSaving && !isIssuing && documentStatus === 'draft',

@@ -86,12 +86,12 @@ function normalizeInput(
     throw new Error('Add at least 1 line item.')
   }
   if (Array.isArray(input.items) && input.items.length > 100) throw new Error('Add up to 100 line items.')
-  const isPartialTemplateDraft = allowPartialTemplateDraft && typeof input.templateId === 'string'
+  const isPartialDraft = allowPartialTemplateDraft
 
   const currency = text(details.currency, 'currency', 5, true).toUpperCase()
   if (!isValidCurrency(currency)) throw new Error(`Unsupported currency '${currency}'.`)
   const taxRate = Number(details.taxRate)
-  if (!isPartialTemplateDraft && (!Number.isFinite(taxRate) || taxRate < 0 || taxRate > 100)) throw new Error('Tax rate must be between 0 and 100%.')
+  if (!isPartialDraft && (!Number.isFinite(taxRate) || taxRate < 0 || taxRate > 100)) throw new Error('Tax rate must be between 0 and 100%.')
   const storedTaxRate = Number.isFinite(taxRate) && taxRate >= 0 && taxRate <= 100 ? taxRate : 0
   // A letterhead is correspondence, not a financial document. Any line items a
   // stale renderer or forged IPC call sends are deliberately discarded.
@@ -100,7 +100,7 @@ function normalizeInput(
     if (!rawItem || typeof rawItem !== 'object') throw new Error(`Invalid line item ${index + 1}.`)
     const item = rawItem as Partial<LineItem>
     let description: string
-    if (isPartialTemplateDraft) {
+    if (isPartialDraft) {
       if (typeof item.description !== 'string' || item.description.length > 5000) {
         throw new Error(`Line item ${index + 1} description is too long.`)
       }
@@ -112,7 +112,7 @@ function normalizeInput(
     }
     const quantityInput = typeof item.quantity === 'string' ? item.quantity.trim() : ''
     const unitPriceInput = typeof item.unitPrice === 'string' ? item.unitPrice.trim() : ''
-    if (!isPartialTemplateDraft) {
+    if (!isPartialDraft) {
       try { parseQuantityMicros(quantityInput) }
       catch (error) { throw new Error(`Line item ${index + 1}: ${error instanceof Error ? error.message : 'Invalid quantity.'}`) }
       try { parseMoneyUnits(unitPriceInput, currency) }
@@ -128,7 +128,7 @@ function normalizeInput(
     if (!['invoice_rate', 'custom_rate', 'zero_rated', 'exempt'].includes(taxTreatment)) throw new Error(`Line item ${index + 1} has an invalid tax treatment.`)
     let itemTaxRate: string | undefined
     if (taxTreatment === 'custom_rate') {
-      if (!isPartialTemplateDraft) {
+      if (!isPartialDraft) {
         if (typeof item.taxRate !== 'string') throw new Error(`Line item ${index + 1} needs a custom tax rate.`)
         try { parseTaxRateUnits(item.taxRate) }
         catch (error) { throw new Error(`Line item ${index + 1}: ${error instanceof Error ? error.message : 'Invalid tax rate.'}`) }
@@ -194,7 +194,7 @@ function normalizeInput(
     deliveryTerms: text(details.deliveryTerms ?? '', 'Delivery terms', 500),
     paymentMethod: text(details.paymentMethod ?? '', 'Payment method', 100),
     currency,
-    taxRate: isLetterhead ? '0' : isPartialTemplateDraft ? String(details.taxRate ?? '') : String(storedTaxRate),
+    taxRate: isLetterhead ? '0' : isPartialDraft ? String(details.taxRate ?? '') : String(storedTaxRate),
     taxLabel: text(details.taxLabel ?? 'VAT', 'Tax label', 40),
     notes: text(details.notes, 'Notes', 2000),
     showCurrencySymbol: details.showCurrencySymbol !== false,
@@ -209,7 +209,7 @@ function normalizeInput(
     amountPaid: isLetterhead ? '' : text(details.amountPaid ?? '', 'Amount paid', 40),
     customFields,
   }
-  if (!isPartialTemplateDraft && !isLetterhead) {
+  if (!isPartialDraft && !isLetterhead) {
     const amountError = getAmountValidationError(items, normalizedDetails.taxRate, currency)
     if (amountError) throw new Error(amountError)
   }
