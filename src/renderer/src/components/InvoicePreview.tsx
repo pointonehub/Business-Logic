@@ -1388,7 +1388,7 @@ export default function InvoicePreview({
         </div>
         <div className="invoice-heading">
           {documentKind !== 'other' && (
-            <span>{documentKind === 'proforma' ? 'PRO FORMA' : 'INVOICE'}</span>
+            <span>{documentKind === 'proforma' ? 'PRO FORMA INVOICE' : 'INVOICE'}</span>
           )}
           {documentStatus === 'draft' && (
             <em className="printed-draft">
@@ -1423,7 +1423,7 @@ export default function InvoicePreview({
           </div>
           <div className="invoice-reference">
             <div>
-              <span>{documentKind === 'proforma' ? 'PRO FORMA NUMBER' : 'INVOICE NUMBER'}</span>
+              <span>{documentKind === 'proforma' ? 'PRO FORMA INVOICE NUMBER' : 'INVOICE NUMBER'}</span>
               <strong>{details.invoiceNumber || 'Assigned when issued'}</strong>
             </div>
             <div>
