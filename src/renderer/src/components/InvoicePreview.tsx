@@ -1544,7 +1544,7 @@ export default function InvoicePreview({
       ) : (
         <>
       <div className="invoice-paper-table-area" ref={standardTableAreaRef}>
-      <table className={`preview-items ${details.showUnitColumn ? 'has-unit-col' : ''} ${details.showDiscountColumn ? 'has-disc-col' : ''}`} ref={standardTableRef}>
+      <table className={`preview-items ${details.showUnitColumn ? 'has-unit-col' : ''} ${details.showDiscountColumn ? 'has-disc-col' : ''} ${details.showTaxColumn === false ? 'no-tax-col' : ''}`} ref={standardTableRef}>
         <thead>
           <tr>
             <th style={{ textAlign: 'center' }}>DESCRIPTION</th>
@@ -1554,7 +1554,7 @@ export default function InvoicePreview({
               {formatTableColumnHeader('UNIT PRICE', 'unit_price', details.currency, details.showCurrencySymbol !== false)}
             </th>
             {details.showDiscountColumn && <th style={{ textAlign: 'center' }}>DISC %</th>}
-            <th style={{ textAlign: 'center' }}>TAX</th>
+            {details.showTaxColumn !== false && <th style={{ textAlign: 'center' }}>TAX</th>}
             <th style={{ textAlign: 'center' }}>
               {formatTableColumnHeader('AMOUNT', 'total', details.currency, details.showCurrencySymbol !== false)}
             </th>
@@ -1572,7 +1572,7 @@ export default function InvoicePreview({
                   {item.discount ? (item.discount.endsWith('%') ? item.discount : `${item.discount}%`) : '—'}
                 </td>
               )}
-              <td>{getLineTaxRateLabel(item, details.taxRate)}</td>
+              {details.showTaxColumn !== false && <td>{getLineTaxRateLabel(item, details.taxRate)}</td>}
               <td>
                 {formatMoneyPlain(calculateLineAmount(item, details.currency), details.currency)}
               </td>

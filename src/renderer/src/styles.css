@@ -229,6 +229,26 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .invoice-paper .preview-items.has-unit-col.has-disc-col th:nth-child(5), .invoice-paper .preview-items.has-unit-col.has-disc-col td:nth-child(5) { width: 8%; }
 .invoice-paper .preview-items.has-unit-col.has-disc-col th:nth-child(6), .invoice-paper .preview-items.has-unit-col.has-disc-col td:nth-child(6) { width: 12%; }
 .invoice-paper .preview-items.has-unit-col.has-disc-col th:nth-child(7), .invoice-paper .preview-items.has-unit-col.has-disc-col td:nth-child(7) { width: 20%; }
+.invoice-paper .preview-items.no-tax-col:not(.has-unit-col):not(.has-disc-col) th:nth-child(1), .invoice-paper .preview-items.no-tax-col:not(.has-unit-col):not(.has-disc-col) td:nth-child(1) { width: 50%; }
+.invoice-paper .preview-items.no-tax-col:not(.has-unit-col):not(.has-disc-col) th:nth-child(2), .invoice-paper .preview-items.no-tax-col:not(.has-unit-col):not(.has-disc-col) td:nth-child(2) { width: 8%; }
+.invoice-paper .preview-items.no-tax-col:not(.has-unit-col):not(.has-disc-col) th:nth-child(3), .invoice-paper .preview-items.no-tax-col:not(.has-unit-col):not(.has-disc-col) td:nth-child(3) { width: 18%; }
+.invoice-paper .preview-items.no-tax-col:not(.has-unit-col):not(.has-disc-col) th:nth-child(4), .invoice-paper .preview-items.no-tax-col:not(.has-unit-col):not(.has-disc-col) td:nth-child(4) { width: 24%; }
+.invoice-paper .preview-items.no-tax-col.has-unit-col:not(.has-disc-col) th:nth-child(1), .invoice-paper .preview-items.no-tax-col.has-unit-col:not(.has-disc-col) td:nth-child(1) { width: 42%; }
+.invoice-paper .preview-items.no-tax-col.has-unit-col:not(.has-disc-col) th:nth-child(2), .invoice-paper .preview-items.no-tax-col.has-unit-col:not(.has-disc-col) td:nth-child(2) { width: 8%; }
+.invoice-paper .preview-items.no-tax-col.has-unit-col:not(.has-disc-col) th:nth-child(3), .invoice-paper .preview-items.no-tax-col.has-unit-col:not(.has-disc-col) td:nth-child(3) { width: 10%; }
+.invoice-paper .preview-items.no-tax-col.has-unit-col:not(.has-disc-col) th:nth-child(4), .invoice-paper .preview-items.no-tax-col.has-unit-col:not(.has-disc-col) td:nth-child(4) { width: 17%; }
+.invoice-paper .preview-items.no-tax-col.has-unit-col:not(.has-disc-col) th:nth-child(5), .invoice-paper .preview-items.no-tax-col.has-unit-col:not(.has-disc-col) td:nth-child(5) { width: 23%; }
+.invoice-paper .preview-items.no-tax-col.has-disc-col:not(.has-unit-col) th:nth-child(1), .invoice-paper .preview-items.no-tax-col.has-disc-col:not(.has-unit-col) td:nth-child(1) { width: 40%; }
+.invoice-paper .preview-items.no-tax-col.has-disc-col:not(.has-unit-col) th:nth-child(2), .invoice-paper .preview-items.no-tax-col.has-disc-col:not(.has-unit-col) td:nth-child(2) { width: 8%; }
+.invoice-paper .preview-items.no-tax-col.has-disc-col:not(.has-unit-col) th:nth-child(3), .invoice-paper .preview-items.no-tax-col.has-disc-col:not(.has-unit-col) td:nth-child(3) { width: 18%; }
+.invoice-paper .preview-items.no-tax-col.has-disc-col:not(.has-unit-col) th:nth-child(4), .invoice-paper .preview-items.no-tax-col.has-disc-col:not(.has-unit-col) td:nth-child(4) { width: 10%; }
+.invoice-paper .preview-items.no-tax-col.has-disc-col:not(.has-unit-col) th:nth-child(5), .invoice-paper .preview-items.no-tax-col.has-disc-col:not(.has-unit-col) td:nth-child(5) { width: 24%; }
+.invoice-paper .preview-items.no-tax-col.has-unit-col.has-disc-col th:nth-child(1), .invoice-paper .preview-items.no-tax-col.has-unit-col.has-disc-col td:nth-child(1) { width: 34%; }
+.invoice-paper .preview-items.no-tax-col.has-unit-col.has-disc-col th:nth-child(2), .invoice-paper .preview-items.no-tax-col.has-unit-col.has-disc-col td:nth-child(2) { width: 7%; }
+.invoice-paper .preview-items.no-tax-col.has-unit-col.has-disc-col th:nth-child(3), .invoice-paper .preview-items.no-tax-col.has-unit-col.has-disc-col td:nth-child(3) { width: 9%; }
+.invoice-paper .preview-items.no-tax-col.has-unit-col.has-disc-col th:nth-child(4), .invoice-paper .preview-items.no-tax-col.has-unit-col.has-disc-col td:nth-child(4) { width: 16%; }
+.invoice-paper .preview-items.no-tax-col.has-unit-col.has-disc-col th:nth-child(5), .invoice-paper .preview-items.no-tax-col.has-unit-col.has-disc-col td:nth-child(5) { width: 10%; }
+.invoice-paper .preview-items.no-tax-col.has-unit-col.has-disc-col th:nth-child(6), .invoice-paper .preview-items.no-tax-col.has-unit-col.has-disc-col td:nth-child(6) { width: 24%; }
 .preview-items tbody tr { height: 37px; }
 .preview-items th { padding: 8px 4px; border-bottom: 1px solid var(--brand-text); color: #798391; font-size: calc(8px * var(--app-font-scale)); text-align: center; letter-spacing: .4px; }
 .preview-items td:not(:first-child) { text-align: right; }

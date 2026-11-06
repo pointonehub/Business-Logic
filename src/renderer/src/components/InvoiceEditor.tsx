@@ -2206,7 +2206,7 @@ export default function InvoiceEditor({
                           <p>Amounts are calculated by the app.</p>
                         </div>
                       </div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: '16px', flexWrap: 'wrap' }}>
                         <label
                           style={{
                             display: 'flex',
@@ -2264,6 +2264,36 @@ export default function InvoiceEditor({
                             }}
                           />
                           <span style={{ fontWeight: 600 }}>Show Line Discounts</span>
+                        </label>
+                        <label
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '8px',
+                            cursor: 'pointer',
+                            fontSize: '12.5px',
+                            color: 'var(--brand-ink)',
+                            userSelect: 'none',
+                          }}
+                          title="Show or hide the TAX column in the standard document layout"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={details.showTaxColumn !== false}
+                            style={{
+                              accentColor: 'var(--brand-accent)',
+                              width: '16px',
+                              height: '16px',
+                              cursor: 'pointer',
+                              margin: 0,
+                            }}
+                            onChange={(e) => {
+                              const checked = e.target.checked
+                              setDetails((curr) => (curr ? { ...curr, showTaxColumn: checked } : curr))
+                              setIsDirty(true)
+                            }}
+                          />
+                          <span style={{ fontWeight: 600 }}>Show Tax Column</span>
                         </label>
                       </div>
                     </div>

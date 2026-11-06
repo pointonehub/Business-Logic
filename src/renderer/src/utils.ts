@@ -121,6 +121,7 @@ export function makeInitialDetails(
     taxRate: kind === 'other' ? '0' : defaults.applyDefaultTax ? settings.taxRate : '0',
     taxLabel: settings.taxLabel || 'VAT',
     showUnitColumn: false,
+    showTaxColumn: true,
     notes: kind === 'other' ? '' : defaults.defaultNotes,
     showCurrencySymbol: true,
     customFields: {},

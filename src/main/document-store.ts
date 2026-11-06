@@ -200,6 +200,7 @@ function normalizeInput(
     showCurrencySymbol: details.showCurrencySymbol !== false,
     showUnitColumn: details.showUnitColumn === true,
     showDiscountColumn: details.showDiscountColumn === true,
+    showTaxColumn: details.showTaxColumn !== false,
     showRegistrationNumber: details.showRegistrationNumber === true,
     discountType: details.discountType === 'percent' ? 'percent' : 'fixed',
     // Letterheads are not financial documents, so never retain modifiers that
@@ -354,6 +355,7 @@ function toSavedInvoice(row: InvoiceRow, itemRows: ItemRow[]): SavedInvoice {
     showCurrencySymbol: invoiceMetadata.showCurrencySymbol !== false,
     showUnitColumn: invoiceMetadata.showUnitColumn === true,
     showDiscountColumn: invoiceMetadata.showDiscountColumn === true,
+    showTaxColumn: invoiceMetadata.showTaxColumn !== false,
     showRegistrationNumber: invoiceMetadata.showRegistrationNumber === true,
     discountType: invoiceMetadata.discountType === 'percent' ? 'percent' : 'fixed',
     discountValue: typeof invoiceMetadata.discountValue === 'string' ? invoiceMetadata.discountValue : '',
@@ -1353,6 +1355,7 @@ export function createDocumentStore(getUserDataPath: () => string) {
         showCurrencySymbol: details.showCurrencySymbol !== false,
         showUnitColumn: details.showUnitColumn === true,
         showDiscountColumn: details.showDiscountColumn === true,
+        showTaxColumn: details.showTaxColumn !== false,
         showRegistrationNumber: details.showRegistrationNumber === true,
         discountType: details.discountType === 'percent' ? 'percent' : 'fixed',
         discountValue: details.discountValue || '',
