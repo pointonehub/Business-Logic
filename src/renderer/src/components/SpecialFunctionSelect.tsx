@@ -422,6 +422,16 @@ const LETTERHEAD_APP_FILLED_ROLES: SpecialFunctionRole[] = [
   'notes',
 ]
 
+const PROFORMA_META: Partial<
+  Record<SpecialFunctionRole, { label: string; description: string; source: string }>
+> = {
+  invoice_number: {
+    label: 'Pro forma invoice number',
+    description: 'Official sequential pro forma invoice number automatically assigned when issued.',
+    source: 'Auto-assigned on issue',
+  },
+}
+
 const LETTERHEAD_META: Partial<
   Record<SpecialFunctionRole, { label: string; description: string; source: string }>
 > = {
@@ -512,12 +522,14 @@ export const SpecialFunctionSelect: React.FC<SpecialFunctionSelectProps> = ({
 
   const hoveredMeta = hoveredRole ? SPECIAL_FUNCTION_DEFINITIONS[hoveredRole] : null
   const isLetterhead = documentKind === 'other'
+  const isProforma = documentKind === 'proforma'
   const appFilledRoles = isLetterhead ? LETTERHEAD_APP_FILLED_ROLES : APP_FILLED_ROLES
-  const letterheadMetaFor = (role: SpecialFunctionRole) => (isLetterhead ? LETTERHEAD_META[role] : undefined)
+  const kindMetaFor = (role: SpecialFunctionRole) =>
+    isLetterhead ? LETTERHEAD_META[role] : isProforma ? PROFORMA_META[role] : undefined
   const labelForRole = (role: SpecialFunctionRole) =>
-    letterheadMetaFor(role)?.label || SPECIAL_FUNCTION_DEFINITIONS[role].label
+    kindMetaFor(role)?.label || SPECIAL_FUNCTION_DEFINITIONS[role].label
   const activeLabel = labelForRole(value)
-  const hoveredLetterheadMeta = hoveredRole ? letterheadMetaFor(hoveredRole) : undefined
+  const hoveredKindMeta = hoveredRole ? kindMetaFor(hoveredRole) : undefined
 
   // Calculate fixed screen position for the portal dropdown menu: NEVER overlaps the trigger button
   useEffect(() => {
@@ -759,19 +771,19 @@ export const SpecialFunctionSelect: React.FC<SpecialFunctionSelectProps> = ({
           >
             <div className="helper-flyout-header">
               <span className="helper-flyout-title">
-                {hoveredLetterheadMeta?.label || hoveredMeta.label}
+                {hoveredKindMeta?.label || hoveredMeta.label}
               </span>
               <span className={`helper-flyout-badge ${hoveredMeta.category}`}>
                 {hoveredMeta.categoryLabel}
               </span>
             </div>
             <p className="helper-flyout-desc">
-              {hoveredLetterheadMeta?.description || hoveredMeta.description}
+              {hoveredKindMeta?.description || hoveredMeta.description}
             </p>
             <div className="helper-flyout-source">
               <span className="source-label">Source:</span>
               <span className="source-value">
-                {hoveredLetterheadMeta?.source || hoveredMeta.source}
+                {hoveredKindMeta?.source || hoveredMeta.source}
               </span>
             </div>
           </div>,
