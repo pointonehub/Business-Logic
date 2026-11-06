@@ -1,5 +1,5 @@
 import type { DocumentTemplate, SavedInvoice, DocumentKind } from '../../../shared/invoice'
-import { formatStatusWithMode } from '../utils'
+import { formatDocumentDateTime, formatStatusWithMode } from '../utils'
 import { isMeaningfulPartyName } from '../../../shared/invoice'
 
 type Props = {
@@ -228,7 +228,7 @@ export default function LetterheadView({
                       <span className="recent-document-title">{letterheadTitle}</span>
                       <span className="recent-document-meta">
                         {document.details.invoiceNumber || 'No reference number'} ·{' '}
-                        {new Date(document.updatedAt).toLocaleDateString()}
+                        {formatDocumentDateTime(document.createdAt)}
                       </span>
                       <b>{formatStatusWithMode(document.status, Boolean(document.templateId))}</b>
                     </button>

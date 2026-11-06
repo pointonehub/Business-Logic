@@ -1,6 +1,6 @@
 import type { SavedInvoice } from '../../../shared/invoice'
 import { isMeaningfulPartyName } from '../../../shared/invoice'
-import { formatCurrency, formatStatusLabel } from '../utils'
+import { formatCurrency, formatDocumentDateTime, formatStatusLabel } from '../utils'
 
 type HistoryGroup = {
   key: 'drafts' | 'invoices' | 'proforma' | 'letterhead'
@@ -144,8 +144,8 @@ export default function HistoryView({
                           : 'Unnamed customer'}
                       </strong>
                       <small>
-                        {document.details.invoiceNumber || 'No number assigned'} · Updated{' '}
-                        {new Date(document.updatedAt).toLocaleDateString()}
+                        {document.details.invoiceNumber || 'No number assigned'} · Created{' '}
+                        {formatDocumentDateTime(document.createdAt)}
                       </small>
                     </span>
                     <span className="history-document-badges">

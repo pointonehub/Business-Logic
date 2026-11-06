@@ -41,6 +41,16 @@ export function formatStatusLabel(status: DocumentStatus): string {
   return 'Issued'
 }
 
+/** Date plus the local time the document record was created, e.g. "6/11/2026, 10:32 AM". */
+export function formatDocumentDateTime(value: string | null | undefined): string {
+  if (!value) return '—'
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return '—'
+  const datePart = date.toLocaleDateString()
+  const timePart = date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+  return `${datePart}, ${timePart}`
+}
+
 export function formatStatusWithMode(status: DocumentStatus, templated: boolean): string {
   return `${formatStatusLabel(status)} - ${templated ? 'Templated' : 'Standard'}`
 }

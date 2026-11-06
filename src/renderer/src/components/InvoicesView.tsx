@@ -1,6 +1,6 @@
 import type { DocumentTemplate, SavedInvoice, DocumentKind } from '../../../shared/invoice'
 import type { DocumentTypeEntry } from '../utils'
-import { formatCurrency, formatStatusLabel } from '../utils'
+import { formatCurrency, formatDocumentDateTime, formatStatusLabel } from '../utils'
 import { isMeaningfulPartyName } from '../../../shared/invoice'
 
 type Props = {
@@ -199,7 +199,7 @@ export default function InvoicesView({
                     </strong>
                     <span>
                       {document.details.invoiceNumber || 'No number yet'} ·{' '}
-                      {new Date(document.updatedAt).toLocaleDateString()}
+                      {formatDocumentDateTime(document.createdAt)}
                     </span>
                     <b>
                       {document.kind === 'other'

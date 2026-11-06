@@ -1,6 +1,6 @@
 import { useState, useMemo, useRef, useEffect } from 'react'
 import { type SavedInvoice, isMeaningfulPartyName } from '../../../shared/invoice'
-import { formatCurrency, formatStatusLabel } from '../utils'
+import { formatCurrency, formatDocumentDateTime, formatStatusLabel } from '../utils'
 
 type Props = {
   savedDocuments: SavedInvoice[]
@@ -416,11 +416,7 @@ export default function SearchView({
             const invoiceNum = doc.details.invoiceNumber || 'No number'
             const formattedTotal =
               doc.kind === 'other' ? formatStatusLabel(doc.status) : formatCurrency(doc.total, doc.details.currency)
-            const dateStr = new Date(doc.updatedAt || doc.createdAt).toLocaleDateString(undefined, {
-              year: 'numeric',
-              month: 'short',
-              day: 'numeric',
-            })
+            const dateStr = formatDocumentDateTime(doc.createdAt)
 
             return (
               <div className="search-result-card" key={doc.id}>
@@ -447,7 +443,7 @@ export default function SearchView({
                     </div>
 
                     <div className="search-result-sub-line">
-                      <span>Updated {dateStr}</span>
+                      <span>Created {dateStr}</span>
                       {doc.details.issueDate && (
                         <span> · Issued {doc.details.issueDate}</span>
                       )}
