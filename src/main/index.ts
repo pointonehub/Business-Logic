@@ -86,9 +86,10 @@ type ExportDocumentKind = 'commercial' | 'proforma' | 'other'
 
 /** Each document system has its own top-level export folder. */
 function exportFolderName(kind: ExportDocumentKind, templated: boolean): string {
-  if (kind === 'other') return templated ? 'Templated Letterheads' : 'Standard Letterheads'
-  if (kind === 'proforma') return templated ? 'Templated Proforma Invoices' : 'Standard Proforma Invoices'
-  return templated ? 'Templated Invoices' : 'Standard Invoices'
+  const system = templated ? 'Templated Documents' : 'Standard Documents'
+  if (kind === 'other') return join(system, 'Letterhead')
+  if (kind === 'proforma') return join(system, 'Proforma Invoice')
+  return join(system, 'Invoice')
 }
 
 function migrateLegacyPdfFolders(): void {
@@ -179,6 +180,18 @@ function migrateLegacyPdfFolders(): void {
       if (doc) documents.setPdfPath(doc.id, newPath)
     }
     removeEmptyDirectories(parent.folder)
+  }
+}
+
+/** Clears stored PDF paths whose files no longer exist (e.g. after a folder cleanup). */
+function clearMissingPdfPaths(): void {
+  for (const document of documents.list()) {
+    if (!document.pdfPath || existsSync(document.pdfPath)) continue
+    try {
+      documents.setPdfPath(document.id, '')
+    } catch {
+      // Ignore drafts or documents that can no longer be updated.
+    }
   }
 }
 
@@ -302,6 +315,7 @@ if (!gotSingleInstanceLock) {
     }
   try {
     migrateLegacyPdfFolders()
+    clearMissingPdfPaths()
   } catch (error) {
     console.error('Could not flatten legacy Business Logic PDF folders:', error)
   }
@@ -454,6 +468,13 @@ if (!gotSingleInstanceLock) {
       resolve(businessFolder, 'Proforma Invoice', 'Templated').toLowerCase(),
       resolve(businessFolder, 'Letterhead', 'Standard').toLowerCase(),
       resolve(businessFolder, 'Letterhead', 'Templated').toLowerCase(),
+      // Previous flat folders, so old PDFs can still be cleaned up safely.
+      resolve(businessFolder, 'Standard Invoices').toLowerCase(),
+      resolve(businessFolder, 'Standard Proforma Invoices').toLowerCase(),
+      resolve(businessFolder, 'Standard Letterheads').toLowerCase(),
+      resolve(businessFolder, 'Templated Invoices').toLowerCase(),
+      resolve(businessFolder, 'Templated Proforma Invoices').toLowerCase(),
+      resolve(businessFolder, 'Templated Letterheads').toLowerCase(),
     ])
     for (const path of pdfPaths) {
       const absolutePath = resolve(path)

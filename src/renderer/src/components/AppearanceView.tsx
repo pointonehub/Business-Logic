@@ -274,8 +274,8 @@ export default function AppearanceView({
           <span>
             <strong>Also delete exported PDF files</strong>
             <small>
-              Deletes PDFs recorded by Point One from the Invoice and Proforma Invoice folders in
-              Documents / Business Logic. Leave this off to keep those files.
+              Deletes PDFs recorded by Point One from the Standard Documents and Templated Documents
+              folders in Documents / Business Logic. Leave this off to keep those files.
             </small>
           </span>
         </label>
