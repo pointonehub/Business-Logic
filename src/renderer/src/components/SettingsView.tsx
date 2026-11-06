@@ -1,9 +1,10 @@
 import { useState, useRef, type ChangeEvent, type DragEvent } from 'react'
-import { DEFAULT_NUMBERING_SETTINGS, formatDocumentNumber, type BusinessSettings, type DocumentDefaults, type DocumentNumberingSettings } from '../../../shared/invoice'
+import { DEFAULT_NUMBERING_LOCKS, DEFAULT_NUMBERING_SETTINGS, formatDocumentNumber, type BusinessSettings, type DocumentDefaults, type DocumentNumberingSettings, type NumberingLockState } from '../../../shared/invoice'
 import { POPULAR_CURRENCIES, WORLD_CURRENCIES } from '../../../shared/currencies'
 
 type Props = {
   settingsForm: BusinessSettings
+  savedNumbering: DocumentNumberingSettings
   settingsError: string
   settingsMessage: string
   isSavingSettings: boolean
@@ -16,6 +17,7 @@ type Props = {
 
 export default function SettingsView({
   settingsForm,
+  savedNumbering,
   settingsError,
   settingsMessage,
   isSavingSettings,
@@ -43,6 +45,57 @@ export default function SettingsView({
         ...patch,
       },
     })
+  }
+
+  const locks: NumberingLockState = numbering.locks ?? DEFAULT_NUMBERING_LOCKS
+  const [confirmNumberingChange, setConfirmNumberingChange] = useState<string | null>(null)
+
+  const detectLockedFormatChanges = (): string[] => {
+    const changed: string[] = []
+    if (locks.standardInvoice && numbering.standardInvoicePrefix !== savedNumbering.standardInvoicePrefix) changed.push('Standard Invoice')
+    if (locks.templatedInvoice && numbering.templatedInvoicePrefix !== savedNumbering.templatedInvoicePrefix) changed.push('Templated Invoice')
+    if (locks.standardProforma && numbering.standardProformaPrefix !== savedNumbering.standardProformaPrefix) changed.push('Standard Proforma')
+    if (locks.templatedProforma && numbering.templatedProformaPrefix !== savedNumbering.templatedProformaPrefix) changed.push('Templated Proforma')
+    if (locks.standardLetterhead && (numbering.standardLetterheadPrefix ?? 'LTR') !== (savedNumbering.standardLetterheadPrefix ?? 'LTR')) changed.push('Standard Letterhead')
+    if (locks.templatedLetterhead && (numbering.templatedLetterheadPrefix ?? 'T-LTR') !== (savedNumbering.templatedLetterheadPrefix ?? 'T-LTR')) changed.push('Templated Letterhead')
+    if (
+      locks.global &&
+      (numbering.separator !== savedNumbering.separator ||
+        numbering.includeYear !== savedNumbering.includeYear ||
+        numbering.paddingDigits !== savedNumbering.paddingDigits)
+    ) {
+      changed.push('numbering format (separator, year, padding)')
+    }
+    return changed
+  }
+
+  const handleSave = () => {
+    const changed = detectLockedFormatChanges()
+    if (changed.length) {
+      setConfirmNumberingChange(
+        `You're about to change the numbering format for ${changed.join(', ')}. Documents you've already issued may no longer line up with the new format. Change anyway?`,
+      )
+    } else {
+      onSave()
+    }
+  }
+
+  const renderLockBadge = (locked: boolean) =>
+    locked ? (
+      <span style={{ marginLeft: 'auto', fontSize: '11px', fontWeight: 700, color: '#0f766e', whiteSpace: 'nowrap' }}>🔒 Locked</span>
+    ) : (
+      <span style={{ marginLeft: 'auto', fontSize: '11px', fontWeight: 600, color: '#94a3b8', whiteSpace: 'nowrap' }}>Not set yet</span>
+    )
+
+  const nextNumberWarning = (next: number | undefined, saved: number | undefined) => {
+    if (next != null && saved != null && next < saved) {
+      return (
+        <small style={{ display: 'block', marginTop: '4px', color: '#dc2626', fontWeight: 600 }}>
+          Below your already-issued numbers — this would create a duplicate.
+        </small>
+      )
+    }
+    return null
   }
 
   const handleLogoFile = (file: File) => {
@@ -465,6 +518,7 @@ export default function SettingsView({
               Match your existing invoice numbering. Customize prefixes, separators, year display, and starting sequence counters.
             </p>
           </div>
+          {renderLockBadge(locks.global)}
         </div>
 
         {/* Global Formatting Rules */}
@@ -513,8 +567,9 @@ export default function SettingsView({
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '14px', gridColumn: '1 / -1', marginTop: '12px' }}>
           {/* Standard Invoices */}
           <div style={{ border: '1px solid var(--brand-text, #cbd5e1)', borderRadius: '6px', padding: '14px', background: '#fff' }}>
-            <div style={{ fontWeight: 700, fontSize: '13px', color: 'var(--brand-ink)', marginBottom: '8px' }}>
-              Standard Invoices
+            <div style={{ fontWeight: 700, fontSize: '13px', color: 'var(--brand-ink)', marginBottom: '8px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <span>Standard Invoices</span>
+              {renderLockBadge(locks.standardInvoice)}
             </div>
             <label className="field" style={{ marginBottom: '8px' }}>
               Prefix (optional)
@@ -532,6 +587,7 @@ export default function SettingsView({
                 value={numbering.standardInvoiceNext ?? 1}
                 onChange={(e) => updateNumbering({ standardInvoiceNext: Math.max(1, parseInt(e.target.value, 10) || 1) })}
               />
+              {nextNumberWarning(numbering.standardInvoiceNext, savedNumbering.standardInvoiceNext)}
             </label>
             <div style={{ fontSize: '12px', color: '#64748b' }}>
               Next issued preview: <strong style={{ color: 'var(--brand-ink)' }}>{formatDocumentNumber(numbering.standardInvoicePrefix, currentYear, numbering.standardInvoiceNext ?? 1, numbering)}</strong>
@@ -540,8 +596,9 @@ export default function SettingsView({
 
           {/* Templated Invoices */}
           <div style={{ border: '1px solid var(--brand-text, #cbd5e1)', borderRadius: '6px', padding: '14px', background: '#fff' }}>
-            <div style={{ fontWeight: 700, fontSize: '13px', color: 'var(--brand-ink)', marginBottom: '8px' }}>
-              Templated Invoices
+            <div style={{ fontWeight: 700, fontSize: '13px', color: 'var(--brand-ink)', marginBottom: '8px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <span>Templated Invoices</span>
+              {renderLockBadge(locks.templatedInvoice)}
             </div>
             <label className="field" style={{ marginBottom: '8px' }}>
               Prefix (optional)
@@ -559,6 +616,7 @@ export default function SettingsView({
                 value={numbering.templatedInvoiceNext ?? 1}
                 onChange={(e) => updateNumbering({ templatedInvoiceNext: Math.max(1, parseInt(e.target.value, 10) || 1) })}
               />
+              {nextNumberWarning(numbering.templatedInvoiceNext, savedNumbering.templatedInvoiceNext)}
             </label>
             <div style={{ fontSize: '12px', color: '#64748b' }}>
               Next issued preview: <strong style={{ color: 'var(--brand-ink)' }}>{formatDocumentNumber(numbering.templatedInvoicePrefix, currentYear, numbering.templatedInvoiceNext ?? 1, numbering)}</strong>
@@ -567,8 +625,9 @@ export default function SettingsView({
 
           {/* Standard Proforma */}
           <div style={{ border: '1px solid var(--brand-text, #cbd5e1)', borderRadius: '6px', padding: '14px', background: '#fff' }}>
-            <div style={{ fontWeight: 700, fontSize: '13px', color: 'var(--brand-ink)', marginBottom: '8px' }}>
-              Standard Proforma
+            <div style={{ fontWeight: 700, fontSize: '13px', color: 'var(--brand-ink)', marginBottom: '8px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <span>Standard Proforma</span>
+              {renderLockBadge(locks.standardProforma)}
             </div>
             <label className="field" style={{ marginBottom: '8px' }}>
               Prefix (optional)
@@ -586,6 +645,7 @@ export default function SettingsView({
                 value={numbering.standardProformaNext ?? 1}
                 onChange={(e) => updateNumbering({ standardProformaNext: Math.max(1, parseInt(e.target.value, 10) || 1) })}
               />
+              {nextNumberWarning(numbering.standardProformaNext, savedNumbering.standardProformaNext)}
             </label>
             <div style={{ fontSize: '12px', color: '#64748b' }}>
               Next issued preview: <strong style={{ color: 'var(--brand-ink)' }}>{formatDocumentNumber(numbering.standardProformaPrefix, currentYear, numbering.standardProformaNext ?? 1, numbering)}</strong>
@@ -594,8 +654,9 @@ export default function SettingsView({
 
           {/* Templated Proforma */}
           <div style={{ border: '1px solid var(--brand-text, #cbd5e1)', borderRadius: '6px', padding: '14px', background: '#fff' }}>
-            <div style={{ fontWeight: 700, fontSize: '13px', color: 'var(--brand-ink)', marginBottom: '8px' }}>
-              Templated Proforma
+            <div style={{ fontWeight: 700, fontSize: '13px', color: 'var(--brand-ink)', marginBottom: '8px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <span>Templated Proforma</span>
+              {renderLockBadge(locks.templatedProforma)}
             </div>
             <label className="field" style={{ marginBottom: '8px' }}>
               Prefix (optional)
@@ -613,6 +674,7 @@ export default function SettingsView({
                 value={numbering.templatedProformaNext ?? 1}
                 onChange={(e) => updateNumbering({ templatedProformaNext: Math.max(1, parseInt(e.target.value, 10) || 1) })}
               />
+              {nextNumberWarning(numbering.templatedProformaNext, savedNumbering.templatedProformaNext)}
             </label>
             <div style={{ fontSize: '12px', color: '#64748b' }}>
               Next issued preview: <strong style={{ color: 'var(--brand-ink)' }}>{formatDocumentNumber(numbering.templatedProformaPrefix, currentYear, numbering.templatedProformaNext ?? 1, numbering)}</strong>
@@ -621,8 +683,9 @@ export default function SettingsView({
 
           {/* Standard Letterhead */}
           <div style={{ border: '1px solid var(--brand-text, #cbd5e1)', borderRadius: '6px', padding: '14px', background: '#fff' }}>
-            <div style={{ fontWeight: 700, fontSize: '13px', color: 'var(--brand-ink)', marginBottom: '8px' }}>
-              Standard Letterhead
+            <div style={{ fontWeight: 700, fontSize: '13px', color: 'var(--brand-ink)', marginBottom: '8px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <span>Standard Letterhead</span>
+              {renderLockBadge(locks.standardLetterhead)}
             </div>
             <label className="field" style={{ marginBottom: '8px' }}>
               Prefix (optional)
@@ -640,6 +703,7 @@ export default function SettingsView({
                 value={numbering.standardLetterheadNext ?? 1}
                 onChange={(e) => updateNumbering({ standardLetterheadNext: Math.max(1, parseInt(e.target.value, 10) || 1) })}
               />
+              {nextNumberWarning(numbering.standardLetterheadNext, savedNumbering.standardLetterheadNext)}
             </label>
             <div style={{ fontSize: '12px', color: '#64748b' }}>
               Next internal reference: <strong style={{ color: 'var(--brand-ink)' }}>{formatDocumentNumber(numbering.standardLetterheadPrefix ?? 'LTR', currentYear, numbering.standardLetterheadNext ?? 1, numbering)}</strong>
@@ -649,8 +713,9 @@ export default function SettingsView({
 
           {/* Templated Letterhead */}
           <div style={{ border: '1px solid var(--brand-text, #cbd5e1)', borderRadius: '6px', padding: '14px', background: '#fff' }}>
-            <div style={{ fontWeight: 700, fontSize: '13px', color: 'var(--brand-ink)', marginBottom: '8px' }}>
-              Templated Letterhead
+            <div style={{ fontWeight: 700, fontSize: '13px', color: 'var(--brand-ink)', marginBottom: '8px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <span>Templated Letterhead</span>
+              {renderLockBadge(locks.templatedLetterhead)}
             </div>
             <label className="field" style={{ marginBottom: '8px' }}>
               Prefix (optional)
@@ -668,6 +733,7 @@ export default function SettingsView({
                 value={numbering.templatedLetterheadNext ?? 1}
                 onChange={(e) => updateNumbering({ templatedLetterheadNext: Math.max(1, parseInt(e.target.value, 10) || 1) })}
               />
+              {nextNumberWarning(numbering.templatedLetterheadNext, savedNumbering.templatedLetterheadNext)}
             </label>
             <div style={{ fontSize: '12px', color: '#64748b' }}>
               Next internal reference: <strong style={{ color: 'var(--brand-ink)' }}>{formatDocumentNumber(numbering.templatedLetterheadPrefix ?? 'T-LTR', currentYear, numbering.templatedLetterheadNext ?? 1, numbering)}</strong>
@@ -780,12 +846,42 @@ Inquiries & Support: inquiries@pointonehub.com`}
         <span>Organization and document defaults are saved locally on this device.</span>
         <button
           className={`issue-button${settingsSaveSuccess ? ' export-button-success' : ''}`}
-          onClick={onSave}
+          onClick={handleSave}
           disabled={isSavingSettings}
         >
           {isSavingSettings ? 'Saving…' : settingsSaveSuccess ? 'Saved' : 'Save'}
         </button>
       </div>
+
+      {confirmNumberingChange && (
+        <div
+          className="void-dialog-backdrop"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) setConfirmNumberingChange(null)
+          }}
+        >
+          <section className="void-dialog" role="dialog" aria-modal={true} aria-labelledby="numbering-change-title">
+            <span className="void-dialog-eyebrow">NUMBERING LOCK</span>
+            <h2 id="numbering-change-title">Change locked numbering?</h2>
+            <p>{confirmNumberingChange}</p>
+            <div className="void-dialog-actions">
+              <button type="button" className="save-button" onClick={() => setConfirmNumberingChange(null)}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="danger-button"
+                onClick={() => {
+                  setConfirmNumberingChange(null)
+                  onSave()
+                }}
+              >
+                Change anyway
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
     </section>
   )
 }

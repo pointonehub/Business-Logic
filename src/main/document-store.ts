@@ -2,7 +2,7 @@ import Database from 'better-sqlite3-multiple-ciphers'
 import { randomUUID } from 'node:crypto'
 import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readSync, realpathSync, renameSync, rmSync, statSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
-import { appearanceThemes, DEFAULT_NUMBERING_SETTINGS, formatDocumentNumber, inferTableColumnRole, resolveTemplateIssueIdentity, templateHasDescriptionColumn, type AppearanceSettings, type BusinessSettings, type DocumentDefaults, type DocumentKind, type DocumentNumberingSettings, type DocumentStatus, type DocumentTemplate, type DocumentTemplateContent, type InvoiceDetails, type InvoiceDraftInput, type LineItem, type SavedInvoice, type TemplateKind, type TemplateLayoutPlan, type TemplateOcrResult } from '../shared/invoice'
+import { appearanceThemes, DEFAULT_NUMBERING_LOCKS, DEFAULT_NUMBERING_SETTINGS, formatDocumentNumber, inferTableColumnRole, resolveTemplateIssueIdentity, templateHasDescriptionColumn, type AppearanceSettings, type BusinessSettings, type DocumentDefaults, type DocumentKind, type DocumentNumberingSettings, type DocumentStatus, type DocumentTemplate, type DocumentTemplateContent, type InvoiceDetails, type InvoiceDraftInput, type LineItem, type NumberingLockState, type SavedInvoice, type TemplateKind, type TemplateLayoutPlan, type TemplateOcrResult } from '../shared/invoice'
 import { generateAdaptiveLayoutPlan } from '../shared/spatial-mapper'
 import { isValidCurrency } from '../shared/currencies'
 import {
@@ -1494,6 +1494,7 @@ export function createDocumentStore(getUserDataPath: () => string) {
           if (parsed && typeof parsed === 'object') numbering = { ...numbering, ...parsed }
         } catch {}
       }
+      numbering.locks = { ...DEFAULT_NUMBERING_LOCKS, ...(numbering.locks || {}) }
 
       const currentYear = new Date().getFullYear()
       const yearKey = numbering.includeYear ? currentYear : 0
@@ -1577,6 +1578,23 @@ export function createDocumentStore(getUserDataPath: () => string) {
         setNext('templated', 'proforma', input.numbering.templatedProformaNext)
         setNext('standard', 'other', input.numbering.standardLetterheadNext)
         setNext('templated', 'other', input.numbering.templatedLetterheadNext)
+
+        // Lock a numbering system once its format is actually changed and saved.
+        // The shared separator / include-year / padding form a single global lock.
+        const previous = readStoredNumbering(db)
+        const locks: NumberingLockState = { ...(previous.locks ?? DEFAULT_NUMBERING_LOCKS) }
+        if (numbering.standardInvoicePrefix !== previous.standardInvoicePrefix) locks.standardInvoice = true
+        if (numbering.templatedInvoicePrefix !== previous.templatedInvoicePrefix) locks.templatedInvoice = true
+        if (numbering.standardProformaPrefix !== previous.standardProformaPrefix) locks.standardProforma = true
+        if (numbering.templatedProformaPrefix !== previous.templatedProformaPrefix) locks.templatedProforma = true
+        if ((numbering.standardLetterheadPrefix ?? 'LTR') !== (previous.standardLetterheadPrefix ?? 'LTR')) locks.standardLetterhead = true
+        if ((numbering.templatedLetterheadPrefix ?? 'T-LTR') !== (previous.templatedLetterheadPrefix ?? 'T-LTR')) locks.templatedLetterhead = true
+        if (
+          numbering.separator !== previous.separator ||
+          numbering.includeYear !== previous.includeYear ||
+          numbering.paddingDigits !== previous.paddingDigits
+        ) locks.global = true
+        numbering.locks = locks
       }
 
       db.prepare('UPDATE business_settings SET company_name = ?, company_email = ?, company_phone = ?, company_address = ?, company_tax_id = ?, company_registration_number = ?, currency = ?, tax_rate = ?, tax_label = ?, company_logo = ?, company_logo_scale = ?, numbering_settings = ? WHERE id = 1').run(companyName, companyEmail, companyPhone, companyAddress, companyTaxId, companyRegistrationNumber, currency, taxRate, taxLabel, companyLogo, companyLogoScale, JSON.stringify(numbering))

@@ -518,6 +518,26 @@ export type AppearanceSettings = {
   fontSize: number
 }
 
+export type NumberingLockState = {
+  standardInvoice: boolean
+  templatedInvoice: boolean
+  standardProforma: boolean
+  templatedProforma: boolean
+  standardLetterhead: boolean
+  templatedLetterhead: boolean
+  global: boolean
+}
+
+export const DEFAULT_NUMBERING_LOCKS: NumberingLockState = {
+  standardInvoice: false,
+  templatedInvoice: false,
+  standardProforma: false,
+  templatedProforma: false,
+  standardLetterhead: false,
+  templatedLetterhead: false,
+  global: false,
+}
+
 export type DocumentNumberingSettings = {
   standardInvoicePrefix: string
   templatedInvoicePrefix: string
@@ -534,6 +554,7 @@ export type DocumentNumberingSettings = {
   templatedProformaNext?: number
   standardLetterheadNext?: number
   templatedLetterheadNext?: number
+  locks?: NumberingLockState
 }
 
 export const DEFAULT_NUMBERING_SETTINGS: DocumentNumberingSettings = {

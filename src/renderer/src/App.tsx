@@ -1725,6 +1725,7 @@ export default function App() {
           ) : activeView === 'settings' ? (
             <SettingsView
               settingsForm={settingsForm}
+              savedNumbering={businessSettings.numbering ?? DEFAULT_NUMBERING_SETTINGS}
               settingsError={settingsError}
               settingsMessage={settingsMessage}
               isSavingSettings={isSavingSettings}
