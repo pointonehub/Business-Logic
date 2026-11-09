@@ -131,6 +131,10 @@ input[type=file]{padding:6px}
       <table><thead><tr><th>Customer</th><th>Email</th><th>Issued</th><th>Expires</th><th>Bound</th><th>License ID</th></tr></thead>
       <tbody id="ledger-body"></tbody></table>
     </div>
+    <div class="row actions">
+      <button id="btn-export-csv" class="btn">Export CSV</button>
+      <button id="btn-export-json" class="btn">Export JSON</button>
+    </div>
   </section>
 
   <section class="card">
@@ -527,6 +531,31 @@ input[type=file]{padding:6px}
     $('machine-field').classList.toggle('hidden', !$('f-bound').checked)
   }
 
+  function csvCell(s) {
+    return '"' + String(s == null ? '' : s).replace(/"/g, '""') + '"'
+  }
+
+  function handleExportCsv() {
+    const entries = getLedger()
+    if (!entries.length) { alert('No issued licenses to export yet.'); return }
+    const header = ['Customer', 'Email', 'License ID', 'Issued', 'Expires', 'Bound', 'Machine ID']
+    const rows = entries.map((e) => [
+      e.customerName, e.customerEmail, e.licenseId,
+      (e.issuedAt || '').slice(0, 10),
+      e.expiresAt ? e.expiresAt.slice(0, 10) : 'Perpetual',
+      e.bound ? 'Yes' : 'No',
+      e.machineFingerprint || '',
+    ])
+    const csv = [header, ...rows].map((r) => r.map(csvCell).join(',')).join('\r\n')
+    download('license-ledger.csv', '\ufeff' + csv, 'text/csv;charset=utf-8')
+  }
+
+  function handleExportJson() {
+    const entries = getLedger()
+    if (!entries.length) { alert('No issued licenses to export yet.'); return }
+    download('license-ledger.json', JSON.stringify(entries, null, 2), 'application/json')
+  }
+
   window.addEventListener('DOMContentLoaded', () => {
     if (!crypto.subtle) {
       $('key-status').textContent = 'Web Crypto is unavailable. Use a recent Edge/Chrome browser.'
@@ -551,6 +580,8 @@ input[type=file]{padding:6px}
       if (window._lastResult) download(window._lastResult.fileName, window._lastResult.json, 'application/json')
     })
     $('btn-verify').addEventListener('click', handleVerify)
+    $('btn-export-csv').addEventListener('click', handleExportCsv)
+    $('btn-export-json').addEventListener('click', handleExportJson)
     bindToggle()
     refreshStatus()
   })
