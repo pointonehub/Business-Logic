@@ -153,6 +153,14 @@ export function getAmountValidationError(
     const maximum = MAX_AMOUNT_WHOLE * powerOfTen(digits) + (powerOfTen(digits) - 1n)
     let subtotal = 0n
     for (let index = 0; index < items.length; index += 1) {
+      const rawLineDiscount = (items[index].discount || '').trim()
+      if (rawLineDiscount) {
+        try {
+          parseTaxRateUnits(rawLineDiscount.replace(/%/g, '').trim(), `Line item ${index + 1} discount`)
+        } catch (error) {
+          return error instanceof Error ? error.message : 'Enter a valid line discount.'
+        }
+      }
       const amount = lineAmountMinor(items[index], currency)
       subtotal += amount
       if (amount > maximum || subtotal > maximum) {

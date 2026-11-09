@@ -400,17 +400,17 @@ export function getColumnPreviewValue(
     return item.quantity
   }
   if (role === 'unit') {
-    return item.unit || item.customColumns?.[col.key] || item.customColumns?.[col.id] || ''
+    return item.unit ?? item.customColumns?.[col.key] ?? item.customColumns?.[col.id] ?? ''
   }
   if (role === 'unit_price') {
     const p = Number(item.unitPrice)
     return Number.isFinite(p) ? formatMoneyPlain(p, _currency) : item.unitPrice
   }
   if (role === 'discount') {
-    if (item.discount) {
-      return item.discount.endsWith('%') ? item.discount : `${item.discount}%`
+    if (item.discount !== undefined && item.discount !== null) {
+      return item.discount ? (item.discount.endsWith('%') ? item.discount : `${item.discount}%`) : ''
     }
-    return item.customColumns?.[col.key] || item.customColumns?.[col.id] || ''
+    return item.customColumns?.[col.key] ?? item.customColumns?.[col.id] ?? ''
   }
   if (role === 'total') {
     try { return formatMoneyPlain(calculateLineAmount(item, _currency), _currency) }

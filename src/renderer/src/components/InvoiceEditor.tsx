@@ -435,6 +435,19 @@ export default function InvoiceEditor({
     )
   }
 
+  const getEnlargedStandardGridTemplate = (showUnit: boolean, showDiscount: boolean): string => {
+    if (showUnit && showDiscount) {
+      return 'minmax(220px, 3fr) minmax(70px, 1fr) minmax(70px, 1fr) minmax(100px, 1.2fr) minmax(80px, 0.8fr) minmax(100px, 1.2fr) 44px'
+    }
+    if (showUnit) {
+      return 'minmax(240px, 3fr) minmax(80px, 1fr) minmax(80px, 1fr) minmax(110px, 1.2fr) minmax(110px, 1.2fr) 44px'
+    }
+    if (showDiscount) {
+      return 'minmax(260px, 3fr) minmax(90px, 1fr) minmax(130px, 1.2fr) minmax(80px, 0.8fr) minmax(130px, 1.2fr) 44px'
+    }
+    return 'minmax(280px, 3fr) minmax(90px, 1fr) minmax(130px, 1.2fr) minmax(130px, 1.2fr) 44px'
+  }
+
   // Use the rendered geometry shown in the template preview as the capacity source.
   const activeTableMode: TableHeightMeasurement['mode'] | null =
     previewMode === 'template' && matchingTemplate?.layoutPlan?.tableLayout
@@ -481,6 +494,37 @@ export default function InvoiceEditor({
         item.id === id
           ? {
               ...item,
+              customColumns: {
+                ...(item.customColumns || {}),
+                [key]: value,
+                [columnId]: value,
+              },
+            }
+          : item,
+      ),
+    )
+  }
+
+  // Unit and discount are stored as real line fields and mirrored into the
+  // template's custom columns. Update both in one state change so the second
+  // write cannot discard the first.
+  const updateTemplateUnitOrDiscount = (
+    id: string,
+    field: 'unit' | 'discount',
+    key: string,
+    columnId: string,
+    value: string,
+  ) => {
+    if (!hasActiveBoundedTable) {
+      updateItem(id, field, value)
+      return
+    }
+    commitTableItems(
+      items.map((item) =>
+        item.id === id
+          ? {
+              ...item,
+              [field]: value,
               customColumns: {
                 ...(item.customColumns || {}),
                 [key]: value,
@@ -1447,12 +1491,12 @@ export default function InvoiceEditor({
                                     <input
                                       key={col.id}
                                       type="text"
-                                      value={item.unit || item.customColumns?.[col.key] || item.customColumns?.[col.id] || ''}
-                                      onChange={(e) => {
-                                        updateTemplateItem(item.id, 'unit', e.target.value)
-                                        updateTemplateCustomColumn(item.id, col.key, col.id, e.target.value)
-                                      }}
+                                      value={item.unit ?? item.customColumns?.[col.key] ?? item.customColumns?.[col.id] ?? ''}
+                                      onChange={(e) =>
+                                        updateTemplateUnitOrDiscount(item.id, 'unit', col.key, col.id, e.target.value)
+                                      }
                                       placeholder={col.label || 'pcs, kg...'}
+                                      maxLength={40}
                                       style={{ textAlign: 'center' }}
                                     />
                                   )
@@ -1462,12 +1506,12 @@ export default function InvoiceEditor({
                                     <input
                                       key={col.id}
                                       type="text"
-                                      value={item.discount || item.customColumns?.[col.key] || item.customColumns?.[col.id] || ''}
-                                      onChange={(e) => {
-                                        updateTemplateItem(item.id, 'discount', e.target.value)
-                                        updateTemplateCustomColumn(item.id, col.key, col.id, e.target.value)
-                                      }}
+                                      value={item.discount ?? item.customColumns?.[col.key] ?? item.customColumns?.[col.id] ?? ''}
+                                      onChange={(e) =>
+                                        updateTemplateUnitOrDiscount(item.id, 'discount', col.key, col.id, e.target.value)
+                                      }
                                       placeholder={col.label || '%'}
+                                      maxLength={20}
                                       style={{ textAlign: 'center' }}
                                     />
                                   )
@@ -1599,6 +1643,7 @@ export default function InvoiceEditor({
                                   value={item.unit || ''}
                                   onChange={(event) => updateTemplateItem(item.id, 'unit', event.target.value)}
                                   placeholder="pcs, kg"
+                                  maxLength={40}
                                   style={{ textAlign: 'center' }}
                                 />
                               )}
@@ -2359,6 +2404,7 @@ export default function InvoiceEditor({
                               value={item.unit || ''}
                               onChange={(event) => updateTemplateItem(item.id, 'unit', event.target.value)}
                               placeholder="kg, hrs..."
+                              maxLength={40}
                               style={{ textAlign: 'center' }}
                             />
                           )}
@@ -2379,6 +2425,7 @@ export default function InvoiceEditor({
                               value={item.discount || ''}
                               onChange={(event) => updateTemplateItem(item.id, 'discount', event.target.value)}
                               placeholder="%"
+                              maxLength={20}
                               style={{ textAlign: 'center' }}
                             />
                           )}
@@ -3030,12 +3077,12 @@ export default function InvoiceEditor({
                                         <input
                                           key={`enlarged-${col.id}`}
                                           type="text"
-                                          value={item.unit || item.customColumns?.[col.key] || item.customColumns?.[col.id] || ''}
-                                          onChange={(e) => {
-                                            updateTemplateItem(item.id, 'unit', e.target.value)
-                                            updateTemplateCustomColumn(item.id, col.key, col.id, e.target.value)
-                                          }}
+                                          value={item.unit ?? item.customColumns?.[col.key] ?? item.customColumns?.[col.id] ?? ''}
+                                          onChange={(e) =>
+                                            updateTemplateUnitOrDiscount(item.id, 'unit', col.key, col.id, e.target.value)
+                                          }
                                           placeholder={col.label || 'pcs, kg...'}
+                                          maxLength={40}
                                           style={{ textAlign: 'center' }}
                                         />
                                       )
@@ -3045,12 +3092,12 @@ export default function InvoiceEditor({
                                         <input
                                           key={`enlarged-${col.id}`}
                                           type="text"
-                                          value={item.discount || item.customColumns?.[col.key] || item.customColumns?.[col.id] || ''}
-                                          onChange={(e) => {
-                                            updateTemplateItem(item.id, 'discount', e.target.value)
-                                            updateTemplateCustomColumn(item.id, col.key, col.id, e.target.value)
-                                          }}
+                                          value={item.discount ?? item.customColumns?.[col.key] ?? item.customColumns?.[col.id] ?? ''}
+                                          onChange={(e) =>
+                                            updateTemplateUnitOrDiscount(item.id, 'discount', col.key, col.id, e.target.value)
+                                          }
                                           placeholder={col.label || '%'}
+                                          maxLength={20}
                                           style={{ textAlign: 'center' }}
                                         />
                                       )
@@ -3127,9 +3174,10 @@ export default function InvoiceEditor({
                             <div
                               className="enlarged-grid-header"
                               style={{
-                                gridTemplateColumns: details.showUnitColumn
-                                  ? 'minmax(240px, 3fr) minmax(80px, 1fr) minmax(80px, 1fr) minmax(110px, 1.2fr) minmax(110px, 1.2fr) 44px'
-                                  : 'minmax(280px, 3fr) minmax(90px, 1fr) minmax(130px, 1.2fr) minmax(130px, 1.2fr) 44px',
+                                gridTemplateColumns: getEnlargedStandardGridTemplate(
+                                  details.showUnitColumn === true,
+                                  details.showDiscountColumn === true,
+                                ),
                               }}
                             >
                               <span style={{ fontWeight: 700, fontSize: '12px', color: '#1e293b', textAlign: 'center' }}>DESCRIPTION</span>
@@ -3140,6 +3188,9 @@ export default function InvoiceEditor({
                               <span style={{ fontWeight: 700, fontSize: '12px', color: '#1e293b', textAlign: 'center' }}>
                                 {formatTableColumnHeader('UNIT PRICE', 'unit_price', details.currency, details.showCurrencySymbol !== false)}
                               </span>
+                              {details.showDiscountColumn && (
+                                <span style={{ fontWeight: 700, fontSize: '12px', color: '#1e293b', textAlign: 'center' }}>DISC %</span>
+                              )}
                               <span style={{ fontWeight: 700, fontSize: '12px', color: '#1e293b', textAlign: 'center' }}>
                                 {formatTableColumnHeader('TOTAL', 'total', details.currency, details.showCurrencySymbol !== false)}
                               </span>
@@ -3154,7 +3205,10 @@ export default function InvoiceEditor({
                                     className="enlarged-grid-row"
                                     key={`enlarged-std-${item.id}`}
                                     style={{
-                                      gridTemplateColumns: details.showUnitColumn ? 'minmax(240px, 3fr) minmax(80px, 1fr) minmax(80px, 1fr) minmax(110px, 1.2fr) minmax(110px, 1.2fr) 44px' : 'minmax(280px, 3fr) minmax(90px, 1fr) minmax(130px, 1.2fr) minmax(130px, 1.2fr) 44px',
+                                      gridTemplateColumns: getEnlargedStandardGridTemplate(
+                                        details.showUnitColumn === true,
+                                        details.showDiscountColumn === true,
+                                      ),
                                     }}
                                   >
                                     <textarea
@@ -3185,6 +3239,7 @@ export default function InvoiceEditor({
                                         value={item.unit || ''}
                                         onChange={(e) => updateTemplateItem(item.id, 'unit', e.target.value)}
                                         placeholder="pcs, kg..."
+                                        maxLength={40}
                                         style={{ textAlign: 'center' }}
                                       />
                                     )}
@@ -3198,6 +3253,16 @@ export default function InvoiceEditor({
                                       placeholder="0.00"
                                       style={{ textAlign: 'right' }}
                                     />
+                                    {details.showDiscountColumn && (
+                                      <input
+                                        type="text"
+                                        value={item.discount || ''}
+                                        onChange={(e) => updateTemplateItem(item.id, 'discount', e.target.value)}
+                                        placeholder="%"
+                                        maxLength={20}
+                                        style={{ textAlign: 'center' }}
+                                      />
+                                    )}
                                     <input
                                       readOnly
                                       value={lineTotal}

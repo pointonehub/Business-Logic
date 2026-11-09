@@ -118,9 +118,21 @@ function normalizeInput(
       try { parseMoneyUnits(unitPriceInput, currency) }
       catch (error) { throw new Error(`Line item ${index + 1}: ${error instanceof Error ? error.message : 'Invalid unit price.'}`) }
     }
+    const unitInput = typeof item.unit === 'string' ? item.unit.trim() : ''
+    if (unitInput.length > 40) throw new Error(`Line item ${index + 1} unit is too long.`)
+    const rawDiscountInput = typeof item.discount === 'string' ? item.discount.trim() : ''
+    const discountInput = rawDiscountInput.replace(/%/g, '').trim()
+    if (discountInput.length > 20) throw new Error(`Line item ${index + 1} discount is too long.`)
+    if (!isPartialDraft && discountInput) {
+      try { parseTaxRateUnits(discountInput, `Line item ${index + 1} discount`) }
+      catch (error) { throw new Error(error instanceof Error ? error.message : `Line item ${index + 1} has an invalid discount.`) }
+    }
     const customColumns: Record<string, string> = {}
     if (item.customColumns && typeof item.customColumns === 'object') {
       for (const [k, v] of Object.entries(item.customColumns)) {
+        // Reserved persistence keys are rebuilt from the explicit line fields
+        // below so clearing a unit or discount cannot resurrect an older value.
+        if (k === '__unit' || k === '__discount') continue
         if (typeof v === 'string') customColumns[k] = v
       }
     }
@@ -139,7 +151,9 @@ function normalizeInput(
       id: text(item.id, 'line item id', 100, true),
       description,
       quantity: quantityInput,
+      unit: unitInput,
       unitPrice: unitPriceInput,
+      discount: discountInput,
       taxTreatment,
       ...(itemTaxRate !== undefined ? { taxRate: itemTaxRate } : {}),
       customColumns,
@@ -211,7 +225,7 @@ function normalizeInput(
     customFields,
   }
   if (!isPartialDraft && !isLetterhead) {
-    const amountError = getAmountValidationError(items, normalizedDetails.taxRate, currency)
+    const amountError = getAmountValidationError(items, normalizedDetails.taxRate, currency, normalizedDetails)
     if (amountError) throw new Error(amountError)
   }
   return {
@@ -274,7 +288,9 @@ function assertTemplateTableFits(items: LineItem[], layout: TemplateLayoutPlan |
       let value = ''
       if (role === 'description') value = item.description || ''
       else if (role === 'quantity') value = String(item.quantity ?? '')
+      else if (role === 'unit') value = item.unit || item.customColumns?.[column.key] || item.customColumns?.[column.id] || ''
       else if (role === 'unit_price') value = String(item.unitPrice ?? '')
+      else if (role === 'discount') value = item.discount || item.customColumns?.[column.key] || item.customColumns?.[column.id] || ''
       else if (role === 'total') value = calculateLineAmount(item, 'USD').toFixed(2)
       else if (role === 'item_no') value = String(rowIndex + 1)
       else value = item.customColumns?.[column.key] ?? item.customColumns?.[column.id] ?? ''
@@ -372,18 +388,27 @@ function toSavedInvoice(row: InvoiceRow, itemRows: ItemRow[]): SavedInvoice {
         customColumns = undefined
       }
     }
-    const unit = customColumns?.__unit || customColumns?.unit || customColumns?.uom || undefined
-    const discount = customColumns?.__discount || customColumns?.discount || undefined
+    const storedCustomColumns = customColumns ? { ...customColumns } : undefined
+    const unit = storedCustomColumns && Object.prototype.hasOwnProperty.call(storedCustomColumns, '__unit')
+      ? storedCustomColumns.__unit
+      : storedCustomColumns?.unit ?? storedCustomColumns?.uom
+    const discount = storedCustomColumns && Object.prototype.hasOwnProperty.call(storedCustomColumns, '__discount')
+      ? storedCustomColumns.__discount
+      : storedCustomColumns?.discount
+    if (storedCustomColumns) {
+      delete storedCustomColumns.__unit
+      delete storedCustomColumns.__discount
+    }
     return {
       id: item.id,
       description: item.description,
       quantity: quantityMicrosToString(item.quantity_micros),
-      ...(unit ? { unit } : {}),
-      ...(discount ? { discount } : {}),
+      ...(unit !== undefined ? { unit } : {}),
+      ...(discount !== undefined ? { discount } : {}),
       unitPrice: moneyUnitsToString(item.unit_price_units, row.currency),
       taxTreatment: (item.tax_treatment || 'invoice_rate') as LineItem['taxTreatment'],
       ...(item.tax_rate !== null && item.tax_rate !== undefined ? { taxRate: item.tax_rate } : {}),
-      ...(customColumns ? { customColumns } : {}),
+      ...(storedCustomColumns && Object.keys(storedCustomColumns).length ? { customColumns: storedCustomColumns } : {}),
     }
   })
   const items = row.kind === 'other'
@@ -1297,6 +1322,11 @@ export function createDocumentStore(getUserDataPath: () => string) {
       let unitPriceUnits = 0n
       try { quantityMicros = parseQuantityMicros(item.quantity) } catch { /* preserve partial draft in metadata */ }
       try { unitPriceUnits = parseMoneyUnits(item.unitPrice, currency) } catch { /* preserve partial draft in metadata */ }
+      const customColumns = { ...(item.customColumns || {}) }
+      delete customColumns.__unit
+      delete customColumns.__discount
+      if (Object.prototype.hasOwnProperty.call(item, 'unit')) customColumns.__unit = item.unit ?? ''
+      if (Object.prototype.hasOwnProperty.call(item, 'discount')) customColumns.__discount = item.discount ?? ''
       insertItem.run(
         item.id,
         invoiceId,
@@ -1304,13 +1334,7 @@ export function createDocumentStore(getUserDataPath: () => string) {
         item.description,
         BigInt(quantityMicros),
         BigInt(unitPriceUnits),
-        item.customColumns || item.unit || item.discount
-          ? JSON.stringify({
-              ...(item.customColumns || {}),
-              ...(item.unit ? { __unit: item.unit } : {}),
-              ...(item.discount ? { __discount: item.discount } : {}),
-            })
-          : null,
+        Object.keys(customColumns).length ? JSON.stringify(customColumns) : null,
         item.taxTreatment || 'invoice_rate',
         item.taxTreatment === 'custom_rate' ? item.taxRate || '0' : null,
       )

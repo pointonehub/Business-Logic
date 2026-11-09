@@ -1,134 +1,130 @@
 # Point One Business Logic
 
-> **Official application documentation:** [Official Application Guide](docs/official-application-guide.md). That guide is the authoritative reference for supported behavior, workflows, architecture, data handling, security, and limitations. This README is the repository landing page and development quick reference.
+> **Official documentation:** [Official Application Guide](docs/official-application-guide.md). The guide is the authoritative reference for supported behavior, workflows, architecture, data handling, security, and limitations. This README is the repository landing page and development quick reference.
 
-Point One Business Logic is a Windows-first desktop app for preparing, issuing, previewing, and exporting invoices and pro forma invoices. It supports two intentionally separate ways to create a document: a quick standard layout and a user-configured stationery template.
+Point One Business Logic is a local desktop application for preparing, issuing, previewing, and exporting invoices, proforma invoices, and letterhead correspondence. It runs on one computer, stores everything locally, and does not require an account, server, or internet connection.
 
-## What the application can do
+## What it does
 
 ### Standard documents
 
-- Create a commercial invoice or pro forma invoice using the app's fixed, straightforward form and A4 document layout.
-- Enter business and customer details, optional contact and address information, invoice references and dates, notes, payment terms, and delivery terms.
-- Add line items with a description, quantity, unit price, and calculated amount. The standard form keeps its fields simple rather than offering template-level field and column configuration.
-- Select a currency from the supported currency list and use a default tax rate for new documents.
-- Assign tax treatment per line: use the invoice rate, use a different rate, mark the line zero-rated, or mark it exempt. The app calculates line tax, subtotal, tax breakdown, and total.
-- Preview the document, save a draft, issue it with a sequential number, and export an issued or voided document to PDF.
+- **Invoice**, **Proforma invoice**, and **Letterhead** document kinds.
+- A fixed A4 invoice/proforma form with business and customer details, optional customer ID/account number, dates, references, payment and delivery terms, notes, line items, per-line tax treatments, currency, tax rate/name, and live totals.
+- Document-level **Discount** (fixed or percent), **Shipping / Handling**, and, for invoices, **Amount Paid / Deposit** with a calculated **Balance Due**.
+- Optional **Show Unit (UOM)**, **Show Line Discounts**, and **Show Tax Column** display toggles. Unit and line-discount values persist with the document and affect saved/issued totals.
+- A formatted letterhead layout with business header, recipient details, subject, letter body, sign-off, and an optional registration number. Letterheads have no financial totals, and their internal reference is never printed.
+- Live A4 preview with a table-capacity warning when content may be clipped.
 
 ### Templated documents
 
-- Upload PDF, JPEG, or PNG invoice or pro forma stationery. The template file, its layout, and its versions are stored in the local database.
-- Scan supported documents for text and form geometry. OCR runs through the platform's native tools on Windows or macOS; OpenCV-based detection helps identify fields, checkboxes, and table grids.
-- Use the detected layout as a starting point, then draw, move, resize, configure, or remove field mappings and table grids manually.
-- Map text fields to manual entry, app-filled values, or calculations. App-filled roles include business and customer details, invoice number, dates, purchase order reference, payment and delivery details, and notes. Calculation roles include subtotal, tax amount, tax rate, and total due.
-- Configure table columns and their roles, labels, and widths. Add columns where needed, re-detect column boundaries, and drag column dividers and the table boundary to adjust the layout.
-- Choose one of three **Text color** presets (Ink, Black, or Slate) in **Builder Tools**. The selected color is shared by mapped field text, table cell text, and optional printed table lines.
-- Adjust **size, weight, and horizontal alignment** separately for each mapped field and each table column. Field controls live in the field popover; column controls live behind the **Aa** button in the Line Items Table editor. Defaults match the standard document appearance.
-- Optionally print a table grid on templates whose stationery has no pre-printed grid. The **Printed Table Grid** panel controls the line width, optional column labels, column dividers, row separators, and header separator; the setting is off by default, the header separator also defaults off for stationery that already prints one, and the grid inherits the template **Text color**.
-- Preview the stationery with mapped values and line items overlaid. The app checks table fit against the saved table area when issuing; an overflowing templated draft can still be saved for later editing.
-- Save a valid partial templated draft and restore it later. Before issuing, mapped business-name and bill-to customer-name roles must exist and contain usable values. If the template has a description column, line descriptions are required; a template without that column can issue without descriptions.
+- Upload PDF, PNG, or JPEG stationery up to 25 MB; PDFs are rasterized from the first page.
+- Automatic OCR and OpenCV geometry detection at upload, with an explicit **Re-scan** action.
+- Drag-and-drop **Text Input Field**, **Checkbox Option (✓)**, **Line Items Table**, and **Notes / Terms Block** tools, with optional magnetic snapping.
+- Map fields to app-filled values, calculated values (subtotal, discount, shipping, tax, tax rate, total, amount in words, amount paid, balance due), or manual entry.
+- Configure line-item table columns, roles, labels, widths, typography, and column order. Re-detect column boundaries from the document when needed.
+- Optional printed table grid with column labels, column dividers, row separators, header separator, line width, and a separate column-label color.
+- Per-field and per-column font size, weight, and alignment. Template text colors are Ink, Black, and Slate.
+- Saved documents retain their template version and layout snapshot. Templated financial documents with a saved line-item table are checked against that table’s boundary before issue.
 
-### Mode and document lifecycle
+### Document lifecycle
 
-- Standard and templated documents have separate entry behavior. A saved draft is locked to its creation mode; switching modes cannot convert or overwrite it. Start a separate document to use the other mode.
-- Drafts do not consume official invoice numbers. Issuing assigns a sequential number by document type and year; re-opening or exporting does not assign another number.
-- Drafts can be continued or deleted. Issued documents are locked against editing and deletion. An issued document can be voided with a required reason and timestamp.
-- History groups drafts, invoices, and pro forma invoices. Each record is marked Standard or Templated; selecting a record opens its preview. Issued and voided documents can be exported to PDF and their saved PDF location can be opened.
-- Editor and history previews use the same mode-specific renderer so the standard layout and the saved template layout are represented consistently.
+- Drafts do not consume official numbers and can be continued or deleted.
+- Issuing assigns a sequential number per entry mode, document kind, and year, then locks the document.
+- Issued invoices and proformas can be voided with a required reason; letterheads cannot be voided.
+- History groups drafts, invoices, proforma invoices, and letterheads. Search filters by type, status, and sort order.
+- PDF export is available only after issue or void, writes to structured export folders, and is never included in `.pobak` backups.
 
-### Business setup and data tools
+## Key workflows
 
-- Save business name, contact information, free-text address, tax ID, registration number, and logo for new documents.
-- Set the default currency, tax name and rate, due-date and pro forma validity defaults, and default notes.
-- Choose an application color theme, font, and interface text size.
-- Create a passphrase-encrypted `.pobak` backup containing the database, invoices, business preferences, templates, mappings, and table layouts. Restore a backup after confirming that it replaces the current local workspace.
-- Clear business workspace data from Settings. Reset clears saved documents, templates, numbering sequences, business details, and document defaults while keeping the database file and schema, appearance preferences, and device sign-in settings. The user can optionally delete PDFs recorded in the app's invoice export folders. Other PDFs and backups are kept.
-- Optionally enable a device sign-in lock using the operating system's supported authenticator or credential flow.
+### Issue an invoice or proforma
 
-## Typical user workflows
+1. Open **Invoices** and choose **Invoice** or **Proforma invoice**.
+2. Use **Standard** or **Templated** mode. If a matching template exists, Templated opens by default; switch before the first save if needed.
+3. Fill the required business, customer, date, item, tax, and pricing details and review the live preview.
+4. Choose **Save draft**, or **Issue invoice** / **Issue proforma** to assign the official number.
+5. Export the issued or voided document to PDF from the editor or History.
 
-### Create a standard invoice or pro forma
+### Set up and use stationery
 
-1. Open **Invoices** and choose Invoice or Pro forma.
-2. Select **Standard** mode for the app's quick, fixed document layout.
-3. Enter the business and customer names, relevant dates and references, and line items. Classify each line's tax treatment when it differs from the invoice rate.
-4. Review the live A4 preview and the calculated totals.
-5. Save a draft to continue later, or issue the document to assign its official number.
-6. Export the issued or voided document as a PDF from the editor or History.
+1. Open **Templates**, choose the document type, and upload the stationery file.
+2. Review the automatic detection, then draw or adjust fields, checkboxes, the line-item table, and notes blocks.
+3. Assign each field’s role and typography. Configure table columns and, if needed, the optional printed grid.
+4. Choose **Save Preset**, then open a matching document, select **Templated**, and fill the mapped fields.
 
-### Create and use a stationery template
+### Back up and restore
 
-1. Open **Templates**, choose Invoice or Pro forma, and upload the stationery file.
-2. Allow the background scan to detect text and geometry. Use the detected layout as a starting point; check and correct every mapping because automatic detection can be incomplete.
-3. Configure the table grid and its columns. Drag the column boundaries and table edges to match the printed stationery.
-4. Map the required business and bill-to customer name fields. Assign special functions to fields that should be app-filled or calculated; leave ordinary fields as manual values.
-5. Save the template layout. Return to **Invoices**, select the matching document type, and choose **Templated** mode.
-6. Fill the mapped fields and table rows, review the stationery preview, and save a draft or issue the document.
+1. Open **Settings** and choose **Create backup**.
+2. Enter and confirm a passphrase of at least 12 characters. The default destination is `Documents\Business Logic\Backups`.
+3. To restore, choose **Restore backup**, select a `.pobak` file (or a legacy `.db` / `.sqlite3` backup); for a `.pobak` file, enter its passphrase, then confirm the replacement.
 
-### Back up or restore the workspace
+Backups contain the database contents, including documents, templates, numbering, and settings. They do **not** contain exported PDFs. The live encrypted database and its machine-protected key are not a portable pair.
 
-1. Open **Settings** and choose the backup action.
-2. To create a backup, enter and confirm a passphrase of at least 12 characters and choose where to save the `.pobak` file.
-3. To restore, select an encrypted backup and enter its passphrase. Restore replaces the current workspace data on this computer.
+## Data and security
 
-## Validation and calculations
+- Encrypted SQLite storage via `better-sqlite3-multiple-ciphers` in SQLCipher-compatible mode.
+- The database key is stored separately as `database-key.bin` and protected through Electron `safeStorage` and the operating-system credential store.
+- Renderer context isolation, sandboxing, a restricted preload API, trusted-origin IPC checks, popup/navigation denial, and a Content Security Policy.
+- Optional device sign-in lock using the platform authenticator (Windows Hello, Touch ID, or another WebAuthn authenticator) with no separate app password.
+- `.pobak` backups use an authenticated header, scrypt key derivation, and AES-256-GCM encryption. Passphrases cannot be recovered.
 
-- Invoice and pro forma amounts are calculated in shared application logic and checked again in the main process before database writes and issue operations.
-- Quantity, unit price, tax rate, and calculated amounts have explicit supported ranges and currency-specific decimal precision. Unsupported currencies and malformed numeric values are rejected.
-- Standard documents require the core business and customer information and valid line-item data before issue. Templated issue validation follows the saved template's mapped roles, including its optional description column.
-- A single invoice-wide rate is not assumed for every line: line-level custom rates, zero-rated lines, and exempt lines are reflected in tax calculations and breakdowns.
-- This is an invoicing and document-generation tool, not a tax-compliance service. Users remain responsible for choosing the correct tax treatment, rates, tax wording, and required information for their jurisdiction.
+## Technology
 
-## Technology stack
+- **Desktop:** Electron ^45.0.0, built with `electron-vite` ^4.0.0
+- **UI:** React ^19.1.1, TypeScript ~5.9.2, Vite ^7.1.5
+- **Storage:** `better-sqlite3-multiple-ciphers` ^13.0.3
+- **Template analysis:** `@techstark/opencv-js` plus native OCR scripts for Windows and macOS
+- **PDF:** Electron Chromium `printToPDF`, A4
+- **Runtime:** Node.js 22.12 or newer and npm
 
-- **Desktop shell:** Electron 45, with `electron-vite` for development and production builds.
-- **UI:** React 19, TypeScript 5.9, and Vite 7.
-- **Main-process storage:** SQLite using `better-sqlite3-multiple-ciphers` in SQLCipher 4-compatible mode. Structured documents, line items, templates, template versions, settings, and numbering sequences are persisted locally.
-- **Encryption:** A random database key is protected through Electron `safeStorage` and the operating system's credential storage. The app refuses to open the protected database if it cannot safely access the key.
-- **Template analysis:** Native OCR scripts (`scripts/win-ocr.ps1` and `scripts/mac-ocr.swift`), OpenCV.js geometry detection, and local layout-analysis code. Semantic role assistance can connect to Ollama at `http://127.0.0.1:11434` (default model `llama3.2:1b`); manual template configuration is also available.
-- **Security boundary:** Renderer context isolation and sandboxing are enabled. The renderer accesses database and operating-system operations through a restricted preload API and main-process IPC handlers.
-- **PDF output:** Electron's Chromium print-to-PDF pipeline, using the active document preview and print styles.
-
-The encrypted database and protected key are kept in Electron's per-user application data directory. PDF exports are written to `Documents/Business Logic/Invoice` or `Documents/Business Logic/Proforma Invoice`. Encrypted backups are portable between computers when the backup passphrase is available; the live database and machine-protected key are not a portable backup pair. The app currently provides a local workspace for one user on one computer; shared accounts and synchronized multi-computer numbering are not implemented.
-
-## Current limitations
-
-- There is no NRS e-invoicing connection or automatic jurisdiction-specific tax-compliance checking.
-- Discounts, shipping or handling charges included in the total, recording deposits/payments and outstanding balances, credit-note workflows, and per-item units of measure in Standard mode are not implemented.
-- Standard addresses are free text. Standard mode does not provide a dedicated customer-ID field; a suitable field can be mapped in a custom template.
-- OCR is implemented for Windows and macOS. Linux database protection requires supported secure credential storage; native OCR is not implemented for Linux.
-- A development build is not a Windows installer. Installer and release packaging still need to be configured.
+Native template OCR and PDF-to-image conversion are implemented for Windows and macOS. Linux template OCR and PDF rasterization are not implemented; Linux database protection also requires supported secure credential storage.
 
 ## Development
-
-### Requirements
-
-- Node.js 22.12 or newer
-- npm
-- Windows or macOS for native template OCR
-- Optional: Ollama running locally for local-model-assisted layout analysis
-
-### Install and run
 
 ```powershell
 npm install
 npm run dev
 ```
 
-Electron downloads its runtime during dependency installation; an internet connection may be needed on the first setup.
-
-### Build
+Build the main, preload, and renderer assets:
 
 ```powershell
 npm run build
 ```
 
-The build writes compiled main, preload, and renderer assets under `out/`. It does not package an installer.
+Build output is written to `out/`. Rebuild the native SQLite module for the target Electron runtime when needed:
 
-### Main source areas
+```powershell
+npm run rebuild:native
+```
 
-- `src/main/` — Electron main process, database and migrations, encrypted backups, security, OCR, geometry detection, and local layout analysis.
+The project has no automated test script. A successful build verifies compilation, not every interactive UI, OCR, restore, or printed-PDF scenario.
+
+### Packaging (Windows x64)
+
+```powershell
+npm run package:dir
+npm run package:installer
+npm run package:portable
+npm run package:all
+```
+
+Packaging is configured for Windows x64 NSIS and portable targets and writes to `dist/`. The installer and portable artifacts have not been verified as signed, release-ready builds in this repository.
+
+### Source layout
+
+- `src/main/` — Electron main process, SQLite store and migrations, encryption, backup/restore, PDF export, OCR, security, and geometry detection.
 - `src/preload/` — restricted renderer API exposed through context isolation.
-- `src/renderer/src/` — React screens, invoice editor, template editor, previews, history, settings, and styles.
-- `src/shared/` — invoice and template types, currency handling, tax and money calculations, validation, and layout helpers.
-- `scripts/` — native OCR scripts used by template scanning.
+- `src/renderer/src/` — React screens, invoice editor, template builder, previews, history, search, settings, and styles.
+- `src/shared/` — document types, currencies, money and tax calculations, validation, and template-layout helpers.
+- `scripts/` — native OCR and PDF-rasterization scripts used by template analysis.
+
+## Current limitations
+
+- No NRS e-invoicing, UBL/XML e-invoice export, or automatic jurisdiction-specific tax compliance.
+- No multi-user accounts, cloud sync, shared numbering, or credit-note workflow.
+- No automatic payment ledger or accounts-receivable tracking; **Amount Paid / Deposit** is a document field only.
+- Standard table overflow is a warning; templated financial documents with a saved line-item table enforce that table boundary at issue.
+- Letterheads do not use financial totals and cannot be voided.
+- Automatic OCR and geometry detection can be incomplete; manual mapping is required.
+- PDF files are not included in `.pobak` backups. Copy them separately when moving a workspace.
+- Windows packaging is configured but not verified as a release artifact. There is no automated test suite.

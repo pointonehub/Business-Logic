@@ -49,7 +49,7 @@ export const TABLE_COLUMN_ROLE_DEFINITIONS: Record<TableColumnRole, TableColumnR
     label: 'Line Discount (Disc %)',
     category: 'calculation',
     categoryLabel: 'Calculation',
-    description: 'Percentage or fixed price reduction granted specifically on this line.',
+    description: 'Percentage reduction from 0 to 100 granted specifically on this line.',
     behavior: 'Subtracted from (Qty × Unit Price) to reduce net line total.',
   },
   total: {
