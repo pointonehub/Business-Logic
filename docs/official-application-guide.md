@@ -465,7 +465,8 @@ flowchart LR
 
 - The renderer runs with context isolation enabled, Node integration disabled, and sandboxing enabled. It calls only the API exposed by the preload script.
 - IPC handlers verify that the request comes from the application’s main frame and trusted origin. The window denies popups and blocks navigation to untrusted origins. A Content Security Policy restricts script, style, image, font, and connection sources.
-- Protected IPC handlers also enforce the optional device-lock state. The main process revalidates document data, numbering, template fit, and lifecycle rules rather than trusting disabled buttons in the renderer.
+- Protected IPC handlers also enforce the active license and the optional device-lock state. The main process revalidates document data, numbering, template fit, and lifecycle rules rather than trusting disabled buttons in the renderer.
+- The active license record is stored as `license.json` and encrypted with `safeStorage`, so it is bound to the operating-system account that activated it. Offline licenses are Ed25519-signed and verified against an embedded public key.
 
 ### Data model
 
@@ -587,6 +588,7 @@ The following are not implemented or are intentionally limited:
 - Linux does not have native template OCR or PDF template rasterization. Its database protection requires supported secure credential storage.
 - PDF files are not part of `.pobak` backups, and the live database plus machine-protected key are not a portable pair.
 - Installer and portable packaging are configured for Windows x64 but are not verified release artifacts in this repository.
+- The Microsoft Store (MSIX) packaging is a scaffold: it still requires a Partner Center identity, a signing certificate, the Windows SDK, and Store certification.
 - There is no automated test suite.
 - The Ollama-assisted mapping code path is not exposed in the current UI.
 
@@ -609,3 +611,52 @@ Business addresses are free-text fields. Users are responsible for supplying acc
 | `Could not decrypt this backup...` | Wrong passphrase or a damaged/altered backup. Use the original passphrase and an intact copy. |
 | `This backup was created by an unsupported version of Point One.` | The backup schema is newer or older than this app supports. Use a compatible app version. |
 | Device sign-in setup or unlock fails | The platform authenticator is unavailable or the prompt was cancelled. Retry, or disable device sign-in from an authenticated session. Restoring a backup clears the lock. |
+
+## 14. Licensing and activation
+
+The application requires activation before it opens the workspace. An unlicensed installation shows only the activation screen: it cannot create, save, issue, export, or view documents, settings, or templates.
+
+### License sources
+
+One application, two distributables, three license sources:
+
+| Distributable | License sources | How the app verifies |
+| --- | --- | --- |
+| Direct (NSIS/portable) | Offline license, Lemon Squeezy key | Local signature check, or Lemon Squeezy License API |
+| Store (MSIX) | Microsoft Store entitlement | Store license check through a bundled native helper |
+
+- **Offline license** — a signed `.pol` file or activation code issued by the internal generator for manual/flashdrive sales. It is perpetual by default, verifies locally without internet, and can be machine-bound. Clearing a license does not resurrect an older one.
+- **Lemon Squeezy** — the customer buys through your checkout link, receives a license key, and enters it on the activation screen. The app activates the key against Lemon Squeezy, binds it to the machine, and revalidates periodically with an offline grace period.
+- **Microsoft Store** — the Store build is acquired through the Store. Its entitlement is read from the packaged MSIX; no license key is entered.
+
+### Activation screen
+
+The direct build offers two paths: **License key** (Lemon Squeezy) and **Offline license** (paste a `.pol` file or activation code). The offline path shows the installation's **machine ID**, which the license provider uses to issue a machine-bound license.
+
+The Store build shows a "acquire through the Microsoft Store" message when it is not entitled.
+
+### License generator (internal, offline only)
+
+A separate Node CLI under `tools/license-generator/` signs offline licenses:
+
+```powershell
+npm run license:keypair   # generate the signing keypair
+npm run license:issue -- --customer-name "Acme Ltd" --customer-email "a@b.co" --out "Acme-Ltd.pol"
+npm run license:verify -- "Acme-Ltd.pol"
+```
+
+The private key is never shipped with the application. Publish the public key by copying `tools/license-generator/keys/public.pem` to `resources/license-public-key.pem` or setting `POINT_ONE_LICENSE_PUBLIC_KEY` at build time.
+
+### Security boundaries
+
+- The active license record is stored as `license.json` and encrypted with the operating system's secure storage, so it cannot be copied to another machine account.
+- Offline licenses are signed with Ed25519; the application embeds only the public key.
+- Lemon Squeezy activation binds to a machine identifier and the service's activation limit.
+- The Store entitlement is the strongest anti-copying option because it is tied to the buyer's Microsoft account, not a local file.
+- No license mechanism is uncrackable. These layers stop casual copying and resale, not determined piracy.
+
+### Channel notes
+
+- Upload only the **Direct** installer to Lemon Squeezy or to manual customers. The **Store** MSIX expects a Store entitlement and will not activate through Lemon Squeezy.
+- The Store channel cannot self-update or link to external checkout; the Store handles purchase, updates, and refunds.
+- Offline licenses cannot be remotely revoked once issued. Use machine binding or an expiry date when revocation matters.

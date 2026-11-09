@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Point One License Generator</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <span class="logo">P1</span>
+        <div>
+          <h1>License Generator</h1>
+          <p>Internal tool — issue offline licenses for Business Logic</p>
+        </div>
+      </div>
+      <span id="key-badge" class="badge muted">Loading…</span>
+    </header>
+
+    <main>
+      <section class="card" id="key-card">
+        <div class="card-head">
+          <h2>Signing key</h2>
+          <span class="hint">Stored in the operating system keychain</span>
+        </div>
+        <div id="key-status" class="key-status">Loading key status…</div>
+        <div class="row actions">
+          <button id="btn-generate" class="btn primary">Generate keypair</button>
+          <button id="btn-import" class="btn">Import private key</button>
+          <button id="btn-save-public" class="btn">Save public key</button>
+          <button id="btn-export-backup" class="btn">Export backup</button>
+          <button id="btn-import-backup" class="btn">Import backup</button>
+        </div>
+        <div id="public-key-block" class="public-key hidden">
+          <div class="label">Public key (SPKI base64 — set as <code>POINT_ONE_LICENSE_PUBLIC_KEY</code>)</div>
+          <div class="public-key-row">
+            <code id="public-key-b64" class="mono wrap"></code>
+            <button id="btn-copy-public" class="btn small">Copy</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="card" id="issue-card">
+        <div class="card-head">
+          <h2>Issue license</h2>
+          <span class="hint">Perpetual by default</span>
+        </div>
+        <form id="issue-form" class="form-grid">
+          <label>
+            Customer name
+            <input id="f-name" type="text" placeholder="Acme Ltd" autocomplete="off" />
+          </label>
+          <label>
+            Customer email
+            <input id="f-email" type="email" placeholder="accounts@acme.com" autocomplete="off" />
+          </label>
+          <label>
+            License ID (blank = auto)
+            <input id="f-license-id" type="text" placeholder="auto-generated" autocomplete="off" />
+          </label>
+          <label>
+            Expiry date (blank = perpetual)
+            <input id="f-expires" type="date" />
+          </label>
+          <label class="full">
+            <span class="checkbox-row">
+              <input id="f-bound" type="checkbox" checked />
+              <span><strong>Bind to machine</strong> (recommended — stops the license being reused on another PC)</span>
+            </span>
+          </label>
+          <label class="full" id="machine-field">
+            Customer's Machine ID
+            <input id="f-machine" type="text" placeholder="Paste the ID the customer sent you" autocomplete="off" />
+          </label>
+          <label class="full">
+            Features (comma-separated, optional)
+            <input id="f-features" type="text" placeholder="e.g. invoicing, templates" autocomplete="off" />
+          </label>
+        </form>
+        <div class="row actions">
+          <button id="btn-issue" class="btn primary">Issue license</button>
+        </div>
+        <p id="issue-error" class="error hidden" role="alert"></p>
+      </section>
+
+      <section class="card hidden" id="result-card">
+        <div class="card-head"><h2>License issued</h2></div>
+        <div id="result-summary" class="result-summary"></div>
+        <div class="label">Activation code (send to the customer)</div>
+        <div class="code-box">
+          <code id="result-code" class="mono wrap"></code>
+        </div>
+        <div class="row actions">
+          <button id="btn-copy-code" class="btn primary">Copy activation code</button>
+          <button id="btn-copy-json" class="btn">Copy raw JSON</button>
+          <button id="btn-save-pol" class="btn">Save .pol file</button>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <h2>Issued licenses</h2>
+          <span id="ledger-count" class="hint">0 issued</span>
+        </div>
+        <div class="table-wrap">
+          <table id="ledger-table">
+            <thead>
+              <tr>
+                <th>Customer</th>
+                <th>Email</th>
+                <th>Issued</th>
+                <th>Expires</th>
+                <th>Bound</th>
+                <th>License ID</th>
+              </tr>
+            </thead>
+            <tbody id="ledger-body"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <h2>Verify a license</h2>
+          <span class="hint">Paste a code or .pol contents</span>
+        </div>
+        <textarea id="verify-input" rows="3" placeholder="Paste activation code or license file…"></textarea>
+        <div class="row actions">
+          <button id="btn-verify" class="btn">Verify</button>
+        </div>
+        <p id="verify-result" class="verify-result"></p>
+      </section>
+    </main>
+
+    <script src="main.js"></script>
+  </body>
+</html>

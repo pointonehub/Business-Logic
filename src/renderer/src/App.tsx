@@ -19,6 +19,7 @@ import type {
   TemplateKind,
   TemplateOcrResult,
 } from '../../shared/invoice'
+import type { LicenseStatus } from '../../shared/license'
 import {
   createLineItem,
   decodeBase64Url,
@@ -29,6 +30,7 @@ import {
   serializeAssertion,
 } from './utils'
 import OsLockScreen from './components/OsLockScreen'
+import ActivationScreen from './components/ActivationScreen'
 import Sidebar, { type ActiveView } from './components/Sidebar'
 import InvoiceEditor from './components/InvoiceEditor'
 import HistoryView from './components/HistoryView'
@@ -73,6 +75,10 @@ export default function App() {
   const [osLockState, setOsLockState] = useState<(SecuritySettings & { unlocked: boolean }) | null>(null)
   const [osLockBusy, setOsLockBusy] = useState(false)
   const [osLockError, setOsLockError] = useState('')
+  const [licenseStatus, setLicenseStatus] = useState<LicenseStatus | null>(null)
+  const [licenseLoadError, setLicenseLoadError] = useState('')
+  const [licenseActionBusy, setLicenseActionBusy] = useState(false)
+  const [licenseActionError, setLicenseActionError] = useState('')
   const [activeView, setActiveView] = useState<ActiveView>('invoices')
   const [historyCategory, setHistoryCategory] = useState<'drafts' | 'invoices' | 'proforma' | 'letterhead' | null>(null)
   const [historyDraftKind, setHistoryDraftKind] = useState<'commercial' | 'proforma' | 'other' | null>(null)
@@ -158,6 +164,21 @@ export default function App() {
   }, [])
 
   useEffect(() => {
+    let cancelled = false
+    window.pointOne
+      .getLicenseStatus()
+      .then((status) => {
+        if (!cancelled) setLicenseStatus(status)
+      })
+      .catch((error) => {
+        if (!cancelled) setLicenseLoadError(error instanceof Error ? error.message : 'Could not check the license.')
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  useEffect(() => {
     return window.pointOne.onSecurityLocked(() => {
       setHistoryPreview(null)
       setDocumentKind(null)
@@ -227,7 +248,7 @@ export default function App() {
   }, [appearanceForm])
 
   useEffect(() => {
-    if (!osLockState?.unlocked) return
+    if (!osLockState?.unlocked || !licenseStatus?.valid) return
     let cancelled = false
     window.pointOne
       .getAppearanceSettings()
@@ -245,10 +266,10 @@ export default function App() {
     return () => {
       cancelled = true
     }
-  }, [osLockState?.unlocked])
+  }, [osLockState?.unlocked, licenseStatus?.valid])
 
   useEffect(() => {
-    if (!osLockState?.unlocked) return
+    if (!osLockState?.unlocked || !licenseStatus?.valid) return
     let cancelled = false
     window.pointOne
       .getDocumentDefaults()
@@ -266,7 +287,7 @@ export default function App() {
     return () => {
       cancelled = true
     }
-  }, [osLockState?.unlocked])
+  }, [osLockState?.unlocked, licenseStatus?.valid])
 
   useEffect(() => {
     if (!pdfExportSuccessId) return
@@ -275,7 +296,7 @@ export default function App() {
   }, [pdfExportSuccessId])
 
   useEffect(() => {
-    if (!osLockState?.unlocked) return
+    if (!osLockState?.unlocked || !licenseStatus?.valid) return
     let cancelled = false
     window.pointOne
       .listInvoices()
@@ -288,10 +309,10 @@ export default function App() {
     return () => {
       cancelled = true
     }
-  }, [osLockState?.unlocked])
+  }, [osLockState?.unlocked, licenseStatus?.valid])
 
   useEffect(() => {
-    if (!osLockState?.unlocked) return
+    if (!osLockState?.unlocked || !licenseStatus?.valid) return
     let cancelled = false
     window.pointOne
       .getBusinessSettings()
@@ -310,11 +331,11 @@ export default function App() {
     return () => {
       cancelled = true
     }
-  }, [osLockState?.unlocked])
+  }, [osLockState?.unlocked, licenseStatus?.valid])
 
   // Load templates on unlocked
   useEffect(() => {
-    if (!osLockState?.unlocked) return
+    if (!osLockState?.unlocked || !licenseStatus?.valid) return
     let cancelled = false
     setIsTemplatesLoading(true)
     setTemplatesError('')
@@ -332,7 +353,7 @@ export default function App() {
     return () => {
       cancelled = true
     }
-  }, [osLockState?.unlocked])
+  }, [osLockState?.unlocked, licenseStatus?.valid])
 
   useEffect(() => {
     if (!dataSuccess) return
@@ -1248,6 +1269,25 @@ export default function App() {
     setOsLockState((current) => (current ? { ...current, unlocked: false } : current))
   }
 
+  const removeLicense = async () => {
+    setLicenseActionBusy(true)
+    setLicenseActionError('')
+    try {
+      await window.pointOne.deactivateLicense()
+      setLicenseStatus({
+        source: 'none',
+        valid: false,
+        channel: licenseStatus?.channel ?? 'direct',
+        fingerprint: licenseStatus?.fingerprint ?? '',
+        message: 'License removed.',
+      })
+    } catch (error) {
+      setLicenseActionError(error instanceof Error ? error.message : 'Could not remove the license.')
+    } finally {
+      setLicenseActionBusy(false)
+    }
+  }
+
   const persistedTemplateId = previewMode === 'template'
     ? currentId
       ? selectedTemplateId || savedDocuments.find((document) => document.id === currentId)?.templateId || matchingTemplate?.id || null
@@ -1533,6 +1573,16 @@ export default function App() {
   )
   const isLocked = documentStatus !== 'draft'
 
+  if (!licenseStatus || !licenseStatus.valid) {
+    return (
+      <ActivationScreen
+        status={licenseStatus}
+        loadError={licenseLoadError}
+        onActivated={setLicenseStatus}
+      />
+    )
+  }
+
   if (!osLockState || (osLockState.osLockEnabled && !osLockState.unlocked)) {
     return (
       <OsLockScreen
@@ -1746,9 +1796,13 @@ export default function App() {
               isSavingSettings={isSavingSettings}
               settingsSaveSuccess={settingsSaveSuccess}
               documentDefaultsForm={documentDefaultsForm}
+              licenseStatus={licenseStatus}
+              licenseActionBusy={licenseActionBusy}
+              licenseActionError={licenseActionError}
               onChangeSettingsForm={setSettingsForm}
               onChangeDocumentDefaultsForm={setDocumentDefaultsForm}
               onSave={() => void saveBusinessSettings()}
+              onRemoveLicense={() => void removeLicense()}
             />
           ) : activeView === 'appearance' ? (
             <AppearanceView

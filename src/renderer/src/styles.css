@@ -624,6 +624,19 @@ button:disabled { cursor: not-allowed; }
 .os-lock-screen h1 { margin: 0; color: var(--brand-ink); font-size: 25px; }
 .os-lock-screen p { margin: 0; color: #66717f; line-height: 1.6; }
 .os-lock-screen .issue-button { margin-top: 8px; }
+
+.activation-screen { width: min(460px, 100%); align-items: stretch; }
+.activation-screen h1,
+.activation-screen > p { text-align: center; }
+.activation-screen .brand-mark { align-self: center; }
+.activation-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.activation-tab { border: 1px solid var(--brand-text); background: #f2f4f6; color: #38404b; border-radius: 6px; padding: 9px; font-size: calc(11px * var(--app-font-scale)); font-weight: 700; cursor: pointer; }
+.activation-tab.active { background: var(--brand-accent); color: var(--brand-accent-foreground, var(--brand-ink)); }
+.activation-panel { display: flex; flex-direction: column; gap: 12px; text-align: left; }
+.activation-panel .field input,
+.activation-panel .field textarea { width: 100%; }
+.activation-note { margin: 0; font-size: calc(10px * var(--app-font-scale)); color: #66717f; line-height: 1.55; }
+.activation-note code { word-break: break-all; }
 .os-lock-copy { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 5px; }
 .os-lock-copy strong { color: var(--brand-ink); }
 .os-lock-copy span { color: #66717f; font-size: calc(11px * var(--app-font-scale)); line-height: 1.55; }

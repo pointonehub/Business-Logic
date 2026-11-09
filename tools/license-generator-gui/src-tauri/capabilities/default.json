@@ -1,0 +1,6 @@
+{
+  "identifier": "default",
+  "description": "Default capability for the license generator window",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

@@ -12,6 +12,7 @@ import type {
   TemplateKind,
   TemplateOcrResult,
 } from '../shared/invoice'
+import type { LicenseStatus } from '../shared/license'
 
 contextBridge.exposeInMainWorld('pointOne', {
   getAppearanceSettings: (): Promise<AppearanceSettings> => ipcRenderer.invoke('settings:get-appearance'),
@@ -37,6 +38,12 @@ contextBridge.exposeInMainWorld('pointOne', {
     ipcRenderer.on('security:locked', listener)
     return () => ipcRenderer.removeListener('security:locked', listener)
   },
+  getLicenseStatus: (): Promise<LicenseStatus> => ipcRenderer.invoke('license:get-status'),
+  getMachineFingerprint: (): Promise<string> => ipcRenderer.invoke('license:get-fingerprint'),
+  activateLicense: (key: string): Promise<LicenseStatus> => ipcRenderer.invoke('license:activate', key),
+  importOfflineLicense: (input: unknown): Promise<LicenseStatus> => ipcRenderer.invoke('license:import-offline', input),
+  refreshLicense: (): Promise<LicenseStatus> => ipcRenderer.invoke('license:refresh'),
+  deactivateLicense: (): Promise<void> => ipcRenderer.invoke('license:deactivate'),
   listInvoices: (): Promise<SavedInvoice[]> => ipcRenderer.invoke('invoice:list'),
   saveInvoice: (input: InvoiceDraftInput): Promise<SavedInvoice> => ipcRenderer.invoke('invoice:save', input),
   issueInvoice: (input: InvoiceDraftInput): Promise<SavedInvoice> => ipcRenderer.invoke('invoice:issue', input),

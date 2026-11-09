@@ -67,6 +67,44 @@ Backups contain the database contents, including documents, templates, numbering
 - Optional device sign-in lock using the platform authenticator (Windows Hello, Touch ID, or another WebAuthn authenticator) with no separate app password.
 - `.pobak` backups use an authenticated header, scrypt key derivation, and AES-256-GCM encryption. Passphrases cannot be recovered.
 
+## Licensing
+
+The application requires activation before use and supports three license sources through one provider layer:
+
+- **Offline license** — a signed, perpetual license issued by the internal generator for manual/flashdrive sales. Verified locally with an embedded public key; works without internet and can optionally be machine-bound.
+- **Lemon Squeezy** — a license key activated and validated against Lemon Squeezy's License API for direct online sales.
+- **Microsoft Store** — the Store channel checks the Microsoft Store entitlement for the packaged MSIX build.
+
+Two distributables are built from one codebase:
+
+- **Direct** (NSIS/portable) — offline licenses and Lemon Squeezy keys.
+- **Store** (MSIX) — Microsoft Store entitlement only.
+
+### License generators
+
+Three tools issue offline licenses; pick whichever fits:
+
+- **Web (zero install, recommended for quick use)** — open
+  `tools/license-generator-web/index.html` in a browser. It generates or imports
+  the keypair, issues machine-bound or unbound licenses, keeps a ledger, and
+  exports passphrase-encrypted backups. The signing key is kept in that browser's
+  local storage, so treat it as a convenience tool rather than a hardened store.
+- **Desktop GUI (native)** — `tools/license-generator-gui/`, a Tauri app that
+  stores the signing key in the OS keychain. Building it requires Rust and the
+  MSVC C++ Build Tools (see that folder's `setup.ps1` and `README.md`).
+- **CLI** — `tools/license-generator/`, a Node script:
+
+```powershell
+npm run license:keypair
+npm run license:issue -- --customer-name "Acme Ltd" --customer-email "a@b.co" --out "Acme-Ltd.pol"
+npm run license:verify -- "Acme-Ltd.pol"
+```
+
+Publish the public key by copying `tools/license-generator/keys/public.pem` to
+`resources/license-public-key.pem` (or use the GUI/web tool's "save public key"),
+or by setting `POINT_ONE_LICENSE_PUBLIC_KEY` at build time. Keep the private key
+offline and out of source control.
+
 ## Technology
 
 - **Desktop:** Electron ^45.0.0, built with `electron-vite` ^4.0.0
@@ -106,17 +144,22 @@ npm run package:dir
 npm run package:installer
 npm run package:portable
 npm run package:all
+npm run package:store
 ```
 
-Packaging is configured for Windows x64 NSIS and portable targets and writes to `dist/`. The installer and portable artifacts have not been verified as signed, release-ready builds in this repository.
+Packaging is configured for Windows x64 NSIS and portable targets and writes to `dist/`. The installer and portable artifacts have not been verified as signed, release-ready builds in this repository. The Store (MSIX) target is a scaffold (`electron-builder.store.json5`) that still requires a Partner Center identity, a signing certificate, and the Windows SDK.
 
 ### Source layout
 
-- `src/main/` — Electron main process, SQLite store and migrations, encryption, backup/restore, PDF export, OCR, security, and geometry detection.
+- `src/main/` — Electron main process, SQLite store and migrations, encryption, backup/restore, PDF export, OCR, security, geometry detection, and licensing.
 - `src/preload/` — restricted renderer API exposed through context isolation.
-- `src/renderer/src/` — React screens, invoice editor, template builder, previews, history, search, settings, and styles.
-- `src/shared/` — document types, currencies, money and tax calculations, validation, and template-layout helpers.
+- `src/renderer/src/` — React screens, invoice editor, template builder, previews, history, search, settings, activation, and styles.
+- `src/shared/` — document types, currencies, money and tax calculations, validation, licensing types, and template-layout helpers.
 - `scripts/` — native OCR and PDF-rasterization scripts used by template analysis.
+- `tools/license-generator/` — offline-license signing CLI (kept out of the packaged app).
+- `tools/license-generator-web/` — single-file offline-license generator that runs in a browser (no build).
+- `tools/license-generator-gui/` — native Tauri offline-license generator (stores the key in the OS keychain).
+- `tools/store-license-helper/` — native helper source for the Microsoft Store entitlement check.
 
 ## Current limitations
 
@@ -127,4 +170,6 @@ Packaging is configured for Windows x64 NSIS and portable targets and writes to 
 - Letterheads do not use financial totals and cannot be voided.
 - Automatic OCR and geometry detection can be incomplete; manual mapping is required.
 - PDF files are not included in `.pobak` backups. Copy them separately when moving a workspace.
+- Offline licenses are copyable unless machine-bound; there is no remote revocation of an already-issued offline license. Use expiring licenses or machine binding when that matters.
+- The Microsoft Store (MSIX) build is a scaffold and is not yet submitted, signed, or certified.
 - Windows packaging is configured but not verified as a release artifact. There is no automated test suite.

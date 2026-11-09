@@ -13,6 +13,7 @@ import { convertPdfToJpeg } from './pdf-converter'
 import { checkOllamaStatus, runLlamaLayoutAnalysis } from './local-ai-brain'
 import { detectDocumentGeometry, filterEmptyBoxesWithoutOcrText, identifyTableGrid } from './opencv-detector'
 import type { TemplateKind, TemplateOcrResult } from '../shared/invoice'
+import { createLicenseManager, type LicenseManager } from './licensing'
 
 const documents = createDocumentStore(() => app.getPath('userData'))
 let mainWindow: BrowserWindow | undefined
@@ -20,11 +21,17 @@ let rendererServer: Server | undefined
 let trustedRendererOrigin: string | null = null
 let osLockEnabled = false
 let osLockUnlocked = true
+let licenseManager: LicenseManager | undefined
 let pendingOsChallenge: { value: string; origin: string; expiresAt: number } | null = null
 let pendingEnrollment: { credentialId: string; publicKey: string; algorithm: number; challenge: string; origin: string; expiresAt: number } | null = null
 
 function requireUnlocked(): void {
   if (osLockEnabled && !osLockUnlocked) throw new Error('Unlock Point One with your device sign-in before continuing.')
+}
+
+function requireLicensed(): void {
+  if (!licenseManager) throw new Error('Licensing is not ready. Restart Point One and try again.')
+  if (!licenseManager.getStatus().valid) throw new Error('Activate Point One before using this feature.')
 }
 
 function isTrustedRendererUrl(url: string): boolean {
@@ -56,6 +63,7 @@ function handleIpc(channel: string, handler: (...args: any[]) => unknown): void 
 
 function handleProtected(channel: string, handler: (...args: any[]) => unknown): void {
   handleIpc(channel, (event, ...args) => {
+    requireLicensed()
     requireUnlocked()
     return handler(event, ...args)
   })
@@ -313,6 +321,7 @@ if (!gotSingleInstanceLock) {
       app.quit()
       return
     }
+    licenseManager = createLicenseManager(app.getPath('userData'), safeStorage)
   try {
     migrateLegacyPdfFolders()
     clearMissingPdfPaths()
@@ -325,6 +334,12 @@ if (!gotSingleInstanceLock) {
   handleProtected('settings:save-business', (_event, settings: unknown) => documents.saveBusinessSettings(settings))
   handleProtected('settings:get-document-defaults', () => documents.getDocumentDefaults())
   handleProtected('settings:save-document-defaults', (_event, settings: unknown) => documents.saveDocumentDefaults(settings))
+  handleIpc('license:get-status', () => licenseManager!.getStatus())
+  handleIpc('license:get-fingerprint', () => licenseManager!.getFingerprint())
+  handleIpc('license:activate', (_event, key: unknown) => licenseManager!.activateLemonsqueezy(typeof key === 'string' ? key : ''))
+  handleIpc('license:import-offline', (_event, input: unknown) => licenseManager!.importOfflineLicense(input))
+  handleIpc('license:refresh', () => licenseManager!.refresh())
+  handleIpc('license:deactivate', () => licenseManager!.deactivate())
   handleIpc('security:get-state', () => ({ osLockEnabled, unlocked: !osLockEnabled || osLockUnlocked }))
   handleIpc('security:begin-enrollment', () => {
     requireUnlocked()

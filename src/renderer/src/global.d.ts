@@ -11,6 +11,7 @@ import type {
   TemplateKind,
   TemplateOcrResult,
 } from '../../shared/invoice'
+import type { LicenseStatus } from '../../shared/license'
 
 declare global {
   interface Window {
@@ -34,6 +35,12 @@ declare global {
       lockApp(): Promise<boolean>
       disableOsLock(): Promise<SecuritySettings>
       onSecurityLocked(callback: () => void): () => void
+      getLicenseStatus(): Promise<LicenseStatus>
+      getMachineFingerprint(): Promise<string>
+      activateLicense(key: string): Promise<LicenseStatus>
+      importOfflineLicense(input: unknown): Promise<LicenseStatus>
+      refreshLicense(): Promise<LicenseStatus>
+      deactivateLicense(): Promise<void>
       listInvoices(): Promise<SavedInvoice[]>
       saveInvoice(input: InvoiceDraftInput): Promise<SavedInvoice>
       issueInvoice(input: InvoiceDraftInput): Promise<SavedInvoice>

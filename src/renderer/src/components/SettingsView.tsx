@@ -1,6 +1,7 @@
 import { useState, useRef, type ChangeEvent, type DragEvent } from 'react'
 import { DEFAULT_NUMBERING_LOCKS, DEFAULT_NUMBERING_SETTINGS, formatDocumentNumber, type BusinessSettings, type DocumentDefaults, type DocumentNumberingSettings, type NumberingLockState } from '../../../shared/invoice'
 import { POPULAR_CURRENCIES, WORLD_CURRENCIES } from '../../../shared/currencies'
+import type { LicenseStatus } from '../../../shared/license'
 
 type Props = {
   settingsForm: BusinessSettings
@@ -11,9 +12,13 @@ type Props = {
   isSavingSettings: boolean
   settingsSaveSuccess: boolean
   documentDefaultsForm: DocumentDefaults
+  licenseStatus: LicenseStatus | null
+  licenseActionBusy: boolean
+  licenseActionError: string
   onChangeSettingsForm: (updated: BusinessSettings) => void
   onChangeDocumentDefaultsForm: (updated: DocumentDefaults) => void
   onSave: () => void
+  onRemoveLicense: () => void
 }
 
 export default function SettingsView({
@@ -25,9 +30,13 @@ export default function SettingsView({
   isSavingSettings,
   settingsSaveSuccess,
   documentDefaultsForm,
+  licenseStatus,
+  licenseActionBusy,
+  licenseActionError,
   onChangeSettingsForm,
   onChangeDocumentDefaultsForm,
   onSave,
+  onRemoveLicense,
 }: Props) {
   const [logoError, setLogoError] = useState('')
   const [isDraggingLogo, setIsDraggingLogo] = useState(false)
@@ -747,10 +756,73 @@ export default function SettingsView({
         </div>
       </section>
 
-      {/* Section 05 — Software license & legal notices */}
+      {/* Section 05 — License */}
       <section className="settings-card">
         <div className="form-section-heading">
           <span className="step-number">05</span>
+          <div>
+            <h2>License</h2>
+            <p>Activation status for this installation.</p>
+          </div>
+        </div>
+
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '14px', gridColumn: '1 / -1' }}>
+          <div style={{ background: '#f8fafc', padding: '12px 14px', borderRadius: '6px', border: '1px solid #e2e8f0' }}>
+            <div style={{ fontSize: '11px', textTransform: 'uppercase', color: '#64748b', fontWeight: 700, letterSpacing: '0.05em' }}>Status</div>
+            <div style={{ fontSize: '14px', fontWeight: 700, color: licenseStatus?.valid ? '#0f766e' : '#b91c1c', marginTop: '2px' }}>
+              {licenseStatus?.valid ? 'Active' : 'Not activated'}
+            </div>
+          </div>
+
+          <div style={{ background: '#f8fafc', padding: '12px 14px', borderRadius: '6px', border: '1px solid #e2e8f0' }}>
+            <div style={{ fontSize: '11px', textTransform: 'uppercase', color: '#64748b', fontWeight: 700, letterSpacing: '0.05em' }}>Source</div>
+            <div style={{ fontSize: '14px', fontWeight: 700, color: 'var(--brand-ink)', marginTop: '2px' }}>
+              {licenseStatus ? { offline: 'Offline license', lemonsqueezy: 'Lemon Squeezy key', store: 'Microsoft Store', none: 'None' }[licenseStatus.source] : '—'}
+            </div>
+          </div>
+
+          <div style={{ background: '#f8fafc', padding: '12px 14px', borderRadius: '6px', border: '1px solid #e2e8f0' }}>
+            <div style={{ fontSize: '11px', textTransform: 'uppercase', color: '#64748b', fontWeight: 700, letterSpacing: '0.05em' }}>Licensed to</div>
+            <div style={{ fontSize: '14px', fontWeight: 700, color: 'var(--brand-ink)', marginTop: '2px' }}>{licenseStatus?.customerName || '—'}</div>
+            {licenseStatus?.customerEmail && <div style={{ fontSize: '12px', color: '#64748b' }}>{licenseStatus.customerEmail}</div>}
+          </div>
+
+          <div style={{ background: '#f8fafc', padding: '12px 14px', borderRadius: '6px', border: '1px solid #e2e8f0' }}>
+            <div style={{ fontSize: '11px', textTransform: 'uppercase', color: '#64748b', fontWeight: 700, letterSpacing: '0.05em' }}>Expires</div>
+            <div style={{ fontSize: '14px', fontWeight: 700, color: 'var(--brand-ink)', marginTop: '2px' }}>
+              {licenseStatus?.expiresAt ? new Date(licenseStatus.expiresAt).toLocaleDateString() : 'Perpetual'}
+            </div>
+          </div>
+        </div>
+
+        <div style={{ gridColumn: '1 / -1', fontSize: '11px', color: '#64748b', marginTop: '4px' }}>
+          Machine ID: <code style={{ wordBreak: 'break-all' }}>{licenseStatus?.fingerprint || '—'}</code>
+        </div>
+
+        {licenseStatus?.channel !== 'store' && (
+          <div style={{ gridColumn: '1 / -1', marginTop: '8px' }}>
+            {licenseActionError && <p className="storage-error" role="alert">{licenseActionError}</p>}
+            <button
+              type="button"
+              className="text-button danger-text"
+              onClick={onRemoveLicense}
+              disabled={licenseActionBusy}
+            >
+              {licenseActionBusy ? 'Removing…' : 'Remove license'}
+            </button>
+          </div>
+        )}
+        {licenseStatus?.channel === 'store' && (
+          <div style={{ gridColumn: '1 / -1', fontSize: '12px', color: '#64748b' }}>
+            This license is managed by the Microsoft Store.
+          </div>
+        )}
+      </section>
+
+      {/* Section 06 — Software license & legal notices */}
+      <section className="settings-card">
+        <div className="form-section-heading">
+          <span className="step-number">06</span>
           <div>
             <h2>Software license & ownership</h2>
             <p>Proprietary software license agreement and publisher information.</p>

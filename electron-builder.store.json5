@@ -1,0 +1,57 @@
+/**
+ * Electron Builder configuration for the Microsoft Store (MSIX) channel.
+ *
+ * This is a scaffold. Before you can build a Store package you must:
+ *   1. Reserve an identity name in Partner Center and set `identityName`.
+ *   2. Provide a code-signing certificate and set `publisher` to its subject.
+ *   3. Install the Windows 10/11 SDK so `appx` packaging can run.
+ *
+ * The licensing channel is detected at runtime via `process.windowsStore`, so
+ * the JavaScript output is identical to the direct build; only the package
+ * target differs.
+ */
+{
+  "$schema": "https://raw.githubusercontent.com/electron-userland/electron-builder/master/packages/app-builder-lib/scheme.json",
+  "appId": "com.pointone.businesslogic",
+  "productName": "Business Logic",
+  "copyright": "Copyright © 2026 Point One. All rights reserved. Proprietary software.",
+  "npmRebuild": false,
+
+  "directories": {
+    "output": "dist-store",
+    "buildResources": "resources"
+  },
+
+  "files": [
+    "out/**/*",
+    "!out/**/*.map",
+    "resources/**/*",
+    "package.json"
+  ],
+
+  "extraResources": [
+    { "from": "resources", "to": "resources", "filter": ["**/*"] },
+    { "from": "scripts", "to": "scripts", "filter": ["**/*"] }
+  ],
+
+  "asar": true,
+  "asarUnpack": [
+    "**/*.node",
+    "**/better-sqlite3-multiple-ciphers/**/*"
+  ],
+
+  "win": {
+    "target": [
+      { "target": "appx", "arch": ["x64"] }
+    ],
+    "icon": "resources/icon.ico"
+  },
+
+  "appx": {
+    "identityName": "PointOne.BusinessLogic",
+    "publisher": "CN=Point One",
+    "publisherDisplayName": "Point One",
+    "applicationId": "PointOne.BusinessLogic",
+    "backgroundColor": "#EEEFEF"
+  }
+}

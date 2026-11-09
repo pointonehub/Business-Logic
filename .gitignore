@@ -42,3 +42,10 @@ venv/
 
 # Local harnesses
 .harness/
+
+# License generator keyring (private keys must never be committed)
+tools/license-generator/keys/
+
+# Rust / Tauri build output
+tools/license-generator-gui/src-tauri/target/
+tools/license-generator-gui/src-tauri/gen/
