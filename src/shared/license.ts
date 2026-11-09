@@ -7,6 +7,7 @@ export type LicenseStatus = {
   valid: boolean
   channel: LicenseChannel
   fingerprint: string
+  licenseId?: string
   customerName?: string
   customerEmail?: string
   licensedAt?: string

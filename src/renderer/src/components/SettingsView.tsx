@@ -788,6 +788,13 @@ export default function SettingsView({
           </div>
 
           <div style={{ background: '#f8fafc', padding: '12px 14px', borderRadius: '6px', border: '1px solid #e2e8f0' }}>
+            <div style={{ fontSize: '11px', textTransform: 'uppercase', color: '#64748b', fontWeight: 700, letterSpacing: '0.05em' }}>License ID</div>
+            <div style={{ fontSize: '12px', fontWeight: 600, color: 'var(--brand-ink)', marginTop: '2px', wordBreak: 'break-all', fontFamily: 'monospace' }}>
+              {licenseStatus?.licenseId || '—'}
+            </div>
+          </div>
+
+          <div style={{ background: '#f8fafc', padding: '12px 14px', borderRadius: '6px', border: '1px solid #e2e8f0' }}>
             <div style={{ fontSize: '11px', textTransform: 'uppercase', color: '#64748b', fontWeight: 700, letterSpacing: '0.05em' }}>Expires</div>
             <div style={{ fontSize: '14px', fontWeight: 700, color: 'var(--brand-ink)', marginTop: '2px' }}>
               {licenseStatus?.expiresAt ? new Date(licenseStatus.expiresAt).toLocaleDateString() : 'Perpetual'}
